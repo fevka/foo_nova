@@ -1,0 +1,1084 @@
+//! Nova's own settings window: every option in one place, drawn with Direct2D like the player.
+//! Immediate mode: each paint lays the page out and records the clickable rects, the click looks them up.
+//! It paints only on change; no timer. Every visible string goes through `tr` (English source).
+
+use crate::app::{App, Mode};
+use crate::gfx::{utf16, Align, Color, Gfx, Rect};
+use crate::lang::tr;
+use crate::theme::{Style, Theme};
+use crate::win::*;
+use std::ptr::null_mut;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+const W: f32 = 900.0;
+const H: f32 = 620.0;
+const SIDE: f32 = 210.0;
+const SEMIBOLD: u32 = 600;
+const BOLD: u32 = 700;
+const WM_SET_REPAINT: u32 = 0x8000 + 22;
+
+static REGISTERED: AtomicBool = AtomicBool::new(false);
+static CLASS: [u16; 13] = wide("NovaSettings");
+
+pub const SECTIONS: [&str; 8] = ["Appearance", "Themes", "Designer", "Hub", "Streamer kit", "Overlay", "Stream Deck", "About"];
+/// Designer colour slots, in the order of ui::id::DESIGN_COLOR0..
+pub const COLOR_SLOTS: [&str; 7] = ["Background", "Panels", "Lines", "Text", "Secondary", "Faint", "Accent"];
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Act {
+    Section(usize),
+    Theme(String),
+    Mode(Mode),
+    Toggle(Key),
+    Cooldown(u64),
+    Pick(Pick, u32),
+    Lang(String),
+    /// A Nova menu command, run after the app borrow ends (see ui::nova_command).
+    Cmd(u32),
+}
+
+/// Chip rows that choose one value.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Pick {
+    HubStyle,
+    HubSize,
+    HubPos,
+    HubLayer,
+    HubMode,
+    HubAlign,
+    OvStyle,
+    OvPos,
+    OvHide,
+    OvScale,
+    LibMode,
+    DStyle,
+    DGlow,
+    DCorners,
+    DBars,
+    DBg,
+    DDim,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Key {
+    Spectrum,
+    Hub,
+    HubPop,
+    HubCloseMin,
+    HubFullscreen,
+    Lan,
+    Requests,
+    Safe,
+    NpFile,
+    OvCover,
+    OvProgress,
+    OvAlbum,
+    OvTime,
+    AccentCover,
+    WebOn,
+}
+
+pub struct Settings {
+    pub hwnd: HWND,
+    g: Gfx,
+    section: usize,
+    hot: Option<Act>,
+    items: Vec<(Rect, Act)>,
+    themes: Vec<(String, Theme)>,
+    langs: Vec<(String, String)>,
+}
+
+impl Drop for Settings {
+    fn drop(&mut self) {
+        unsafe { DestroyWindow(self.hwnd) };
+    }
+}
+
+impl Settings {
+    unsafe fn create(owner: HWND) -> Option<Settings> {
+        let inst = GetModuleHandleW(std::ptr::null());
+        if !REGISTERED.swap(true, Ordering::AcqRel) {
+            let wc = WNDCLASSEXW {
+                cbSize: size_of::<WNDCLASSEXW>() as u32,
+                style: CS_DBLCLKS,
+                lpfnWndProc: settings_proc,
+                cbClsExtra: 0,
+                cbWndExtra: 0,
+                hInstance: inst,
+                hIcon: LoadIconW(inst, 1 as *const u16),
+                hCursor: LoadCursorW(null_mut(), IDC_ARROW as *const u16),
+                hbrBackground: null_mut(),
+                lpszMenuName: std::ptr::null(),
+                lpszClassName: CLASS.as_ptr(),
+                hIconSm: null_mut(),
+            };
+            RegisterClassExW(&wc);
+        }
+        let s = GetDpiForWindow(owner).max(96) as f32 / 96.0;
+        let mut r = RECT::default();
+        GetWindowRect(owner, &mut r);
+        let (w, h) = ((W * s) as i32, (H * s) as i32);
+        let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        GetMonitorInfoW(MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST), &mut mi);
+        let wa = mi.rcWork;
+        let x = ((r.left + r.right) / 2 - w / 2).clamp(wa.left, (wa.right - w).max(wa.left));
+        let y = ((r.top + r.bottom) / 2 - h / 2).clamp(wa.top, (wa.bottom - h).max(wa.top));
+        let title = utf16(&format!("Nova · {}\0", tr("Settings")));
+        const STYLE: u32 = 0x00C0_0000 /*WS_CAPTION*/ | 0x0008_0000 /*WS_SYSMENU*/ | 0x0002_0000 /*WS_MINIMIZEBOX*/;
+        let hwnd = CreateWindowExW(0, CLASS.as_ptr(), title.as_ptr(), STYLE, x, y, w, h, owner, null_mut(), inst, null_mut());
+        if hwnd.is_null() {
+            return None;
+        }
+        // client area of exactly W x H DIPs
+        let mut cr = RECT::default();
+        GetClientRect(hwnd, &mut cr);
+        SetWindowPos(hwnd, null_mut(), x, y, w + (w - cr.right), h + (h - cr.bottom), SWP_NOZORDER | SWP_NOACTIVATE);
+        let mut g = Gfx::new()?;
+        g.dpi = GetDpiForWindow(hwnd).max(96) as f32;
+        Some(Settings { hwnd, g, section: 0, hot: None, items: Vec::new(), themes: crate::theme::all(), langs: crate::lang::choices() })
+    }
+}
+
+impl Settings {
+    /// Re-reads theme and language files (after the designer saved one).
+    pub fn reload_lists(&mut self) {
+        self.themes = crate::theme::all();
+        self.langs = crate::lang::choices();
+        unsafe { InvalidateRect(self.hwnd, std::ptr::null(), 0) };
+    }
+}
+
+impl App {
+    pub fn settings_open(&mut self) {
+        if let Some(s) = &self.settings {
+            unsafe {
+                ShowWindow(s.hwnd, SW_RESTORE);
+                SetForegroundWindow(s.hwnd);
+            }
+            return;
+        }
+        let owner = self.hwnd;
+        self.settings = with_pmv2(|| unsafe { Settings::create(owner) }).map(Box::new);
+        if let Some(s) = &self.settings {
+            unsafe {
+                let v: u32 = self.dark as u32;
+                DwmSetWindowAttribute(s.hwnd, 20, &v as *const u32 as *const _, 4);
+                ShowWindow(s.hwnd, SW_SHOW);
+                SetForegroundWindow(s.hwnd);
+            }
+        }
+    }
+
+    pub fn settings_hwnd(&self) -> HWND {
+        self.settings.as_ref().map_or(self.hwnd, |s| s.hwnd)
+    }
+
+    pub fn settings_refresh(&self) {
+        if let Some(s) = &self.settings {
+            unsafe {
+                let v: u32 = self.dark as u32;
+                DwmSetWindowAttribute(s.hwnd, 20, &v as *const u32 as *const _, 4);
+                InvalidateRect(s.hwnd, std::ptr::null(), 0);
+            }
+        }
+    }
+
+    fn toggle_value(&self, k: Key) -> bool {
+        match k {
+            Key::Spectrum => self.show_spectrum,
+            Key::Hub => self.hub_on,
+            Key::HubPop => self.hub_pop,
+            Key::HubCloseMin => self.close_min,
+            Key::HubFullscreen => self.hub_fullscreen_hide,
+            Key::Lan => self.web_lan,
+            Key::Requests => self.requests_on,
+            Key::Safe => self.safe_mode,
+            Key::NpFile => !self.np_dir.is_empty(),
+            Key::OvCover => self.ov.cover,
+            Key::OvProgress => self.ov.progress,
+            Key::OvAlbum => self.ov.album,
+            Key::OvTime => self.ov.time,
+            Key::AccentCover => self.theme.accent.is_none(),
+            Key::WebOn => self.web_on,
+        }
+    }
+
+    fn pick_value(&self, p: Pick) -> u32 {
+        let th = &self.theme;
+        match p {
+            Pick::HubStyle => self.hub_style,
+            Pick::HubSize => self.hub_size,
+            Pick::HubPos => self.hub_top as u32,
+            Pick::HubLayer => self.hub_layer,
+            Pick::HubMode => self.hub_mode,
+            Pick::HubAlign => self.hub_align,
+            Pick::OvStyle => self.ov.style,
+            Pick::OvPos => self.ov.pos,
+            Pick::OvHide => self.ov.hide,
+            Pick::OvScale => self.ov.scale,
+            Pick::LibMode => self.lib_mode,
+            Pick::DStyle => th.style as u32,
+            Pick::DGlow => nearest(th.glow, &[0, 30, 60, 100]),
+            Pick::DCorners => nearest(th.corners, &[25, 100, 180]),
+            Pick::DBars => th.bars as u32,
+            Pick::DBg => if self.theme_image.is_some() { 2 } else { th.cover_bg as u32 },
+            Pick::DDim => nearest(if self.theme_image.is_some() { th.image_dim } else { th.overlay }, &[30, 50, 70, 85, 100]),
+        }
+    }
+
+    fn settings_paint(&mut self) {
+        const ALL_KEYS: [Key; 15] = [Key::WebOn, Key::Spectrum, Key::Hub, Key::HubPop, Key::HubCloseMin, Key::HubFullscreen, Key::Lan, Key::Requests, Key::Safe, Key::NpFile, Key::OvCover, Key::OvProgress, Key::OvAlbum, Key::OvTime, Key::AccentCover];
+        const ALL_PICKS: [Pick; 17] = [Pick::DCorners, Pick::DBars, Pick::LibMode, Pick::HubStyle, Pick::HubSize, Pick::HubPos, Pick::HubLayer, Pick::HubMode, Pick::HubAlign, Pick::OvStyle, Pick::OvPos, Pick::OvHide, Pick::OvScale, Pick::DStyle, Pick::DGlow, Pick::DBg, Pick::DDim];
+        let t = self.theme();
+        let a = self.accent;
+        let cur_theme = self.theme_name.clone();
+        let mode = self.mode;
+        let toggles: Vec<(Key, bool)> = ALL_KEYS.into_iter().map(|k| (k, self.toggle_value(k))).collect();
+        let on = |k: Key| toggles.iter().find(|(kk, _)| *kk == k).is_some_and(|(_, v)| *v);
+        let picks: Vec<(Pick, u32)> = ALL_PICKS.into_iter().map(|p| (p, self.pick_value(p))).collect();
+        let cur = |p: Pick| picks.iter().find(|(k, _)| *k == p).map_or(0, |(_, v)| *v);
+        let cooldown = self.req_cooldown_s;
+        let np_dir = self.np_dir.clone();
+        let lang = self.lang.clone();
+        let image = self.theme_image.clone();
+        let port = crate::web::port();
+        let lan_ip = crate::web::lan_ip();
+        let Some(st) = self.settings.as_mut() else { return };
+        if !st.g.begin(st.hwnd) {
+            return;
+        }
+        st.items.clear();
+        let hot = st.hot.clone();
+        let sec = st.section;
+        let themes = st.themes.clone();
+        let langs = st.langs.clone();
+        let g = &mut st.g;
+        let items = &mut st.items;
+        let mut add = |r: Rect, act: Act| items.push((r, act));
+        g.clear(t.bg);
+        // sidebar
+        g.fill(Rect::new(0.0, 0.0, SIDE, H), t.panel);
+        g.text("Nova", Rect::new(24.0, 24.0, SIDE, 50.0), 20.0, BOLD, Align::Left, t.text);
+        g.text(tr("Settings"), Rect::new(24.0, 49.0, SIDE, 67.0), 12.0, 400, Align::Left, t.faint);
+        for (i, name) in SECTIONS.iter().enumerate() {
+            let r = Rect::xywh(12.0, 88.0 + i as f32 * 36.0, SIDE - 24.0, 32.0);
+            let act = Act::Section(i);
+            if i == sec {
+                g.round(r, 8.0, a.alpha(0.14));
+                g.round(Rect::xywh(r.l, r.t + 8.0, 3.0, 16.0), 1.5, a);
+            } else if hot.as_ref() == Some(&act) {
+                g.round(r, 8.0, t.text.alpha(0.05));
+            }
+            g.text(tr(name), r.inset(16.0, 0.0), 13.0, if i == sec { SEMIBOLD } else { 400 }, Align::Left, if i == sec { t.text } else { t.dim });
+            add(r, act);
+        }
+        g.text(&format!("v{}", crate::VERSION), Rect::new(24.0, H - 34.0, SIDE, H - 14.0), 11.0, 400, Align::Left, t.faint);
+
+        let x0 = SIDE + 36.0;
+        let x1 = W - 36.0;
+        let col2 = x0 + 310.0; // second column for side-by-side picture pickers
+        let mut y = 26.0;
+        g.text(tr(SECTIONS[sec]), Rect::new(x0, y, x1, y + 32.0), 21.0, BOLD, Align::Left, t.text);
+        y += 50.0;
+        let mut rh = 44.0f32; // height of the current row
+        let on_accent = Color::hex(0x0B0C10);
+        let pk = |p: Pick, list: &[(u32, &str)]| -> Vec<(Act, u32, bool, String)> { list.iter().map(|&(v, s)| (Act::Pick(p, v), v, cur(p) == v, tr(s).to_string())).collect() };
+
+        // helpers drawn inline (closures cannot borrow g and add together)
+        macro_rules! group {
+            ($label:expr) => {{
+                g.text(tr($label), Rect::new(x0, y, x1, y + 16.0), 10.5, BOLD, Align::Left, t.faint);
+                y += 22.0;
+            }};
+        }
+        // left side of a row: name and an optional one-line description
+        macro_rules! label {
+            ($label:expr, $desc:expr) => {{
+                let d: &str = &$desc;
+                rh = if d.is_empty() { 44.0 } else { 54.0 };
+                let ty = if d.is_empty() { y + 12.0 } else { y + 8.0 };
+                g.text(tr($label), Rect::new(x0, ty, x1 - 250.0, ty + 20.0), 13.5, SEMIBOLD, Align::Left, t.text);
+                if !d.is_empty() {
+                    g.text(d, Rect::new(x0, y + 29.0, x1 - 64.0, y + 46.0), 11.5, 400, Align::Left, t.dim);
+                }
+            }};
+        }
+        // hairline under the row, then move on
+        macro_rules! next {
+            () => {{
+                g.fill(Rect::new(x0, y + rh - 0.5, x1, y + rh + 0.5), t.line);
+                y += rh;
+            }};
+        }
+        // row with an on/off switch; the whole row is the click target
+        macro_rules! switch {
+            ($key:expr, $label:expr, $desc:expr) => {{
+                let d: String = ($desc).to_string();
+                let act = Act::Toggle($key);
+                rh = if d.is_empty() { 44.0 } else { 54.0 };
+                if hot.as_ref() == Some(&act) {
+                    g.round(Rect::new(x0 - 10.0, y + 2.0, x1 + 10.0, y + rh - 2.0), 8.0, t.text.alpha(0.04));
+                }
+                label!($label, d);
+                let v = on($key);
+                let sw = Rect::xywh(x1 - 40.0, y + rh / 2.0 - 11.0, 40.0, 22.0);
+                g.round(sw, 11.0, if v { a } else { t.text.alpha(0.16) });
+                g.circle(if v { sw.r - 11.0 } else { sw.l + 11.0 }, sw.cy(), 8.0, if v { on_accent } else { t.text });
+                add(Rect::new(x0 - 10.0, y, x1 + 10.0, y + rh), act);
+                next!();
+            }};
+        }
+        // segmented control at the right end of the row: one frame, the chosen part filled
+        macro_rules! seg_acts {
+            ($opts:expr) => {{
+                let opts: Vec<(Act, String, bool)> = $opts;
+                let ws: Vec<f32> = opts.iter().map(|(_, s, _)| g.measure(s, 12.0, SEMIBOLD, 400.0, false).0 + 22.0).collect();
+                let total = ws.iter().sum::<f32>() + 6.0;
+                let bx = Rect::xywh(x1 - total, y + rh / 2.0 - 15.0, total, 30.0);
+                g.round(bx, 9.0, t.text.alpha(0.05));
+                g.round_stroke(bx, 9.0, t.line, 1.0);
+                let mut sx = bx.l + 3.0;
+                for ((act, s, sel), w) in opts.into_iter().zip(ws) {
+                    let r = Rect::xywh(sx, bx.t + 3.0, w, 24.0);
+                    if sel {
+                        g.round(r, 7.0, a);
+                    } else if hot.as_ref() == Some(&act) {
+                        g.round(r, 7.0, t.text.alpha(0.08));
+                    }
+                    g.text(&s, r, 12.0, SEMIBOLD, Align::Center, if sel { on_accent } else { t.dim });
+                    add(r, act);
+                    sx += w;
+                }
+            }};
+        }
+        macro_rules! seg_row {
+            ($label:expr, $pick:expr, [$(($val:expr, $text:expr)),* $(,)?]) => {{
+                label!($label, "");
+                seg_acts!(vec![$((Act::Pick($pick, $val), ($text).to_string(), cur($pick) == $val)),*]);
+                next!();
+            }};
+        }
+        // picture tiles that show what each choice looks like; leaves y alone
+        macro_rules! pics {
+            ($x:expr, $label:expr, $kind:expr, $tw:expr, $opts:expr) => {{
+                g.text(tr($label), Rect::new($x, y, x1, y + 16.0), 10.5, BOLD, Align::Left, t.faint);
+                let mut px = $x;
+                for (act, v, sel, cap) in $opts {
+                    let r = Rect::xywh(px, y + 24.0, $tw, 50.0);
+                    mini(g, $kind, v, r, &t, a);
+                    if sel {
+                        g.round_stroke(r.inset(-3.0, -3.0), 10.0, a, 2.0);
+                    } else if hot.as_ref() == Some(&act) {
+                        g.round_stroke(r.inset(-3.0, -3.0), 10.0, t.dim, 1.0);
+                    }
+                    g.text(&cap, Rect::new(px - 6.0, y + 80.0, px + $tw + 6.0, y + 96.0), 11.0, if sel { SEMIBOLD } else { 400 }, Align::Center, if sel { t.text } else { t.dim });
+                    add(r.inset(-3.0, -3.0), act);
+                    px += $tw + 10.0;
+                }
+            }};
+        }
+        macro_rules! button {
+            ($r:expr, $label:expr, $act:expr) => {{
+                let r: Rect = $r;
+                let act: Act = $act;
+                let h = hot.as_ref() == Some(&act);
+                g.round(r, 8.0, if h { a.alpha(0.18) } else { t.text.alpha(0.05) });
+                g.round_stroke(r, 8.0, if h { a.alpha(0.6) } else { t.line }, 1.0);
+                g.text(tr($label), r.inset(10.0, 0.0), 12.5, SEMIBOLD, Align::Center, t.text);
+                add(r, act);
+            }};
+        }
+
+        match sec {
+            0 => {
+                label!("Language", "");
+                seg_acts!(langs.iter().map(|(c, l)| (Act::Lang(c.clone()), tr(l).to_string(), *c == lang)).collect());
+                next!();
+                switch!(Key::Spectrum, "Spectrum", tr("Live frequency bars in the bottom bar, drawn only while playing."));
+                y += 18.0;
+                let modes: Vec<(Act, u32, bool, String)> = [(Mode::Full, "Full window"), (Mode::Mini, "Mini player"), (Mode::Tv, "TV mode")]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (m, l))| (Act::Mode(m), i as u32, m == mode, tr(l).to_string()))
+                    .collect();
+                pics!(x0, "WINDOW", Mini::Window, 84.0, modes);
+                pics!(col2, "LIBRARY LAYOUT", Mini::Lib, 84.0, pk(Pick::LibMode, &[(0, "Large grid"), (1, "Small grid"), (2, "List")]));
+                g.para(tr("Other languages: copy profile\\nova\\lang\\_template.lang to <code>.lang and fill it in; it shows up here."), Rect::new(x0, H - 54.0, x1, H - 18.0), 11.5, 400, Align::Left, t.faint);
+            }
+            1 => {
+                let (cw, ch, gap) = (112.0, 72.0, 14.0);
+                let cols = ((x1 - x0 + gap) / (cw + gap)).floor().max(1.0) as usize;
+                for (i, (name, th)) in themes.iter().enumerate() {
+                    let (cx, cy) = (x0 + (i % cols) as f32 * (cw + gap), y + (i / cols) as f32 * (ch + 28.0));
+                    if cy + ch > H - 70.0 {
+                        break; // shortcut: no scrolling; ~20 themes fit, more stay in the ☰ > Theme menu
+                    }
+                    let r = Rect::xywh(cx, cy, cw, ch);
+                    let act = Act::Theme(name.clone());
+                    let sel = *name == cur_theme;
+                    let acc = th.accent.unwrap_or(a);
+                    theme_preview(g, r, th, acc);
+                    if sel {
+                        g.round_stroke(r.inset(-3.0, -3.0), 12.0, a, 2.0);
+                    } else if hot.as_ref() == Some(&act) {
+                        g.round_stroke(r.inset(-3.0, -3.0), 12.0, t.dim, 1.0);
+                    }
+                    g.text(tr(name), Rect::new(cx, cy + ch + 5.0, cx + cw, cy + ch + 22.0), 11.5, if sel { SEMIBOLD } else { 400 }, Align::Left, if sel { t.text } else { t.dim });
+                    add(r, act);
+                }
+                button!(Rect::xywh(x0, H - 52.0, 190.0, 32.0), "Open themes folder…", Act::Cmd(crate::ui::id::THEME_DIR));
+                button!(Rect::xywh(x0 + 200.0, H - 52.0, 190.0, 32.0), "Designer", Act::Section(2));
+            }
+            2 => {
+                let slots = [t.bg, t.panel, t.line, t.text, t.dim, t.faint, a];
+                for (i, (label, c)) in COLOR_SLOTS.iter().zip(slots).enumerate() {
+                    let cx = x0 + i as f32 * 88.0;
+                    let r = Rect::xywh(cx, y, 80.0, 62.0);
+                    let act = Act::Cmd(crate::ui::id::DESIGN_COLOR0 + i as u32);
+                    if hot.as_ref() == Some(&act) {
+                        g.round(r.inset(-2.0, -2.0), 10.0, t.text.alpha(0.05));
+                    }
+                    let (sx, sy) = (cx + 40.0, y + 19.0);
+                    g.circle(sx, sy, 17.5, t.line.mix(t.text, 0.3));
+                    g.circle(sx, sy, 16.0, if i == 1 || i == 2 { t.bg.mix(Color { a: 1.0, ..c }, c.a.max(0.25)) } else { c });
+                    let label = tr(label).to_string();
+                    g.text(&label, Rect::new(cx - 4.0, y + 42.0, cx + 84.0, y + 60.0), 11.0, 400, Align::Center, t.dim);
+                    add(r, act);
+                }
+                y += 68.0;
+                switch!(Key::AccentCover, "Accent from cover", tr("The accent colour follows the album art."));
+                y += 14.0;
+                pics!(x0, "STYLE", Mini::Style, 84.0, pk(Pick::DStyle, &[(0, "Flat"), (1, "Glass"), (2, "Cyber")]));
+                pics!(col2, "CORNERS", Mini::Corners, 84.0, pk(Pick::DCorners, &[(25, "Sharp"), (100, "Soft"), (180, "Round")]));
+                y += 104.0;
+                pics!(x0, "SPECTRUM", Mini::Bars, 62.0, pk(Pick::DBars, &[(0, "Bars"), (1, "Thin"), (2, "LED"), (3, "Peaks")]));
+                pics!(col2, "GLOW", Mini::Glow, 62.0, pk(Pick::DGlow, &[(0, "Off"), (30, "Soft"), (60, "Medium"), (100, "Strong")]));
+                y += 104.0;
+                let pic = match &image {
+                    Some(p) => p.rsplit(['\\', '/']).next().unwrap_or("").to_string(),
+                    None => tr("Picture…").to_string(),
+                };
+                seg_row!("Background", Pick::DBg, [(0, tr("Colour")), (1, tr("Blurred cover")), (2, pic)]);
+                seg_row!("Darken picture / cover", Pick::DDim, [(30, "30%"), (50, "50%"), (70, "70%"), (85, "85%"), (100, "100%")]);
+                button!(Rect::xywh(x0, H - 52.0, 190.0, 32.0), "Save as theme…", Act::Cmd(crate::ui::id::DESIGN_SAVE));
+                button!(Rect::xywh(x0 + 200.0, H - 52.0, 190.0, 32.0), "Undo changes", Act::Theme(cur_theme.clone()));
+            }
+            3 => {
+                switch!(Key::Hub, "Hub", tr("A small strip at the screen edge; hover it for the controls."));
+                switch!(Key::HubPop, "Show on track change", "");
+                switch!(Key::HubFullscreen, "Hide in full screen", "");
+                switch!(Key::HubCloseMin, "Close to the taskbar", tr("With the hub on, X keeps foobar running. Quit: Menu > File > Exit."));
+                y += 14.0;
+                pics!(x0, "MODE", Mini::HubMode, 84.0, pk(Pick::HubMode, &[(0, "Island"), (1, "Compact"), (2, "Control")]));
+                pics!(col2, "POSITION", Mini::HubPos, 84.0, pk(Pick::HubPos, &[(0, "Bottom"), (1, "Top")]));
+                y += 104.0;
+                seg_row!("Style", Pick::HubStyle, [(0, tr("Theme")), (1, tr("Glass")), (2, tr("Black")), (3, tr("White"))]);
+                seg_row!("Size", Pick::HubSize, [(0, "S"), (1, "M"), (2, "L")]);
+                seg_row!("Align", Pick::HubAlign, [(0, tr("Left")), (1, tr("Centre")), (2, tr("Right"))]);
+                seg_row!("Layer", Pick::HubLayer, [(0, tr("Always on top")), (1, tr("Normal")), (2, tr("Below windows"))]);
+            }
+            4 => {
+                switch!(Key::Lan, "Allow network access", tr("Phone and tablet remote, protected by a key. Windows Firewall may ask."));
+                switch!(Key::Requests, "Accept song requests", tr("A chat bot adds the track to the queue with !sr."));
+                switch!(Key::Safe, "Stream safe mode", tr("Tracks tagged NOSTREAM are skipped automatically."));
+                let np_desc = if np_dir.is_empty() { tr("For overlays that read a file. Off: nothing is written to disk.").to_string() } else { format!("{}{np_dir}\\nowplaying.json", tr("Writing: ")) };
+                switch!(Key::NpFile, "Write nowplaying.json", np_desc);
+                label!("Request cooldown", "");
+                seg_acts!([30u64, 60, 120, 300]
+                    .into_iter()
+                    .map(|s| {
+                        let l = if s < 60 { tr("{n} s").replace("{n}", &s.to_string()) } else { tr("{n} min").replace("{n}", &(s / 60).to_string()) };
+                        (Act::Cooldown(s), l, s == cooldown)
+                    })
+                    .collect());
+                next!();
+                y += 20.0;
+                group!("COPY TO CLIPBOARD");
+                let bw = (x1 - x0 - 10.0) / 2.0;
+                button!(Rect::xywh(x0, y, bw, 32.0), "Now playing (!song)", Act::Cmd(crate::ui::id::COPY_NP));
+                button!(Rect::xywh(x0 + bw + 10.0, y, bw, 32.0), "Song request (!sr)", Act::Cmd(crate::ui::id::COPY_REQ));
+                y += 42.0;
+                button!(Rect::xywh(x0, y, bw, 32.0), "Remote address", Act::Cmd(crate::ui::id::COPY_REMOTE));
+                button!(Rect::xywh(x0 + bw + 10.0, y, bw, 32.0), "Stream files folder…", Act::Cmd(crate::ui::id::STREAM_DIR));
+            }
+            5 => {
+                pics!(x0, "STYLE", Mini::OvStyle, 100.0, pk(Pick::OvStyle, &[(0, "Card"), (1, "Bottom band"), (2, "Minimal"), (3, "Vinyl"), (4, "Glass")]));
+                y += 104.0;
+                pics!(x0, "POSITION", Mini::OvPos, 84.0, pk(Pick::OvPos, &[(0, "Bottom left"), (1, "Bottom right"), (2, "Top left"), (3, "Top right")]));
+                y += 108.0;
+                label!("Show", "");
+                seg_acts!([(Key::OvCover, "Cover"), (Key::OvProgress, "Progress"), (Key::OvAlbum, "Album"), (Key::OvTime, "Time")]
+                    .into_iter()
+                    .map(|(k, l)| (Act::Toggle(k), tr(l).to_string(), on(k)))
+                    .collect());
+                next!();
+                let sec_label = |n: u32| tr("{n} s").replace("{n}", &n.to_string());
+                seg_row!("Auto-hide", Pick::OvHide, [(0, tr("Always").to_string()), (10, sec_label(10)), (20, sec_label(20)), (30, sec_label(30))]);
+                seg_row!("Size", Pick::OvScale, [(80, "80%"), (100, "100%"), (125, "125%"), (150, "150%")]);
+                g.para(tr("Changes reach OBS at once; the address stays the same."), Rect::new(x0, H - 84.0, x1, H - 62.0), 11.5, 400, Align::Left, t.faint);
+                button!(Rect::xywh(x0, H - 52.0, 190.0, 32.0), "Copy overlay URL", Act::Cmd(crate::ui::id::OVERLAY_LIVE));
+                button!(Rect::xywh(x0 + 200.0, H - 52.0, 190.0, 32.0), "Open in browser", Act::Cmd(crate::ui::id::OPEN_OVERLAY));
+            }
+            6 => {
+                switch!(Key::WebOn, "Web server", tr("Stream Deck, phone remote and OBS overlays. Off: no port is opened."));
+                y += 18.0;
+                group!("CONNECTION");
+                let ok = port != 0;
+                g.circle(x0 + 5.0, y + 9.0, 4.5, if ok { Color::hex(0x2BD576) } else { t.faint });
+                let line = if !on(Key::WebOn) { tr("Off: no port is open.").to_string() } else if ok { format!("{}http://127.0.0.1:{port}/api", tr("Listening: ")) } else { tr("Server not running (the port may be taken)").into() };
+                g.text(&line, Rect::new(x0 + 18.0, y, x1, y + 18.0), 12.5, SEMIBOLD, Align::Left, t.text);
+                y += 28.0;
+                if port != 8880 && ok {
+                    g.para(tr("Note: 8880 was taken. Point FOOBAR_BASE in the plugins to this port, or close the program using 8880."), Rect::new(x0, y, x1, y + 36.0), 11.5, 400, Align::Left, Color::hex(0xE5A13B));
+                    y += 40.0;
+                }
+                if let Some(ip) = lan_ip.filter(|_| on(Key::Lan)) {
+                    g.text(&format!("{}http://{ip}:{port}/api{}", tr("Network address: "), tr(" (key required)")), Rect::new(x0 + 18.0, y, x1, y + 18.0), 12.0, 400, Align::Left, t.dim);
+                    y += 26.0;
+                }
+                y += 10.0;
+                group!("STREAM DECK");
+                g.para(
+                    tr("Nova speaks Beefweb's API at the same address. Your Stream Deck plugins (Foobar2000 Control, Foobar2000 Knobs) connect straight to Nova without another component."),
+                    Rect::new(x0, y, x1, y + 54.0), 12.0, 400, Align::Left, t.dim,
+                );
+                y += 62.0;
+                g.para(
+                    tr("Play / Pause, Stop, Next / Previous, Random, Volume +/− and mute, Volume knob, Seek, Playback order, Playlist select and browse, Now playing + cover, Favourite playlist, Sleep timer."),
+                    Rect::new(x0, y, x1, y + 54.0), 12.0, 400, Align::Left, t.faint,
+                );
+                button!(Rect::xywh(x0, H - 52.0, 220.0, 32.0), "Open remote in browser", Act::Cmd(crate::ui::id::OPEN_REMOTE));
+            }
+            _ => {
+                g.text(&format!("Nova {}", crate::VERSION), Rect::new(x0, y, x1, y + 24.0), 16.0, SEMIBOLD, Align::Left, t.text);
+                y += 30.0;
+                g.para(
+                    tr("A foobar2000 interface written from scratch in pure Rust. No outside components; it uses no CPU when idle and draws only when something changes."),
+                    Rect::new(x0, y, x1, y + 54.0), 12.5, 400, Align::Left, t.dim,
+                );
+                y += 70.0;
+                let lines = [
+                    ("Settings file", "profile\\nova.cfg"),
+                    ("Themes", "profile\\nova\\themes\\*.ini"),
+                    ("Languages", "profile\\nova\\lang\\*.lang"),
+                    ("Stream files", "profile\\nova\\stream"),
+                    ("Shortcuts", tr("F11 TV mode · Esc full window · Space play/pause")),
+                ];
+                for (k, v) in lines {
+                    rh = 40.0;
+                    g.text(tr(k), Rect::new(x0, y + 10.0, x0 + 150.0, y + 30.0), 12.5, SEMIBOLD, Align::Left, t.text);
+                    g.text(v, Rect::new(x0 + 160.0, y + 10.0, x1, y + 30.0), 12.5, 400, Align::Left, t.dim);
+                    next!();
+                }
+            }
+        }
+        let _ = (y, rh);
+        if !st.g.end() {
+            unsafe { InvalidateRect(st.hwnd, std::ptr::null(), 0) };
+        }
+    }
+
+    fn settings_hit(&self, x: f32, y: f32) -> Option<Act> {
+        let st = self.settings.as_ref()?;
+        st.items.iter().rev().find(|(r, _)| r.contains(x, y)).map(|(_, a)| a.clone())
+    }
+
+    fn settings_move(&mut self, x: f32, y: f32) {
+        let hit = self.settings_hit(x, y);
+        if let Some(st) = self.settings.as_mut() {
+            if hit != st.hot {
+                st.hot = hit;
+                unsafe { InvalidateRect(st.hwnd, std::ptr::null(), 0) };
+            }
+        }
+    }
+
+    /// Repaints everything after the designer changed `self.theme` in place.
+    pub fn design_applied(&mut self) {
+        self.dark = self.theme.dark;
+        self.accent = self.theme.accent.unwrap_or(self.cover_accent);
+        self.apply_theme();
+        self.invalidate_all();
+        self.publish_web();
+        if let Some(hub) = &self.hub {
+            unsafe { InvalidateRect(hub.hwnd, std::ptr::null(), 0) };
+        }
+        self.settings_refresh();
+    }
+
+    /// Switches the UI language and redraws every window that shows text.
+    pub fn set_lang(&mut self, code: &str) {
+        self.lang = code.to_string();
+        crate::lang::set(code);
+        self.retext_edit();
+        self.invalidate_all();
+        if let Some(hub) = &self.hub {
+            unsafe { InvalidateRect(hub.hwnd, std::ptr::null(), 0) };
+        }
+        if let Some(st) = &self.settings {
+            let title = utf16(&format!("Nova · {}\0", tr("Settings")));
+            unsafe { SetWindowTextW(st.hwnd, title.as_ptr()) };
+        }
+    }
+
+    /// Applies a click; returns a menu command that must run with the app not borrowed.
+    fn settings_click(&mut self, x: f32, y: f32) -> Option<u32> {
+        let act = self.settings_hit(x, y)?;
+        let mut designed = false;
+        match act {
+            Act::Section(i) => {
+                if let Some(st) = self.settings.as_mut() {
+                    st.section = i;
+                    st.themes = crate::theme::all(); // user files may have changed
+                    st.langs = crate::lang::choices();
+                }
+            }
+            Act::Theme(name) => {
+                self.set_theme(&name);
+                self.apply_theme();
+                self.publish_web();
+                if let Some(hub) = &self.hub {
+                    unsafe { InvalidateRect(hub.hwnd, std::ptr::null(), 0) };
+                }
+            }
+            Act::Lang(code) => self.set_lang(&code),
+            Act::Mode(m) => self.set_mode(m),
+            Act::Toggle(k) => match k {
+                Key::Spectrum => {
+                    self.show_spectrum = !self.show_spectrum;
+                    self.invalidate_all();
+                }
+                Key::Hub => self.hub_set(!self.hub_on),
+                Key::HubPop => self.hub_pop = !self.hub_pop,
+                Key::HubCloseMin => self.close_min = !self.close_min,
+                Key::HubFullscreen => self.hub_fullscreen_hide = !self.hub_fullscreen_hide,
+                Key::Lan => {
+                    self.web_lan = !self.web_lan;
+                    crate::web::set_lan(self.web_lan);
+                }
+                Key::Requests => self.requests_on = !self.requests_on,
+                Key::Safe => self.safe_mode = !self.safe_mode,
+                Key::NpFile => self.np_file_toggle(),
+                Key::OvCover => self.ov.cover = !self.ov.cover,
+                Key::OvProgress => self.ov.progress = !self.ov.progress,
+                Key::OvAlbum => self.ov.album = !self.ov.album,
+                Key::OvTime => self.ov.time = !self.ov.time,
+                Key::WebOn => {
+                    self.web_on = !self.web_on;
+                    if self.web_on {
+                        crate::web::start(self.hwnd, self.web_port, self.web_lan, &self.web_key, crate::ui::nova_dir("stream"));
+                    } else {
+                        crate::web::stop();
+                    }
+                }
+                Key::AccentCover => {
+                    self.theme.accent = if self.theme.accent.is_some() { None } else { Some(self.accent) };
+                    designed = true;
+                }
+            },
+            Act::Pick(p, v) => match p {
+                Pick::HubStyle => {
+                    self.hub_style = v;
+                    self.hub_restyle();
+                }
+                Pick::HubSize => {
+                    self.hub_size = v;
+                    self.hub_restyle();
+                }
+                Pick::HubPos => {
+                    self.hub_top = v == 1;
+                    self.hub_restyle();
+                }
+                Pick::HubLayer => {
+                    self.hub_layer = v;
+                    self.hub_restyle();
+                }
+                Pick::HubMode => {
+                    self.hub_mode = v;
+                    self.hub_restyle();
+                }
+                Pick::HubAlign => {
+                    self.hub_align = v;
+                    self.hub_restyle();
+                }
+                Pick::OvStyle => self.ov.style = v,
+                Pick::OvPos => self.ov.pos = v,
+                Pick::OvHide => self.ov.hide = v,
+                Pick::OvScale => self.ov.scale = v,
+                Pick::LibMode => {
+                    self.lib_mode = v;
+                    self.lib.scroll = 0.0;
+                    self.invalidate_all();
+                }
+                Pick::DStyle => {
+                    self.theme.style = [Style::Flat, Style::Glass, Style::Cyber][v.min(2) as usize];
+                    designed = true;
+                }
+                Pick::DGlow => {
+                    self.theme.glow = v as f32 / 100.0;
+                    designed = true;
+                }
+                Pick::DCorners => {
+                    self.theme.corners = v as f32 / 100.0;
+                    designed = true;
+                }
+                Pick::DBars => {
+                    self.theme.bars = v.min(3) as u8;
+                    designed = true;
+                }
+                Pick::DBg => match v {
+                    2 => return Some(crate::ui::id::DESIGN_IMAGE), // file dialog runs unborrowed
+                    _ => {
+                        self.theme_image = None;
+                        self.theme.cover_bg = v == 1;
+                        designed = true;
+                    }
+                },
+                Pick::DDim => {
+                    let f = v as f32 / 100.0;
+                    if self.theme_image.is_some() {
+                        self.theme.image_dim = f;
+                    } else {
+                        self.theme.overlay = f;
+                    }
+                    designed = true;
+                }
+            },
+            Act::Cooldown(s) => self.req_cooldown_s = s,
+            Act::Cmd(c) => return Some(c),
+        }
+        if designed {
+            self.design_applied(); // a draft: kept in memory until saved as a theme
+        }
+        self.publish_web(); // overlay pages pick up the new look through their event stream
+        self.save_config();
+        self.settings_refresh();
+        None
+    }
+}
+
+/// The chip value closest to `v` (0..1) among percent steps.
+fn nearest(v: f32, steps: &[u32]) -> u32 {
+    let p = (v * 100.0).round() as i32;
+    *steps.iter().min_by_key(|s| (**s as i32 - p).abs()).unwrap_or(&0)
+}
+
+/// A small live mock-up of the player in the theme's colours.
+fn theme_preview(g: &mut Gfx, r: Rect, th: &Theme, acc: Color) {
+    g.round(r, 10.0, th.bg);
+    if th.style == Style::Cyber {
+        let mut x = r.l + 10.0;
+        while x < r.r {
+            g.fill(Rect::new(x, r.t + 2.0, x + 1.0, r.b - 2.0), acc.alpha(0.10));
+            x += 12.0;
+        }
+    }
+    let side = Rect::new(r.l + 7.0, r.t + 7.0, r.l + 36.0, r.b - 19.0);
+    g.round(side, 5.0, acc.alpha(0.55));
+    for i in 0..4 {
+        let y = r.t + 10.0 + i as f32 * 10.0;
+        g.round(Rect::new(r.l + 43.0, y, r.r - 8.0 - (i % 2) as f32 * 18.0, y + 4.0), 2.0, if i == 1 { acc } else { th.text.alpha(0.35) });
+    }
+    let bar = Rect::new(r.l, r.b - 15.0, r.r, r.b);
+    g.round(bar, 10.0, th.panel.alpha(th.panel.a.max(0.06) * 2.0));
+    if th.glow > 0.0 {
+        g.circle(r.cx(), bar.cy(), 8.0, acc.alpha(0.25 * th.glow));
+    }
+    g.circle(r.cx(), bar.cy(), 4.5, acc);
+    g.round_stroke(r, 10.0, th.line.alpha(th.line.a.max(0.1)), 1.0);
+}
+
+/// What a picture tile in the settings shows.
+#[derive(Clone, Copy)]
+enum Mini {
+    Window,
+    Lib,
+    Style,
+    Corners,
+    Bars,
+    Glow,
+    HubMode,
+    HubPos,
+    OvStyle,
+    OvPos,
+}
+
+/// Small drawn previews for the picture pickers, in the current theme's colours: each shows what
+/// its choice changes. Plain shapes, so they cost nothing and stay sharp at any DPI.
+fn mini(g: &mut Gfx, kind: Mini, v: u32, r: Rect, t: &Theme, a: Color) {
+    let ink = t.text.alpha(0.35);
+    let card = t.text.alpha(0.10);
+    g.round(r, 8.0, t.text.alpha(0.05));
+    let i = r.inset(8.0, 8.0);
+    let lines = |g: &mut Gfx, x: f32, y: f32, r: f32, n: usize, hi: usize| {
+        for k in 0..n {
+            let ly = y + k as f32 * 7.0;
+            g.round(Rect::new(x, ly, r - (k % 2) as f32 * 10.0, ly + 3.0), 1.5, if k == hi { a } else { ink });
+        }
+    };
+    // a screen frame for "where on the screen" pickers
+    let screen = |g: &mut Gfx| {
+        g.round_stroke(i, 3.0, ink, 1.0);
+    };
+    match kind {
+        Mini::Window => match v {
+            0 => {
+                g.round(Rect::xywh(i.l, i.t, 18.0, 18.0), 3.0, a.alpha(0.7));
+                lines(g, i.l + 24.0, i.t + 2.0, i.r, 3, 9);
+                g.round(Rect::new(i.l, i.b - 6.0, i.r, i.b), 2.0, card);
+                g.circle(i.cx(), i.b - 3.0, 2.5, a);
+            }
+            1 => {
+                screen(g);
+                let c = Rect::new(i.r - 36.0, i.b - 16.0, i.r - 3.0, i.b - 3.0);
+                g.round(c, 3.0, t.text.alpha(0.22));
+                g.round(Rect::xywh(c.l + 2.0, c.t + 2.0, 9.0, 9.0), 2.0, a);
+            }
+            _ => {
+                g.round(Rect::xywh(i.l, i.t, i.h(), i.h()), 3.0, a.alpha(0.7));
+                lines(g, i.l + i.h() + 8.0, i.t + 6.0, i.r, 3, 1);
+            }
+        },
+        Mini::Lib => {
+            let (cols, rows) = match v {
+                0 => (3, 1),
+                1 => (5, 2),
+                _ => (0, 0),
+            };
+            if cols == 0 {
+                for k in 0..4 {
+                    let y = i.t + k as f32 * 9.0;
+                    g.round(Rect::xywh(i.l, y, 7.0, 7.0), 1.5, a.alpha(0.7));
+                    g.round(Rect::new(i.l + 11.0, y + 2.0, i.r - (k % 2) as f32 * 14.0, y + 5.0), 1.5, ink);
+                }
+            } else {
+                let gap = 4.0;
+                let s = ((i.w() - gap * (cols - 1) as f32) / cols as f32).min((i.h() - gap * (rows - 1) as f32) / rows as f32);
+                for row in 0..rows {
+                    for c in 0..cols {
+                        g.round(Rect::xywh(i.l + c as f32 * (s + gap), i.t + row as f32 * (s + gap), s, s), 2.0, if (row + c) % 3 == 0 { a.alpha(0.7) } else { t.text.alpha(0.22) });
+                    }
+                }
+            }
+        }
+        Mini::Style => {
+            match v {
+                1 => {
+                    // glass: soft colour behind translucent panels with a bright top edge
+                    g.circle(i.l + 14.0, i.t + 10.0, 14.0, a.alpha(0.35));
+                    g.circle(i.r - 10.0, i.b - 4.0, 12.0, t.text.alpha(0.12));
+                    let p = Rect::new(i.l + 4.0, i.t + 4.0, i.r - 4.0, i.b - 2.0);
+                    g.round(p, 6.0, t.text.alpha(0.10));
+                    g.line(p.l + 6.0, p.t + 0.5, p.r - 6.0, p.t + 0.5, t.text.alpha(0.5), 1.0);
+                }
+                2 => {
+                    // cyber: grid and corner brackets
+                    let mut x = r.l + 6.0;
+                    while x < r.r {
+                        g.line(x, r.t + 3.0, x, r.b - 3.0, a.alpha(0.14), 1.0);
+                        x += 8.0;
+                    }
+                    let b = Rect::new(i.l + 6.0, i.t + 2.0, i.r - 6.0, i.b - 2.0);
+                    for (x, y, dx, dy) in [(b.l, b.t, 1.0, 1.0), (b.r, b.t, -1.0, 1.0), (b.l, b.b, 1.0, -1.0), (b.r, b.b, -1.0, -1.0)] {
+                        g.line(x, y, x + dx * 8.0, y, a, 1.5);
+                        g.line(x, y, x, y + dy * 8.0, a, 1.5);
+                    }
+                }
+                _ => {
+                    g.round(Rect::new(i.l + 4.0, i.t + 4.0, i.r - 4.0, i.b - 2.0), 4.0, card);
+                }
+            }
+            g.circle(i.cx(), i.cy() + 1.0, 6.0, a);
+        }
+        Mini::Corners => {
+            let k = v as f32 / 100.0;
+            let p = Rect::new(i.l + 2.0, i.t, i.r - 2.0, i.b);
+            g.round(p, 8.0 * k, card);
+            g.round_stroke(p, 8.0 * k, ink, 1.0);
+            g.round(Rect::new(p.l + 8.0, p.b - 14.0, p.l + 38.0, p.b - 5.0), 4.5 * k, a);
+        }
+        Mini::Bars => {
+            const H: [f32; 7] = [0.45, 0.8, 1.0, 0.7, 0.55, 0.85, 0.4];
+            let bw = i.w() / H.len() as f32;
+            for (k, h) in H.iter().enumerate() {
+                let b = Rect::new(i.l + k as f32 * bw + 1.0, i.b - i.h() * h, i.l + (k + 1) as f32 * bw - 1.0, i.b);
+                match v {
+                    1 => g.line(b.cx(), b.t, b.cx(), b.b, a, 2.0),
+                    2 => {
+                        let mut y = b.b;
+                        while y - 3.0 >= b.t {
+                            g.fill(Rect::new(b.l, y - 3.0, b.r, y), a);
+                            y -= 4.5;
+                        }
+                    }
+                    3 => {
+                        g.fill(b, a.alpha(0.18));
+                        g.fill(Rect::new(b.l, b.t, b.r, b.t + 2.5), a);
+                    }
+                    _ => g.round(b, 1.5, a),
+                }
+            }
+        }
+        Mini::Glow => {
+            let (cx, cy, rad) = (r.cx(), r.cy(), 9.0);
+            let amt = v as f32 / 100.0;
+            for k in (1..=4).rev() {
+                let kf = k as f32;
+                g.circle(cx, cy, rad + kf * 3.0, a.alpha(0.08 * amt * (5.0 - kf) / 4.0 * 1.6));
+            }
+            g.circle(cx, cy, rad, a);
+            g.icon(crate::gfx::Icon::Play, Rect::xywh(cx - 4.0, cy - 5.0, 10.0, 10.0), Color::hex(0x0B0C10));
+        }
+        Mini::HubMode => {
+            screen(g);
+            let w = [52.0, 30.0, 56.0][v.min(2) as usize];
+            let p = Rect::xywh(i.cx() - w / 2.0, i.b - 14.0, w, 10.0);
+            g.round(p, 5.0, t.text.alpha(0.25));
+            g.circle(p.l + 5.0, p.cy(), 3.0, a);
+            match v {
+                1 => {
+                    for k in 0..3 {
+                        let x = p.l + 12.0 + k as f32 * 4.0;
+                        g.line(x, p.b - 2.5, x, p.t + 2.5 + (k % 2) as f32 * 2.0, a, 1.5);
+                    }
+                }
+                2 => {
+                    for k in 0..3 {
+                        g.circle(p.l + 20.0 + k as f32 * 9.0, p.cy(), if k == 1 { 2.5 } else { 1.8 }, t.text);
+                    }
+                    g.line(p.l + 4.0, p.b + 2.0, p.l + w * 0.55, p.b + 2.0, a, 1.0);
+                }
+                _ => g.round(Rect::new(p.l + 11.0, p.cy() - 1.5, p.r - 6.0, p.cy() + 1.5), 1.5, ink),
+            }
+        }
+        Mini::HubPos => {
+            screen(g);
+            let y = if v == 1 { i.t + 4.0 } else { i.b - 12.0 };
+            let p = Rect::xywh(i.cx() - 24.0, y, 48.0, 8.0);
+            g.round(p, 4.0, a);
+        }
+        Mini::OvStyle => {
+            // a dark "video" with the overlay in the corner
+            g.round(r, 8.0, Color::hex(0x15171C));
+            g.circle(r.r - 22.0, r.t + 16.0, 10.0, Color::hex(0x2A2E38));
+            let base = Rect::new(r.l + 7.0, r.b - 20.0, r.l + 62.0, r.b - 6.0);
+            let w = Color::hex(0xFFFFFF);
+            match v {
+                1 => {
+                    g.fill(Rect::new(r.l + 1.0, r.b - 14.0, r.r - 1.0, r.b - 4.0), Color::hex(0x000000).alpha(0.7));
+                    g.round(Rect::new(r.l + 8.0, r.b - 11.0, r.l + 50.0, r.b - 8.0), 1.5, w.alpha(0.8));
+                }
+                2 => {
+                    g.round(Rect::new(base.l, base.t + 2.0, base.r, base.t + 5.0), 1.5, w.alpha(0.9));
+                    g.round(Rect::new(base.l, base.t + 8.0, base.r - 18.0, base.t + 11.0), 1.5, w.alpha(0.5));
+                }
+                3 => {
+                    g.circle(base.l + 7.0, base.cy(), 7.5, Color::hex(0x0A0A0A));
+                    g.circle(base.l + 7.0, base.cy(), 2.5, a);
+                    g.round(Rect::new(base.l + 18.0, base.cy() - 1.5, base.r, base.cy() + 1.5), 1.5, w.alpha(0.8));
+                }
+                4 => {
+                    g.round(base, 4.0, w.alpha(0.16));
+                    g.round_stroke(base, 4.0, w.alpha(0.45), 1.0);
+                    g.round(Rect::xywh(base.l + 3.0, base.t + 3.0, 8.0, 8.0), 1.5, a);
+                    g.round(Rect::new(base.l + 14.0, base.cy() - 1.5, base.r - 4.0, base.cy() + 1.5), 1.5, w.alpha(0.8));
+                }
+                _ => {
+                    g.round(base, 3.0, Color::hex(0x000000).alpha(0.75));
+                    g.round(Rect::xywh(base.l + 3.0, base.t + 3.0, 8.0, 8.0), 1.5, a);
+                    g.round(Rect::new(base.l + 14.0, base.cy() - 1.5, base.r - 4.0, base.cy() + 1.5), 1.5, w.alpha(0.8));
+                }
+            }
+        }
+        Mini::OvPos => {
+            screen(g);
+            let (w, h) = (24.0, 9.0);
+            let x = if v % 2 == 1 { i.r - w - 3.0 } else { i.l + 3.0 };
+            let y = if v >= 2 { i.t + 3.0 } else { i.b - h - 3.0 };
+            g.round(Rect::xywh(x, y, w, h), 2.5, a);
+        }
+    }
+}
+
+fn xy(lp: LPARAM, s: f32) -> (f32, f32) {
+    (((lp & 0xFFFF) as i16) as f32 / s, (((lp >> 16) & 0xFFFF) as i16) as f32 / s)
+}
+
+unsafe extern "system" fn settings_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    use crate::ui::with_app;
+    let s = || GetDpiForWindow(h).max(96) as f32 / 96.0;
+    match msg {
+        WM_CLOSE => {
+            if with_app(|a| a.settings = None).is_none() {
+                DestroyWindow(h);
+            }
+            0
+        }
+        WM_ERASEBKGND => 1,
+        WM_PAINT => {
+            let mut ps: PAINTSTRUCT = std::mem::zeroed();
+            BeginPaint(h, &mut ps);
+            let done = with_app(|a| a.settings_paint());
+            EndPaint(h, &ps);
+            if done.is_none() {
+                PostMessageW(h, WM_SET_REPAINT, 0, 0);
+            }
+            0
+        }
+        WM_SET_REPAINT => {
+            InvalidateRect(h, std::ptr::null(), 0);
+            0
+        }
+        WM_SIZE => {
+            let (w, hh) = ((lp & 0xFFFF) as u32, ((lp >> 16) & 0xFFFF) as u32);
+            with_app(|a| {
+                if let Some(st) = a.settings.as_mut() {
+                    st.g.resize(w, hh);
+                }
+            });
+            0
+        }
+        WM_DPICHANGED => {
+            let dpi = (wp & 0xFFFF) as f32;
+            with_app(|a| {
+                if let Some(st) = a.settings.as_mut() {
+                    st.g.set_dpi(dpi);
+                }
+            });
+            let r = &*(lp as *const RECT);
+            SetWindowPos(h, null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            0
+        }
+        WM_MOUSEMOVE => {
+            let (x, y) = xy(lp, s());
+            with_app(|a| a.settings_move(x, y));
+            let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
+            TrackMouseEvent(&mut t);
+            0
+        }
+        WM_MOUSELEAVE => {
+            with_app(|a| a.settings_move(-1.0, -1.0));
+            0
+        }
+        WM_SETCURSOR => {
+            if (lp & 0xFFFF) == 1 && with_app(|a| a.settings.as_ref().is_some_and(|st| st.hot.is_some())).unwrap_or(false) {
+                SetCursor(LoadCursorW(null_mut(), IDC_HAND as *const u16));
+                return 1;
+            }
+            DefWindowProcW(h, msg, wp, lp)
+        }
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+            let (x, y) = xy(lp, s());
+            if let Some(cmd) = with_app(|a| a.settings_click(x, y)).flatten() {
+                crate::ui::run_command(cmd);
+                with_app(|a| a.settings_refresh());
+            }
+            0
+        }
+        WM_KEYDOWN if wp == VK_ESCAPE as usize => {
+            PostMessageW(h, WM_CLOSE, 0, 0);
+            0
+        }
+        _ => DefWindowProcW(h, msg, wp, lp),
+    }
+}

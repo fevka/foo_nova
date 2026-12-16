@@ -1,0 +1,396 @@
+//! UI language. English is the source text: every visible string goes through `tr()`.
+//! Turkish is built in; `profile\nova\lang\<code>.lang` files ("English = Translation" per line) add
+//! languages or override built-in lines. Web pages mark text as {{English}} and are translated when served.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::RwLock;
+
+type Map = HashMap<&'static str, &'static str>;
+static CUR: RwLock<Option<Map>> = RwLock::new(None);
+static CODE: RwLock<String> = RwLock::new(String::new());
+
+/// The text in the active language; English (the key itself) when there is no translation.
+pub fn tr(en: &str) -> &str {
+    CUR.read().ok().and_then(|m| m.as_ref().and_then(|m| m.get(en).copied())).unwrap_or(en)
+}
+
+/// Active language code after resolving "auto" (en, tr or a .lang file name).
+pub fn active() -> String {
+    CODE.read().map(|c| c.clone()).unwrap_or_default()
+}
+
+pub fn dir() -> Option<PathBuf> {
+    crate::fb::profile_path().map(|p| PathBuf::from(p).join("nova").join("lang"))
+}
+
+fn system_is_turkish() -> bool {
+    (unsafe { crate::win::GetUserDefaultUILanguage() } & 0x3FF) == 0x1F
+}
+
+/// Switches the language: "auto" (Windows UI language), "en", "tr" or the name of a .lang file.
+pub fn set(code: &str) {
+    let code = match code {
+        "auto" | "" => if system_is_turkish() { "tr" } else { "en" },
+        c => c,
+    };
+    let mut map: Option<Map> = None;
+    if code == "tr" {
+        map = Some(TR.iter().copied().collect());
+    }
+    if code != "en" {
+        if let Some(text) = dir().and_then(|d| std::fs::read(d.join(format!("{code}.lang"))).ok()) {
+            // shortcut: the file text is leaked so its slices can live in the 'static map; one small leak per language switch
+            let text: &'static str = Box::leak(crate::app::decode_text(&text).into_boxed_str());
+            let m = map.get_or_insert_with(HashMap::new);
+            for (k, v) in parse(text) {
+                m.insert(k, v);
+            }
+        }
+    }
+    if let Ok(mut c) = CUR.write() {
+        *c = map;
+    }
+    if let Ok(mut c) = CODE.write() {
+        *c = code.to_string();
+    }
+}
+
+fn parse(text: &str) -> impl Iterator<Item = (&str, &str)> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with(';'))
+        .filter_map(|l| l.split_once(" = ").or_else(|| l.split_once('=')))
+        .map(|(k, v)| (k.trim(), v.trim()))
+        .filter(|(k, v)| !k.is_empty() && !v.is_empty())
+}
+
+/// Choices for the settings page: auto, English, Turkish, then every other .lang file. Writes the
+/// translation template the first time so anyone can start a new language from it.
+pub fn choices() -> Vec<(String, String)> {
+    let mut v = vec![("auto".to_string(), "Auto".to_string()), ("en".into(), "English".into()), ("tr".into(), "Türkçe".into())];
+    let Some(d) = dir() else { return v };
+    if !d.exists() && std::fs::create_dir_all(&d).is_ok() {
+        let mut t = String::from(
+            "; Nova translation template. Copy this file to <language>.lang (for example de.lang),\r\n\
+             ; write the translation after each '=' and pick the language in Settings > Appearance.\r\n\
+             ; Lines left empty stay English. A tr.lang file overrides lines of the built-in Turkish.\r\n",
+        );
+        for (en, _) in TR {
+            t.push_str(&format!("{en} = \r\n"));
+        }
+        let _ = std::fs::write(d.join("_template.lang"), t);
+    }
+    let mut files: Vec<String> = std::fs::read_dir(&d)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            let stem = p.file_stem()?.to_string_lossy().into_owned();
+            (p.extension()?.eq_ignore_ascii_case("lang") && !stem.starts_with('_') && stem != "tr" && stem != "en").then_some(stem)
+        })
+        .collect();
+    files.sort();
+    v.extend(files.into_iter().map(|f| (f.clone(), f)));
+    v
+}
+
+/// Replaces every {{English}} in a web page with the active translation (quotes made safe for JS strings).
+pub fn localize(page: &str) -> String {
+    let mut out = String::with_capacity(page.len());
+    let mut rest = page;
+    while let Some(i) = rest.find("{{") {
+        let Some(j) = rest[i..].find("}}") else { break };
+        out.push_str(&rest[..i]);
+        out.push_str(&tr(&rest[i + 2..i + j]).replace('\'', "’").replace('<', "&lt;"));
+        rest = &rest[i + j + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Built-in Turkish. Keys must match the English source text exactly.
+pub static TR: &[(&str, &str)] = &[
+    // main window
+    ("Nothing playing yet", "Henüz bir şey çalmıyor"),
+    ("Esc: exit   Space: play/pause   ↑↓: track   ←→: seek", "Esc: çık   Boşluk: oynat/duraklat   ↑↓: parça   ←→: sar"),
+    ("Playlist", "Çalma listesi"),
+    ("Library", "Kütüphane"),
+    ("Double-click a track or press ▶", "Bir parçaya çift tıkla ya da ▶'e bas"),
+    ("No lyrics found", "Şarkı sözü bulunamadı"),
+    ("Lyrics will appear here", "Şarkı sözleri burada görünecek"),
+    ("{n} tracks", "{n} parça"),
+    ("{n} albums", "{n} albüm"),
+    ("This playlist is empty — drag files or folders here or add them from the ☰ menu", "Bu liste boş — dosya veya klasörleri buraya sürükleyin ya da ☰ menüsünden ekleyin"),
+    ("No tracks match the search", "Aramaya uyan parça yok"),
+    ("(no album)", "(albüm yok)"),
+    ("Your library looks empty", "Kütüphane boş görünüyor"),
+    ("Add your music folders and albums show up here as a grid", "Müzik klasörlerini ekleyince albümler burada ızgara olarak görünür"),
+    ("Add folder…", "Klasör ekle…"),
+    ("No albums match the search", "Aramaya uyan albüm yok"),
+    ("Show spectrum", "Spektrumu aç"),
+    ("Search: song, artist, album", "Ara: şarkı, sanatçı, albüm"),
+    ("In order", "Sıralı"),
+    ("Repeat playlist", "Listeyi tekrarla"),
+    ("Repeat track", "Parçayı tekrarla"),
+    ("Random", "Rastgele"),
+    ("Shuffle tracks", "Karışık (parça)"),
+    ("Shuffle albums", "Karışık (albüm)"),
+    ("Shuffle folders", "Karışık (klasör)"),
+    ("NOW PLAYING", "ŞİMDİ ÇALIYOR"),
+    ("Copied: ", "Kopyalandı: "),
+    // menus
+    ("File", "Dosya"),
+    ("Edit", "Düzen"),
+    ("View", "Görünüm"),
+    ("Playback", "Çalma"),
+    ("Help", "Yardım"),
+    ("New playlist", "Yeni liste"),
+    ("Rename\tF2", "Yeniden adlandır\tF2"),
+    ("Duplicate", "Çoğalt"),
+    ("Move left", "Sola taşı"),
+    ("Move right", "Sağa taşı"),
+    ("Sort", "Sırala"),
+    ("Undo\tCtrl+Z", "Geri al\tCtrl+Z"),
+    ("Redo\tCtrl+Y", "Yinele\tCtrl+Y"),
+    ("Delete playlist", "Listeyi sil"),
+    ("Delete the playlist \"{name}\" ({n} tracks)?", "\"{name}\" listesi ({n} parça) silinsin mi?"),
+    ("Play", "Oynat"),
+    ("Open folder", "Klasörü aç"),
+    ("Remove from playlist", "Listeden kaldır"),
+    ("Artist / album / track", "Sanatçı / albüm / parça"),
+    ("Title", "Başlık"),
+    ("Album", "Albüm"),
+    ("Year", "Yıl"),
+    ("File path", "Dosya yolu"),
+    ("Shuffle", "Karıştır"),
+    ("{name} (copy)", "{name} (kopya)"),
+    ("Settings…", "Ayarlar…"),
+    ("Full window", "Tam pencere"),
+    ("Mini player", "Mini oynatıcı"),
+    ("TV mode (F11)", "TV modu (F11)"),
+    ("TV mode", "TV modu"),
+    ("Theme", "Tema"),
+    ("Open themes folder…", "Tema klasörünü aç…"),
+    ("Language", "Dil"),
+    ("Live frequency bars in the bottom bar, drawn only while playing.", "Alt çubukta canlı frekans çubukları; yalnızca çalarken çizilir."),
+    ("The accent colour follows the album art.", "Vurgu rengi albüm kapağına uyar."),
+    ("Picture…", "Resim…"),
+    ("Darken picture / cover", "Resmi / kapağı koyulaştır"),
+    ("A small strip at the screen edge; hover it for the controls.", "Ekran kenarında küçük bir şerit; kontroller için üstüne gel."),
+    ("With the hub on, X keeps foobar running. Quit: Menu > File > Exit.", "Hub açıkken X foobar'ı kapatmaz. Çıkış: Menü > File > Exit."),
+    ("Style", "Stil"),
+    ("Size", "Boyut"),
+    ("Align", "Hiza"),
+    ("Layer", "Katman"),
+    ("Phone and tablet remote, protected by a key. Windows Firewall may ask.", "Telefon ve tabletten kumanda, anahtarla korunur. Windows Güvenlik Duvarı sorabilir."),
+    ("For overlays that read a file. Off: nothing is written to disk.", "Dosya okuyan overlay'ler için. Kapalı: diske hiçbir şey yazılmaz."),
+    ("Request cooldown", "İstek bekleme süresi"),
+    ("COPY TO CLIPBOARD", "PANOYA KOPYALA"),
+    ("Show", "Göster"),
+    ("Auto-hide", "Otomatik gizle"),
+    ("Changes reach OBS at once; the address stays the same.", "Değişiklikler OBS'e anında yansır; adres değişmez."),
+    ("Stream Deck, phone remote and OBS overlays. Off: no port is opened.", "Stream Deck, telefon kumandası ve OBS overlay'leri. Kapalı: hiçbir port açılmaz."),
+    ("STREAM DECK", "STREAM DECK"),
+    ("CORNERS", "KÖŞELER"),
+    ("Sharp", "Keskin"),
+    ("Round", "Yuvarlak"),
+    ("SPECTRUM", "SPEKTRUM"),
+    ("Bars", "Çubuk"),
+    ("Thin", "İnce"),
+    ("Peaks", "Tepe"),
+    ("Copy OBS overlay URL", "OBS overlay adresini kopyala"),
+    ("Copy now-playing URL (bot / !song)", "Şimdi çalıyor adresini kopyala (bot / !song)"),
+    ("Copy song request URL (bot / !sr)", "Şarkı isteği adresini kopyala (bot / !sr)"),
+    ("Copy remote URL", "Kumanda adresini kopyala"),
+    ("Open remote in browser", "Kumandayı tarayıcıda aç"),
+    ("Allow network access (phone, tablet)", "Ağdan erişime izin ver (telefon, tablet)"),
+    ("Accept song requests", "Şarkı isteklerini kabul et"),
+    ("Stream safe mode (skip NOSTREAM-tagged tracks)", "Yayın güvenli mod (NOSTREAM etiketlileri atla)"),
+    ("Open stream files folder…", "Yayın dosyaları klasörünü aç…"),
+    ("Streamer kit", "Yayıncı kiti"),
+    // themes and styles
+    ("Vinyl", "Vinil"),
+    ("High contrast", "Yüksek kontrast"),
+    ("Cyber", "Siber"),
+    ("Card", "Kart"),
+    ("Bottom band", "Alt bant"),
+    ("Glass", "Cam"),
+    // settings: sections
+    ("Settings", "Ayarlar"),
+    ("Appearance", "Görünüm"),
+    ("Designer", "Tasarım"),
+    ("Hub style", "Hub stili"),
+    ("About", "Hakkında"),
+    // settings: appearance
+    ("THEME", "TEMA"),
+    ("WINDOW", "PENCERE"),
+    ("LANGUAGE", "DİL"),
+    ("Auto", "Otomatik"),
+    ("Other languages: copy profile\\nova\\lang\\_template.lang to <code>.lang and fill it in; it shows up here.", "Diğer diller: profile\\nova\\lang\\_template.lang dosyasını <kod>.lang adıyla kopyalayıp doldur; burada görünür."),
+    ("Spectrum", "Spektrum"),
+    ("Live frequency bars in the bottom bar (drawn only while playing).", "Alt çubukta canlı frekans çubukları (yalnızca çalarken çizilir)."),
+    // settings: designer
+    ("Edit the current theme; the player changes as you go. Save keeps it as a theme file of its own.", "Mevcut temayı düzenle; oynatıcı sen değiştirdikçe değişir. Kaydet, onu ayrı bir tema dosyası olarak saklar."),
+    ("COLOURS (CLICK TO CHANGE)", "RENKLER (DEĞİŞTİRMEK İÇİN TIKLA)"),
+    ("Background", "Arka plan"),
+    ("Panels", "Paneller"),
+    ("Lines", "Çizgiler"),
+    ("Text", "Yazı"),
+    ("Secondary", "İkincil"),
+    ("Faint", "Soluk"),
+    ("Accent", "Vurgu"),
+    ("from cover", "kapaktan"),
+    ("STYLE", "STİL"),
+    ("Flat", "Düz"),
+    ("GLOW", "IŞILTI"),
+    ("Off", "Kapalı"),
+    ("Soft", "Hafif"),
+    ("Medium", "Orta"),
+    ("Strong", "Güçlü"),
+    ("BACKGROUND", "ARKA PLAN"),
+    ("Colour", "Renk"),
+    ("Blurred cover", "Bulanık kapak"),
+    ("Picture", "Resim"),
+    ("Choose picture…", "Resim seç…"),
+    ("DARKEN THE PICTURE / COVER", "RESMİ / KAPAĞI KOYULAŞTIR"),
+    ("Accent from cover", "Vurguyu kapaktan al"),
+    ("Save as theme…", "Tema olarak kaydet…"),
+    ("Undo changes", "Değişiklikleri geri al"),
+    ("Pick the accent colour", "Vurgu rengini seç"),
+    ("Pictures", "Resimler"),
+    ("Saved theme: ", "Tema kaydedildi: "),
+    ("Could not save the theme", "Tema kaydedilemedi"),
+    // settings: hub
+    ("A small strip at the screen edge. Hover it to grow it and show the controls.", "Ekranın kenarında küçük şerit. Üstüne gelince büyür, kontroller açılır."),
+    ("Show on track change", "Parça değişince göster"),
+    ("On a new song the strip springs open for a few seconds.", "Yeni şarkıda şerit birkaç saniye esneyip büyür."),
+    ("Hide in full screen", "Tam ekranda gizle"),
+    ("Hidden while a game or video covers the whole screen.", "Oyun ya da video tüm ekranı kaplarken şerit görünmez."),
+    ("Close to the taskbar", "Kapatınca görev çubuğuna küçült"),
+    ("With the hub on, X does not quit foobar. To quit: Menu > File > Exit.", "Hub açıkken X foobar'ı kapatmaz. Çıkmak için: Menü > File > Exit."),
+    ("LAYER", "KATMAN"),
+    ("Always on top", "Her zaman üstte"),
+    ("Normal", "Normal"),
+    ("Below windows", "Pencerelerin altında"),
+    ("Tip: right-click the strip to open this window, the mouse wheel changes the volume. The corner button on the open card sends the main window to the taskbar or brings it back.", "İpucu: şeride sağ tıklamak bu pencereyi açar, fare tekerleği sesi değiştirir. Açık karttaki köşe düğmesi ana pencereyi görev çubuğuna küçültür ya da geri getirir."),
+    ("MODE", "MOD"),
+    ("Island", "Ada"),
+    ("Compact", "Kompakt"),
+    ("Control", "Kontrol"),
+    ("Black", "Siyah"),
+    ("White", "Beyaz"),
+    ("SIZE", "BOYUT"),
+    ("POSITION", "KONUM"),
+    ("Bottom", "Alt"),
+    ("Top", "Üst"),
+    ("ALIGN", "YATAY"),
+    ("Left", "Sol"),
+    ("Centre", "Orta"),
+    ("Right", "Sağ"),
+    ("Island: one line, hover opens the card. Compact: cover and bars only. Control: previous/play/next and progress on the line; it does not pop open, click to open the card. In Glass, Windows draws the blur.", "Ada: tek satır, üstüne gelince kart açılır. Kompakt: yalnız kapak ve çubuklar. Kontrol: satırda önceki/oynat/sonraki ve ilerleme; açılmaz, tıklayınca kart açılır. Cam stilinde bulanıklığı Windows çizer."),
+    // settings: streamer kit
+    ("Allow network access", "Ağdan erişime izin ver"),
+    ("Remote control from phone and tablet. Protected by a key; Windows Firewall may ask.", "Telefon ve tabletten kumanda. Anahtarla korunur; Windows güvenlik duvarı izin isteyebilir."),
+    ("A chat bot adds the track to the queue with !sr.", "Sohbet botu !sr komutuyla parçayı sıraya ekler."),
+    ("Stream safe mode", "Yayın güvenli mod"),
+    ("Tracks tagged NOSTREAM are skipped automatically.", "NOSTREAM etiketli parçalar yayında otomatik atlanır."),
+    ("Write nowplaying.json", "nowplaying.json yaz"),
+    ("For overlays that read a file (NowPlaying etc.). Off: nothing is written to disk.", "Dosya okuyan overlay'ler için (NowPlaying vb.). Kapalıyken diske hiç yazılmaz."),
+    ("Writing: ", "Yazılıyor: "),
+    ("REQUEST COOLDOWN (PER VIEWER)", "İSTEK BEKLEME SÜRESİ (KİŞİ BAŞI)"),
+    ("{n} s", "{n} sn"),
+    ("{n} min", "{n} dk"),
+    ("ADDRESSES (CLICK TO COPY)", "ADRESLER (TIKLA, PANOYA KOPYALANIR)"),
+    ("Now playing (!song)", "Şimdi çalıyor (!song)"),
+    ("Song request (!sr)", "Şarkı isteği (!sr)"),
+    ("Remote address", "Kumanda adresi"),
+    ("Stream files folder…", "Yayın dosyaları klasörü…"),
+    // settings: overlay
+    ("Bottom left", "Sol alt"),
+    ("Bottom right", "Sağ alt"),
+    ("Top left", "Sol üst"),
+    ("Top right", "Sağ üst"),
+    ("SHOW", "GÖSTER"),
+    ("Cover", "Kapak"),
+    ("Progress", "İlerleme"),
+    ("Time", "Süre"),
+    ("SHOW ON TRACK CHANGE, THEN HIDE", "PARÇA DEĞİŞİNCE GÖSTER, SONRA GİZLE"),
+    ("Always", "Hep açık"),
+    ("Changes reach the overlay in OBS at once; the address stays the same. A style in the address such as ?style=glass makes that source ignore this choice.", "Değişiklikler OBS'teki overlay'e anında yansır; adres değişmez. Adrese ?style=glass gibi bir stil yazılırsa o kaynak bu seçimi yok sayar."),
+    ("Copy overlay URL", "Overlay adresini kopyala"),
+    // settings: stream deck
+    ("Nova speaks Beefweb's API at the same address. Your Stream Deck plugins (Foobar2000 Control, Foobar2000 Knobs) connect straight to Nova without another component.", "Nova, Beefweb'in API'sini aynı adreste konuşur. Stream Deck eklentilerin (Foobar2000 Control, Foobar2000 Knobs) ayrı bir bileşen kurmadan doğrudan Nova'ya bağlanır."),
+    ("CONNECTION", "BAĞLANTI"),
+    ("Listening: ", "Dinleniyor: "),
+    ("Server not running (the port may be taken)", "Sunucu çalışmıyor (port dolu olabilir)"),
+    ("Note: 8880 was taken. Point FOOBAR_BASE in the plugins to this port, or close the program using 8880.", "Not: 8880 doluydu. Eklentilerdeki FOOBAR_BASE adresini bu porta çevir ya da 8880'i kullanan programı kapat."),
+    ("Network address: ", "Ağdaki adres: "),
+    (" (key required)", " (anahtar gerekir)"),
+    ("SUPPORTED BUTTONS", "DESTEKLENEN DÜĞMELER"),
+    ("Play / Pause, Stop, Next / Previous, Random, Volume +/− and mute, Volume knob, Seek, Playback order, Playlist select and browse, Now playing + cover, Favourite playlist, Sleep timer.", "Oynat / Duraklat, Dur, İleri / Geri, Rastgele, Ses +/− ve sessiz, Ses düğmesi (knob), Sarma, Çalma sırası, Playlist seçme ve gezinme, Şimdi çalıyor + kapak, Favori playlist, Uyku zamanlayıcı."),
+    // settings: about
+    ("A foobar2000 interface written from scratch in pure Rust. No outside components; it uses no CPU when idle and draws only when something changes.", "foobar2000 için sıfırdan, saf Rust ile yazılmış arayüz. Dış bileşen yok; boştayken işlemci kullanmaz, yalnızca bir şey değiştiğinde çizer."),
+    ("Settings file", "Ayar dosyası"),
+    ("Themes", "Temalar"),
+    ("Languages", "Diller"),
+    ("Stream files", "Yayın dosyaları"),
+    ("Shortcuts", "Kısayollar"),
+    ("F11 TV mode · Esc full window · Space play/pause", "F11 TV modu · Esc tam pencere · Boşluk oynat/duraklat"),
+    // song requests (chat bot replies)
+    ("Song requests are closed right now.", "Şarkı istekleri şu an kapalı."),
+    ("Usage: !sr artist or song title", "Kullanım: !sr sanatçı ya da şarkı adı"),
+    ("The player is not ready.", "Oynatıcı hazır değil."),
+    ("The request queue is full, try again in a bit.", "İstek sırası dolu, biraz sonra tekrar dene."),
+    ("\"{q}\" was not found in the library.", "\"{q}\" kütüphanede bulunamadı."),
+    ("Queued: {name} · position {n}", "Sıraya eklendi: {name} · sırada {n}"),
+    ("Nova: access key required (copy the remote URL from the Nova menu).", "Nova: erişim anahtarı gerekli (Nova menüsünden kumanda adresini kopyala)."),
+    // web pages ("en" is the page's lang attribute)
+    ("en", "tr"),
+    ("Nova Remote", "Nova Kumanda"),
+    ("Connection", "Bağlantı"),
+    ("Position", "Konum"),
+    ("Previous", "Önceki"),
+    ("Play/pause", "Oynat/duraklat"),
+    ("Next", "Sonraki"),
+    ("Stop", "Durdur"),
+    ("Volume", "Ses"),
+    ("Playback order", "Çalma sırası"),
+    ("List", "Liste"),
+    ("Visuals", "Görsel"),
+    ("Visualizer", "Görselleştirici"),
+    ("Spectrogram", "Spektrogram"),
+    ("Meters", "Seviye"),
+    ("Scope", "Osiloskop"),
+    ("Play something to see the visuals", "Görselleri görmek için bir şey çal"),
+    ("dB · bar: RMS · line: peak · marker: peak hold", "dB · çubuk: RMS · çizgi: tepe · işaret: tepe tutma"),
+    ("LIBRARY LAYOUT", "KÜTÜPHANE GÖRÜNÜMÜ"),
+    ("Large grid", "Büyük ızgara"),
+    ("Small grid", "Küçük ızgara"),
+    ("Web server", "Web sunucusu"),
+    ("Stream Deck, phone remote and OBS overlays. Off: no port is opened, nothing listens.", "Stream Deck, telefon kumandası ve OBS overlay'leri. Kapalı: hiçbir port açılmaz, hiçbir şey dinlemez."),
+    ("Off: no port is open.", "Kapalı: hiçbir port açık değil."),
+    ("Open in browser", "Tarayıcıda aç"),
+    ("Search", "Ara"),
+    ("Show more", "Daha fazla göster"),
+    ("Song, artist, album…", "Şarkı, sanatçı, albüm…"),
+    ("Not playing", "Çalmıyor"),
+    ("Added to queue", "Sıraya eklendi"),
+    ("Now playing", "Şimdi çalıyor"),
+    ("Queue", "Sıra"),
+    ("No results", "Sonuç yok"),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn lang_file_and_page() {
+        let v: Vec<_> = parse("; c\nHello = Merhaba\nA=B\nEmpty = \n").collect();
+        assert_eq!(v, vec![("Hello", "Merhaba"), ("A", "B")]);
+        let keys: std::collections::HashSet<_> = TR.iter().map(|(k, _)| *k).collect();
+        assert_eq!(keys.len(), TR.len(), "duplicate key in TR");
+        assert_eq!(localize("<b>{{Nowhere text}}</b> x"), "<b>Nowhere text</b> x");
+    }
+}

@@ -1,0 +1,156 @@
+# Nova — Rust ile yazılmış foobar2000 arayüzü
+
+*English: [README.md](README.md)*
+
+Nova, foobar2000'in bütün arayüzünü kendi penceresiyle değiştirir. Tamamen Rust ile yazılmış tek bir 64-bit
+DLL'dir: C++ köprüsü, dış kütüphane ya da başka bir bileşen gerekmez. Direct2D ile çizer, boştayken işlemci
+kullanmaz ve yalnızca değişen yeri yeniden çizer.
+
+## Özellikler
+
+- **Şimdi çalıyor:** büyük kapak, başlık / sanatçı / albüm / yıl, biçim satırı (örn. FLAC · 24-bit · 44.1 kHz),
+  `.lrc` dosyalarından senkron şarkı sözü, seekbar, ses, çalma sırası.
+- **Playlist'ler:** sekmeler, çoklu seçim (Ctrl / Shift), Explorer'dan sürükle-bırak, Delete, geri al / yinele,
+  yeniden adlandırma (F2), arama, sağ tık menüsü.
+- **Kütüphane:** medya kütüphanesinden (ya da tüm playlist'lerden) albüm duvarı; büyük ızgara / küçük ızgara / liste.
+- **Görselleştirmeler:** stereo spektrum, spektrogram, tepe / RMS göstergeleri, osiloskop; spektrum biçimi
+  çubuk / ince / LED / tepe.
+- **Pencere modları:** tam pencere, her zaman üstte mini oynatıcı, TV modu (F11).
+- **Hub:** ekran kenarında küçük yüzen bir şerit (Ada / Kompakt / Kontrol modları); üstüne gelince oynatıcı
+  kartına dönüşür, istenirse diğer pencerelerin altında kalır.
+- **Temalar:** 9 hazır tema, canlı tasarım ekranı (renkler, düz / cam / siber stil, köşeler, ışıltı, arka plan
+  resmi ya da bulanık kapak) ve kendi `.ini` temaların.
+- **Yayıncı kiti** (web sunucusu açılana kadar kapalı):
+  - 5 stilli OBS overlay'i, ayarlardan canlı değişir.
+  - Tarayıcıda telefon / tablet kumandası.
+  - Stream Deck: Beefweb API'sini konuşur, Beefweb Stream Deck eklentileri doğrudan bağlanır.
+  - Sohbet botu şarkı istekleri (`!sr`) ve bekleme süresi, yayın güvenli mod (`NOSTREAM` etiketli parçaları
+    atlar), dosya okuyan overlay'ler için isteğe bağlı `nowplaying.json`.
+- **Diller:** İngilizce (asıl dil) ve Türkçe içinde; başka diller `.lang` dosyasıyla eklenir.
+
+## Gereksinimler
+
+- foobar2000 **2.x, 64-bit**. 2.26.4 ile denendi. 32-bit sürüm Nova'yı yükleyemez.
+- Windows 10 ya da 11.
+
+## Kurulum
+
+1. [Releases](../../releases) sayfasından `foo_nova.fb2k-component` dosyasını indir (ya da aşağıdaki gibi derle).
+2. Dosyaya çift tıkla ya da foobar2000'de **File > Preferences > Components > Install…**, sonra foobar2000'i
+   yeniden başlat.
+3. foobar2000 yeni bir arayüz bulduğunu söyler: **Nova**'yı seç.
+   Sonradan geri dönmek için: **Preferences > Display > User interface module**.
+
+Kaldırma: Components sayfasında Nova'yı kaldır ve başka bir arayüz modülü seç.
+
+## Kullanım
+
+| Nerede | Ne |
+|---|---|
+| ☰ (sol üst) | foobar2000'in tam ana menüsü, temalar, pencere modları, **Ayarlar** |
+| Üst sekmeler | Şimdi çalıyor · Playlist · Kütüphane · Görsel |
+| Alt çubuk | önceki / oynat / sonraki / dur, çalma sırası, seekbar, ses, spektrum |
+
+### Klavye
+
+| Tuş | İşlev |
+|---|---|
+| Space | Oynat / duraklat |
+| ← / → | 5 sn sar |
+| ↑ / ↓, Home / End | Playlist'te gezin |
+| Enter | Seçili parçayı çal |
+| Delete | Seçili parçaları kaldır |
+| Ctrl+A | Tümünü seç |
+| Ctrl+F | Ara |
+| Ctrl+Z / Ctrl+Y | Playlist değişikliğini geri al / yinele |
+| F2 | Playlist'i yeniden adlandır |
+| F11 | TV modu aç / kapat |
+| Esc | Tam pencereye dön |
+
+### Ayarlar (☰ > Ayarlar)
+
+- **Görünüm:** dil, spektrum, pencere modu, kütüphane görünümü.
+- **Temalar:** karta tıklayınca uygulanır; *Tema klasörünü aç…*.
+- **Tasarım:** renkler, stil, köşeler, spektrum, ışıltı, arka plan; *Tema olarak kaydet…*.
+- **Hub:** aç/kapa, mod, konum (alt / üst), stil, boyut, hiza, katman, kapatınca görev çubuğuna küçült.
+- **Yayıncı kiti:** ağdan erişim, şarkı istekleri, yayın güvenli mod, `nowplaying.json`, kopyalama düğmeleri.
+- **Overlay:** stil, köşe, gösterilen bilgiler, otomatik gizleme, boyut.
+- **Stream Deck:** web sunucusunu açma/kapama ve bağlantı durumu.
+
+## Yayın
+
+1. **Ayarlar > Stream Deck > Web sunucusu**'nu aç. Nova `http://127.0.0.1:8880` adresini dinler
+   (8880 doluysa bir sonraki boş portu; sayfada hangisi olduğu yazar).
+2. **OBS:** *Tarayıcı kaynağı* ekle, adres `http://127.0.0.1:8880/overlay`. Stil ve konum
+   **Ayarlar > Overlay**'den gelir ve anında değişir; adres hiç değişmez.
+3. **Telefon kumandası:** **Yayıncı kiti > Ağdan erişime izin ver**, sonra *Kumanda adresi* bağlantıyı
+   (anahtarıyla) panoya kopyalar. Windows Güvenlik Duvarı bir kez sorar.
+4. **Stream Deck:** Beefweb tabanlı bir foobar2000 Stream Deck eklentisi kur ve `http://127.0.0.1:8880`
+   adresine yönlendir. Başka foobar bileşeni gerekmez.
+5. **Sohbet botu:** *Şarkı isteği (!sr)* ve *Şimdi çalıyor (!song)* hazır bot komutlarını kopyalar.
+
+### HTTP API
+
+Beefweb uyumlu: `/api/player`, `/api/player/play|pause|pause/toggle|stop|next|previous|play/random`,
+`/api/player/volume/up|down`, `/api/playlists`, `/api/playqueue`, `/api/query`, `/api/query/updates`
+(server-sent events), `/api/artwork/current`. Nova'ya özel: `/api/nowplaying`, `/nova/request`,
+`/nova/search`, `/overlay`, `/remote`.
+
+Varsayılan olarak yalnızca bu bilgisayar bağlanabilir. Başka web sayfalarından gelen istekler reddedilir;
+ağdan erişim anahtar ister.
+
+## Temalar
+
+Temalar `profile\nova\themes\*.ini` içindedir ve dosya adıyla listelenir. Yazılmayan değerler `base` temadan gelir.
+
+```ini
+base = Midnight          ; başlangıç olarak alınan hazır tema
+bg = #101820             ; renkler: #RRGGBB ya da #RRGGBBAA
+panel = #FFFFFF0C
+line = #FFFFFF16
+text = #F2F5F8
+dim = #93A1B0
+faint = #5C6875
+accent = #FF6A3D         ; ya da: accent = cover (albüm kapağından)
+cover_bg = 1             ; 1 = bulanık kapak arka planı, 0 = düz renk
+overlay = 0.82           ; tema renginin kapağı ne kadar örttüğü, 0..1
+image = Nebula.jpg       ; isteğe bağlı arka plan resmi (.ini'nin yanında)
+image_dim = 0.7          ; resmi koyulaştır, 0..1
+style = flat             ; flat | glass | cyber
+glow = 0.3               ; 0..1
+corners = 1.0            ; 0 keskin .. 2.5 çok yuvarlak
+bars = led               ; bars | thin | led | peaks
+```
+
+Hazır temalar: Midnight, Light, AMOLED, Vinyl, Neon, High contrast, Cyber, Hologram, Aurora.
+Tasarım ekranı bu dosyayı senin yerine yazar (*Tema olarak kaydet…*).
+
+## Çeviri
+
+`profile\nova\lang\_template.lang` dosyasını `<kod>.lang` adıyla kopyala (örn. `de.lang`), sağ tarafları doldur
+ve **Ayarlar > Görünüm > Dil**'den seç.
+
+## Nova'nın yazdığı dosyalar
+
+| Yol (foobar2000 profilinin içinde) | İçerik |
+|---|---|
+| `nova.cfg` | ayarlar ve pencere konumu |
+| `nova\themes\` | temaların (örnek olarak Ember oluşturulur) |
+| `nova\lang\_template.lang` | çeviri şablonu |
+| `nova\stream\` | yayın dosyaları, yalnızca o seçenek açıksa |
+
+## Derleme
+
+Rust (MSVC araç zinciri, x86_64) ve Visual Studio Build Tools gerekir.
+
+```powershell
+cargo test --release           # öz testler
+powershell -File package.ps1   # derler ve dist\foo_nova.fb2k-component dosyasını yazar
+```
+
+Kaynak haritası: `lib.rs` (bileşen girişi), `fb.rs` (foobar2000 servisleri, elle yazılmış vtable'lar), `ui.rs`
+(user_interface, pencere işlemcisi), `app.rs` (durum ve girdi), `draw.rs` / `gfx.rs` (Direct2D çizimi),
+`vis.rs` (görselleştirmeler), `hub.rs`, `settings.rs`, `designer.rs`, `theme.rs`, `lang.rs`, `web.rs` / `api.rs`
+(HTTP sunucusu ve API), `npfile.rs`. Mimari notları: [docs/MIMARI.md](docs/MIMARI.md).
+
+foobar2000 SDK'sı yalnızca ikili arayüz için başvuru olarak kullanıldı; hiçbir parçası bu kodda yok.

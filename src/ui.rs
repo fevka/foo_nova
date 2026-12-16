@@ -1,0 +1,784 @@
+//! Nova main window as a foobar2000 user_interface module (SDK ui.h).
+//! Event driven: paints on WM_PAINT only; a 33 ms timer runs only while playing.
+
+use crate::app::{App, Hit, Mode, Popup, MINI_H, MINI_W};
+use crate::fb::{self, Event};
+use crate::gfx::{utf16, Gfx, Rect};
+use crate::win::*;
+use crate::{service_ptr_assign, static_refcount, Guid, Service, ServiceBaseVtbl};
+use std::cell::RefCell;
+use std::ffi::{c_char, c_void};
+use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicUsize, Ordering};
+
+// {1ADD4DC4-B278-4A0C-A105-2629F4B312F4} user_interface::class_guid
+pub const USER_INTERFACE_GUID: Guid = Guid::new(0x1add4dc4, 0xb278, 0x4a0c, [0xa1, 0x05, 0x26, 0x29, 0xf4, 0xb3, 0x12, 0xf4]);
+// {9737A6D7-C390-482D-A381-8FDE3096DE44} Nova's own id, stored by the core in its config
+const NOVA_UI_GUID: Guid = Guid::new(0x9737a6d7, 0xc390, 0x482d, [0xa3, 0x81, 0x8f, 0xde, 0x30, 0x96, 0xde, 0x44]);
+
+type HookProc = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM, *mut LRESULT) -> BOOL;
+
+static HOOK: AtomicUsize = AtomicUsize::new(0);
+static WND: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+
+thread_local! {
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` with the app unless it is already borrowed (re-entrant message); returns None then.
+pub(crate) fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
+    APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.as_mut().map(f)))
+}
+
+const WM_EVENTS: u32 = 0x8000 + 2; // WM_APP + 2: queued foobar2000 events
+const WM_SEARCH: u32 = 0x8000 + 3; // WM_APP + 3: search text changed
+const WM_REPAINT: u32 = 0x8000 + 4; // WM_APP + 4: paint that hit a busy app
+const WM_RESIZE: u32 = 0x8000 + 6; // WM_APP + 6: size change that hit a busy app (WM_APP + 5 is web)
+
+/// foobar2000 callbacks only set bits here; the window processes them in one batch.
+/// Callbacks can fire inside our own calls into the core, so they must never touch App directly.
+pub mod ev {
+    pub const NEW_TRACK: u32 = 1;
+    pub const STOP: u32 = 2;
+    pub const PAUSE: u32 = 4;
+    pub const SEEK: u32 = 8;
+    pub const EDITED: u32 = 16;
+    pub const VOLUME: u32 = 64;
+    pub const DYN: u32 = 128;
+    pub const PLAYLIST: u32 = 256;
+}
+static PENDING: AtomicU32 = AtomicU32::new(0);
+
+pub fn event(e: Event) {
+    use ev::*;
+    let bit = match e {
+        Event::NewTrack => NEW_TRACK,
+        Event::Stop => STOP,
+        Event::Pause(_) => PAUSE,
+        Event::Seek(_) => SEEK,
+        Event::Edited => EDITED,
+        Event::Volume(_) => VOLUME,
+        Event::DynamicInfo => DYN,
+        Event::PlaylistChanged | Event::PlaylistsChanged => PLAYLIST,
+        Event::LibraryChanged => PLAYLIST,
+        Event::Time(_) => return, // our timer is finer
+    };
+    if PENDING.fetch_or(bit, Ordering::AcqRel) == 0 {
+        unsafe { post(hwnd(), WM_EVENTS) };
+    }
+}
+
+unsafe fn post(h: HWND, m: u32) {
+    PostMessageW(h, m, 0, 0);
+}
+
+fn hwnd() -> HWND {
+    WND.load(Ordering::Acquire)
+}
+
+fn lparam_xy(lp: LPARAM) -> (i32, i32) {
+    ((lp & 0xFFFF) as i16 as i32, ((lp >> 16) & 0xFFFF) as i16 as i32)
+}
+
+unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // The core's hook sees every message first (taskbar buttons, global hotkeys, shortcuts...).
+    let hook = HOOK.load(Ordering::Acquire);
+    if hook != 0 {
+        let hook: HookProc = std::mem::transmute(hook);
+        let mut ret: LRESULT = 0;
+        if hook(h, msg, wp, lp, &mut ret) != 0 {
+            return ret;
+        }
+    }
+    let scale = || with_app(|a| a.g.scale()).unwrap_or(1.0);
+    match msg {
+        WM_CLOSE => {
+            // with the hub on, X sends the window to the taskbar; foobar's own exit never comes through here
+            if !fb::is_shutting_down() && with_app(|a| a.hub_on && a.close_min).unwrap_or(false) {
+                ShowWindow(h, SW_MINIMIZE);
+                return 0;
+            }
+            with_app(|a| a.save_config());
+            if !fb::run_main_command(&fb::CMD_MAIN_EXIT) {
+                DestroyWindow(h);
+            }
+            0
+        }
+        WM_ERASEBKGND => 1,
+        WM_PAINT => {
+            let mut ps: PAINTSTRUCT = std::mem::zeroed();
+            BeginPaint(h, &mut ps);
+            let done = with_app(|a| {
+                let s = a.g.scale();
+                let r = ps.rcPaint;
+                a.paint(Rect::new(r.left as f32 / s, r.top as f32 / s, r.right as f32 / s, r.bottom as f32 / s));
+            });
+            EndPaint(h, &ps);
+            if done.is_none() {
+                post(h, WM_REPAINT);
+            }
+            0
+        }
+        WM_REPAINT => {
+            InvalidateRect(h, std::ptr::null(), 0);
+            0
+        }
+        WM_SIZE => {
+            let (w, hh) = ((lp & 0xFFFF) as u32, ((lp >> 16) & 0xFFFF) as u32);
+            let done = with_app(|a| {
+                if w > 0 && hh > 0 {
+                    a.on_resize(w, hh);
+                }
+                a.update_timer();
+            });
+            if done.is_none() {
+                post(h, WM_RESIZE); // sized from inside an app call: apply it afterwards
+            }
+            0
+        }
+        crate::plman::WM_RENAME_DONE => {
+            with_app(|a| a.pl_end_rename(wp == 1));
+            0
+        }
+        WM_RESIZE => {
+            let mut rc = RECT::default();
+            GetClientRect(h, &mut rc);
+            with_app(|a| {
+                if rc.right > 0 && rc.bottom > 0 {
+                    a.on_resize(rc.right as u32, rc.bottom as u32);
+                }
+                a.update_timer();
+            });
+            0
+        }
+        WM_DPICHANGED => {
+            let dpi = (wp & 0xFFFF) as f32;
+            with_app(|a| {
+                a.g.set_dpi(dpi);
+                a.full_redraw = true;
+            });
+            let r = &*(lp as *const RECT);
+            SetWindowPos(h, std::ptr::null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            0
+        }
+        WM_GETMINMAXINFO => {
+            let m = &mut *(lp as *mut MINMAXINFO);
+            let s = GetDpiForWindow(h).max(96) as f32 / 96.0;
+            let (w, hh) = match with_app(|a| a.mode) {
+                Some(Mode::Full) | None => (880.0, 580.0),
+                Some(_) => (MINI_W * 0.8, MINI_H * 0.8),
+            };
+            m.min_track = POINT { x: (w * s) as i32, y: (hh * s) as i32 };
+            0
+        }
+        WM_NCHITTEST => {
+            // the mini player has no title bar: drag it by any empty spot
+            if with_app(|a| a.mode) == Some(Mode::Mini) {
+                let mut p = POINT { x: lparam_xy(lp).0, y: lparam_xy(lp).1 };
+                ScreenToClient(h, &mut p);
+                let s = scale();
+                if with_app(|a| a.hit(p.x as f32 / s, p.y as f32 / s)) == Some(Hit::None) {
+                    return HTCAPTION;
+                }
+            }
+            DefWindowProcW(h, msg, wp, lp)
+        }
+        WM_DROPFILES => {
+            drop_files(h, wp as *mut c_void);
+            0
+        }
+        crate::web::WM_WEB => {
+            if with_app(|a| a.on_web()).is_none() {
+                post(h, crate::web::WM_WEB);
+            }
+            0
+        }
+        WM_TIMER => {
+            with_app(|a| a.on_timer());
+            0
+        }
+        WM_EVENTS => {
+            let flags = PENDING.swap(0, Ordering::AcqRel);
+            if with_app(|a| a.on_events(flags)).is_none() {
+                PENDING.fetch_or(flags, Ordering::AcqRel);
+                post(h, WM_EVENTS);
+            }
+            0
+        }
+        crate::img::WM_COVER_READY => {
+            with_app(|a| a.on_covers_ready());
+            0
+        }
+        WM_MOUSEMOVE => {
+            let (x, y) = lparam_xy(lp);
+            let s = scale();
+            with_app(|a| a.on_move(x as f32 / s, y as f32 / s));
+            let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
+            TrackMouseEvent(&mut t);
+            0
+        }
+        WM_MOUSELEAVE => {
+            with_app(|a| a.on_move(-1.0, -1.0));
+            0
+        }
+        WM_SETCURSOR => {
+            let hand = with_app(|a| a.hover.clickable()).unwrap_or(false);
+            if (lp & 0xFFFF) == 1 && hand {
+                SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_HAND as *const u16));
+                return 1;
+            }
+            DefWindowProcW(h, msg, wp, lp)
+        }
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+            let (x, y) = lparam_xy(lp);
+            let s = scale();
+            let (ctrl, shift) = (wp & 0x0008 != 0, wp & 0x0004 != 0);
+            if GetFocus() == with_app(|a| a.edit).unwrap_or(std::ptr::null_mut()) {
+                SetFocus(h);
+            }
+            let popup = with_app(|a| a.on_down(x as f32 / s, y as f32 / s, ctrl, shift)).flatten();
+            if let Some(p) = popup {
+                show_popup(h, p, s);
+            }
+            0
+        }
+        WM_LBUTTONUP => {
+            with_app(|a| a.on_up());
+            0
+        }
+        WM_CAPTURECHANGED => {
+            with_app(|a| a.on_capture_lost());
+            0
+        }
+        WM_RBUTTONUP => {
+            let (x, y) = lparam_xy(lp);
+            let s = scale();
+            if let Some(p) = with_app(|a| a.on_right_up(x as f32 / s, y as f32 / s)).flatten() {
+                show_popup(h, p, s);
+            }
+            0
+        }
+        WM_MOUSEWHEEL => {
+            let delta = ((wp >> 16) & 0xFFFF) as i16;
+            let mut p = POINT { x: lparam_xy(lp).0, y: lparam_xy(lp).1 };
+            ScreenToClient(h, &mut p);
+            let s = scale();
+            with_app(|a| a.on_wheel(p.x as f32 / s, p.y as f32 / s, delta));
+            0
+        }
+        WM_KEYDOWN => {
+            if with_app(|a| a.on_key(wp as u32)).unwrap_or(false) {
+                return 0;
+            }
+            DefWindowProcW(h, msg, wp, lp)
+        }
+        WM_COMMAND => {
+            if (wp >> 16) as u32 == EN_CHANGE {
+                post(h, WM_SEARCH);
+            }
+            0
+        }
+        WM_SEARCH => {
+            let edit = with_app(|a| a.edit).unwrap_or(std::ptr::null_mut());
+            let mut buf = [0u16; 256];
+            let n = GetWindowTextW(edit, buf.as_mut_ptr(), buf.len() as i32).max(0) as usize;
+            let text = String::from_utf16_lossy(&buf[..n]);
+            with_app(|a| a.on_search(text));
+            0
+        }
+        WM_CTLCOLOREDIT => {
+            let dc = wp as HDC;
+            match with_app(|a| (a.edit_colors(), a.edit_brush)) {
+                Some(((fg, bg), brush)) => {
+                    SetTextColor(dc, fg);
+                    SetBkColor(dc, bg);
+                    brush as LRESULT
+                }
+                None => DefWindowProcW(h, msg, wp, lp),
+            }
+        }
+        _ => DefWindowProcW(h, msg, wp, lp),
+    }
+}
+
+/// Menus run their own message loop, so they are shown with the app NOT borrowed.
+unsafe fn show_popup(h: HWND, p: Popup, scale: f32) {
+    let to_screen = |x: i32, y: i32| {
+        let mut pt = POINT { x: (x as f32 * scale) as i32, y: (y as f32 * scale) as i32 };
+        ClientToScreen(h, &mut pt);
+        pt
+    };
+    match p {
+        Popup::ThemeMenu(x, y) => {
+            let cur = with_app(|a| a.theme_name.clone()).unwrap_or_default();
+            let (m, names) = theme_menu(&cur);
+            let pt = to_screen(x, y + 4);
+            let id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON | 0x0008 /*TPM_RIGHTALIGN*/, pt.x, pt.y, 0, h, std::ptr::null()) as u32;
+            DestroyMenu(m);
+            nova_command(id, &names);
+        }
+        Popup::MainMenu(x, y) => {
+            let root = CreatePopupMenu();
+            let nova = nova_menu();
+            AppendMenuW(root, MF_POPUP, nova.0 as usize, utf16("Nova\0").as_ptr());
+            AppendMenuW(root, MF_SEPARATOR, 0, std::ptr::null());
+            let mut groups = Vec::new();
+            for (i, (name, guid)) in fb::MENU_GROUPS.iter().enumerate() {
+                let Some(g) = fb::MenuGroup::new(guid) else { continue };
+                let sub = CreatePopupMenu();
+                let base = (i as u32 + 1) * 1000;
+                g.fill(sub, base, 999);
+                let label = utf16(&format!("{}\0", crate::lang::tr(name)));
+                AppendMenuW(root, MF_POPUP, sub as usize, label.as_ptr());
+                groups.push((base, g));
+            }
+            let pt = to_screen(x, y + 4);
+            let id = TrackPopupMenu(root, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, h, std::ptr::null()) as u32;
+            DestroyMenu(root);
+            if let Some((base, g)) = groups.iter().find(|(b, _)| id >= *b && id < *b + 1000) {
+                g.execute(id - base);
+            } else {
+                nova_command(id, &nova.1);
+            }
+        }
+        Popup::OrderMenu(x, y) => {
+            let Some(pls) = fb::Playlists::get() else { return };
+            let m = CreatePopupMenu();
+            let cur = pls.order();
+            for i in 0..pls.order_count() {
+                let label = utf16(&format!("{}\0", crate::draw::order_label_pub(&pls.order_name(i))));
+                AppendMenuW(m, MF_STRING | if i == cur { MF_CHECKED } else { 0 }, i + 1, label.as_ptr());
+            }
+            let pt = to_screen(x, y);
+            let id = TrackPopupMenu(m, TPM_RETURNCMD | 0x0020 /*TPM_BOTTOMALIGN*/, pt.x, pt.y, 0, h, std::ptr::null());
+            DestroyMenu(m);
+            if id > 0 {
+                pls.set_order(id as usize - 1);
+            }
+        }
+        Popup::TabMenu(x, y, i) => {
+            let Some((name, count)) = with_app(|a| a.pl_name(i)) else { return };
+            let m = CreatePopupMenu();
+            let sort = CreatePopupMenu();
+            for (k, (label, _)) in crate::plman::SORTS.iter().enumerate() {
+                AppendMenuW(sort, MF_STRING, 20 + k, utf16(&format!("{}\0", crate::lang::tr(label))).as_ptr());
+            }
+            let n = with_app(|a| a.pls.as_ref().map_or(0, |p| p.count())).unwrap_or(0);
+            for (id, label, on) in [
+                (1usize, "New playlist", true),
+                (2, "Rename\tF2", true),
+                (3, "Duplicate", true),
+                (0, "", true),
+                (4, "Move left", i > 0),
+                (5, "Move right", i + 1 < n),
+                (9, "Sort", count > 1),
+                (6, "Undo\tCtrl+Z", true),
+                (7, "Redo\tCtrl+Y", true),
+                (0, "", true),
+                (8, "Delete playlist", true),
+            ] {
+                if id == 0 {
+                    AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
+                } else if id == 9 {
+                    AppendMenuW(m, MF_POPUP | if on { 0 } else { MF_GRAYED }, sort as usize, utf16(&format!("{}\0", crate::lang::tr("Sort"))).as_ptr());
+                } else {
+                    AppendMenuW(m, MF_STRING | if on { 0 } else { MF_GRAYED }, id, utf16(&format!("{}\0", crate::lang::tr(label))).as_ptr());
+                }
+            }
+            let id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, 0, h, std::ptr::null()) as usize;
+            DestroyMenu(m); // destroys the sort submenu too
+            if id == 8 && count > 0 {
+                let text = utf16(&format!("{}\0", crate::lang::tr("Delete the playlist \"{name}\" ({n} tracks)?").replace("{name}", &name).replace("{n}", &count.to_string())));
+                if MessageBoxW(h, text.as_ptr(), utf16("Nova\0").as_ptr(), MB_YESNO_WARN) != IDYES {
+                    return;
+                }
+            }
+            with_app(|a| match id {
+                1 => a.pl_new(),
+                2 => a.pl_start_rename(i),
+                3 => a.pl_duplicate(i),
+                4 => a.pl_move(i, -1),
+                5 => a.pl_move(i, 1),
+                6 | 7 => {
+                    a.pl_set_active_for_undo(i);
+                    a.pl_undo(id == 7);
+                }
+                8 => a.pl_delete(i),
+                20..=29 => {
+                    if let Some((_, pat)) = crate::plman::SORTS.get(id - 20) {
+                        a.pl_sort(i, pat);
+                    }
+                }
+                _ => {}
+            });
+        }
+        Popup::RowMenu(x, y) => {
+            let m = CreatePopupMenu();
+            for (id, label) in [(1usize, "Play"), (2, "Open folder"), (0, ""), (3, "Remove from playlist")] {
+                if id == 0 {
+                    AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
+                } else {
+                    let l = utf16(&format!("{label}\0"));
+                    AppendMenuW(m, MF_STRING, id, l.as_ptr());
+                }
+            }
+            let id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, 0, h, std::ptr::null());
+            DestroyMenu(m);
+            with_app(|a| match id {
+                1 => a.play_focused(),
+                2 => a.open_folder_of_selected(),
+                3 => a.remove_selected(),
+                _ => {}
+            });
+        }
+    }
+}
+
+// ---------- Nova menu ----------
+pub(crate) mod id {
+    pub const SETTINGS: u32 = 100;
+    pub const HUB: u32 = 104;
+    pub const FULL: u32 = 101;
+    pub const MINI: u32 = 102;
+    pub const TV: u32 = 103;
+    pub const THEME0: u32 = 200; // ..299
+    pub const THEME_DIR: u32 = 399;
+    pub const OVERLAY0: u32 = 410; // ..413: card, bar, minimal, vinyl
+    pub const OVERLAY_LIVE: u32 = 414; // no style in the URL: follows Settings > Overlay
+    pub const OPEN_OVERLAY: u32 = 415;
+    pub const COPY_REMOTE: u32 = 420;
+    pub const OPEN_REMOTE: u32 = 421;
+    pub const COPY_NP: u32 = 422;
+    pub const COPY_REQ: u32 = 423;
+    pub const LAN: u32 = 430;
+    pub const REQ: u32 = 431;
+    pub const SAFE: u32 = 432;
+    pub const STREAM_DIR: u32 = 433;
+    pub const DESIGN_COLOR0: u32 = 500; // ..506
+    pub const DESIGN_IMAGE: u32 = 510;
+    pub const DESIGN_SAVE: u32 = 511;
+}
+const OVERLAY_STYLES: [(&str, &str); 4] = [("card", "Card"), ("bar", "Bottom band"), ("minimal", "Minimal"), ("vinyl", "Vinyl")];
+
+unsafe fn item(m: *mut c_void, id: u32, label: &str, checked: bool) {
+    let l = utf16(&format!("{}\0", crate::lang::tr(label)));
+    AppendMenuW(m, MF_STRING | if checked { MF_CHECKED } else { 0 }, id as usize, l.as_ptr());
+}
+unsafe fn sub(m: *mut c_void, s: *mut c_void, label: &str) {
+    let l = utf16(&format!("{}\0", crate::lang::tr(label)));
+    AppendMenuW(m, MF_POPUP, s as usize, l.as_ptr());
+}
+
+unsafe fn theme_menu(cur: &str) -> (*mut c_void, Vec<String>) {
+    let m = CreatePopupMenu();
+    let names: Vec<String> = crate::theme::all().into_iter().map(|(n, _)| n).take(99).collect();
+    for (i, n) in names.iter().enumerate() {
+        item(m, id::THEME0 + i as u32, n, n == cur);
+    }
+    AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
+    item(m, id::THEME_DIR, "Open themes folder…", false);
+    (m, names)
+}
+
+unsafe fn nova_menu() -> (*mut c_void, Vec<String>) {
+    let (mode, theme, lan, req, safe, hub) = with_app(|a| (a.mode, a.theme_name.clone(), a.web_lan, a.requests_on, a.safe_mode, a.hub_on)).unwrap_or((Mode::Full, String::new(), false, false, false, false));
+    let m = CreatePopupMenu();
+    item(m, id::SETTINGS, "Settings…", false);
+    AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
+    let view = CreatePopupMenu();
+    item(view, id::FULL, "Full window", mode == Mode::Full);
+    item(view, id::MINI, "Mini player", mode == Mode::Mini);
+    item(view, id::TV, "TV mode (F11)", mode == Mode::Tv);
+    AppendMenuW(view, MF_SEPARATOR, 0, std::ptr::null());
+    item(view, id::HUB, "Hub", hub);
+    sub(m, view, "View");
+    let (themes, names) = theme_menu(&theme);
+    sub(m, themes, "Theme");
+    let st = CreatePopupMenu();
+    let ov = CreatePopupMenu();
+    for (i, (_, label)) in OVERLAY_STYLES.iter().enumerate() {
+        item(ov, id::OVERLAY0 + i as u32, label, false);
+    }
+    sub(st, ov, "Copy OBS overlay URL");
+    item(st, id::COPY_NP, "Copy now-playing URL (bot / !song)", false);
+    item(st, id::COPY_REQ, "Copy song request URL (bot / !sr)", false);
+    AppendMenuW(st, MF_SEPARATOR, 0, std::ptr::null());
+    item(st, id::COPY_REMOTE, "Copy remote URL", false);
+    item(st, id::OPEN_REMOTE, "Open remote in browser", false);
+    AppendMenuW(st, MF_SEPARATOR, 0, std::ptr::null());
+    item(st, id::LAN, "Allow network access (phone, tablet)", lan);
+    item(st, id::REQ, "Accept song requests", req);
+    item(st, id::SAFE, "Stream safe mode (skip NOSTREAM-tagged tracks)", safe);
+    AppendMenuW(st, MF_SEPARATOR, 0, std::ptr::null());
+    item(st, id::STREAM_DIR, "Open stream files folder…", false);
+    sub(m, st, "Streamer kit");
+    (m, names)
+}
+
+pub(crate) fn nova_dir(sub: &str) -> Option<std::path::PathBuf> {
+    fb::profile_path().map(|p| std::path::Path::new(&p).join("nova").join(sub))
+}
+
+fn open(h: HWND, target: &str) {
+    let t = utf16(&format!("{target}\0"));
+    unsafe { ShellExecuteW(h, std::ptr::null(), t.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
+}
+
+/// Runs a Nova menu command from another window (settings); the app must not be borrowed.
+pub(crate) fn run_command(cmd: u32) {
+    nova_command(cmd, &[]);
+}
+
+pub(crate) fn open_settings() {
+    with_app(|a| a.settings_open());
+}
+
+fn nova_command(cmd: u32, themes: &[String]) {
+    if crate::designer::run(cmd) {
+        return;
+    }
+    let port = crate::web::port();
+    let local = format!("http://127.0.0.1:{port}");
+    with_app(|a| {
+        let copy = |a: &mut App, url: String| {
+            set_clipboard(a.hwnd, &url);
+            a.status = format!("{}{url}", crate::lang::tr("Copied: "));
+            a.invalidate(Rect::new(0.0, 0.0, a.w, crate::app::TOP));
+        };
+        match cmd {
+            id::FULL => a.set_mode(Mode::Full),
+            id::MINI => a.set_mode(Mode::Mini),
+            id::TV => a.set_mode(Mode::Tv),
+            id::SETTINGS => a.settings_open(),
+            id::HUB => {
+                a.hub_set(!a.hub_on);
+                a.save_config();
+                a.settings_refresh();
+            }
+            c if (id::THEME0..id::THEME0 + 99).contains(&c) => {
+                if let Some(n) = themes.get((c - id::THEME0) as usize) {
+                    a.set_theme(n);
+                    a.apply_theme();
+                    a.save_config();
+                    a.publish_web();
+                }
+            }
+            id::THEME_DIR => {
+                if let Some(d) = crate::theme::user_dir() {
+                    let _ = std::fs::create_dir_all(&d);
+                    open(a.hwnd, &d.to_string_lossy());
+                }
+            }
+            c if (id::OVERLAY0..id::OVERLAY0 + 4).contains(&c) => copy(a, format!("{local}/overlay?style={}", OVERLAY_STYLES[(c - id::OVERLAY0) as usize].0)),
+            id::OVERLAY_LIVE => copy(a, format!("{local}/overlay")),
+            id::OPEN_OVERLAY => open(a.hwnd, &format!("{local}/overlay")),
+            id::COPY_NP => copy(a, format!("{local}/api/nowplaying")),
+            id::COPY_REQ => copy(a, format!("{local}/nova/request?user=$user&q=$msg")),
+            id::COPY_REMOTE => {
+                let url = match crate::web::lan_ip().filter(|_| a.web_lan) {
+                    Some(ip) => format!("http://{ip}:{port}/remote?key={}", a.web_key),
+                    None => format!("{local}/remote"),
+                };
+                copy(a, url);
+            }
+            id::OPEN_REMOTE => open(a.hwnd, &format!("{local}/remote")),
+            id::LAN => {
+                a.web_lan = !a.web_lan;
+                crate::web::set_lan(a.web_lan);
+                a.save_config();
+            }
+            id::REQ => {
+                a.requests_on = !a.requests_on;
+                a.save_config();
+            }
+            id::SAFE => {
+                a.safe_mode = !a.safe_mode;
+                a.save_config();
+            }
+            id::STREAM_DIR => {
+                if let Some(d) = nova_dir("stream") {
+                    let _ = std::fs::create_dir_all(&d);
+                    open(a.hwnd, &d.to_string_lossy());
+                }
+            }
+            _ => {}
+        }
+    });
+}
+
+/// Files dropped from Explorer go to foobar2000's own `/add` handling (playlist, formats, folders, cue sheets...).
+/// shortcut: one command line, so a drop of thousands of files can exceed 32K characters; use the core's
+/// incoming-item filter API if that ever matters.
+unsafe fn drop_files(h: HWND, drop: *mut c_void) {
+    let n = DragQueryFileW(drop, u32::MAX, std::ptr::null_mut(), 0);
+    let mut args = String::from("/add");
+    for i in 0..n {
+        let len = DragQueryFileW(drop, i, std::ptr::null_mut(), 0);
+        let mut buf = vec![0u16; len as usize + 1];
+        DragQueryFileW(drop, i, buf.as_mut_ptr(), len + 1);
+        args.push_str(&format!(" \"{}\"", String::from_utf16_lossy(&buf[..len as usize])));
+    }
+    DragFinish(drop);
+    let mut exe = [0u16; 1024];
+    let len = GetModuleFileNameW(std::ptr::null_mut(), exe.as_mut_ptr(), exe.len() as u32) as usize;
+    if n > 0 && len > 0 {
+        let a = utf16(&format!("{args}\0"));
+        ShellExecuteW(h, std::ptr::null(), exe[..=len].as_ptr(), a.as_ptr(), std::ptr::null(), SW_SHOWNORMAL);
+    }
+}
+
+fn random_key() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let r = || std::collections::hash_map::RandomState::new().build_hasher().finish();
+    format!("{:016x}{:016x}", r(), r() ^ unsafe { GetTickCount64() })
+}
+
+// ---------- user_interface vtable ----------
+#[repr(C)]
+struct UiVtbl {
+    base: ServiceBaseVtbl,
+    get_name: unsafe extern "system" fn(*mut Service) -> *const c_char,
+    init: unsafe extern "system" fn(*mut Service, usize) -> HWND,
+    shutdown: unsafe extern "system" fn(*mut Service),
+    activate: unsafe extern "system" fn(*mut Service),
+    hide: unsafe extern "system" fn(*mut Service),
+    is_visible: unsafe extern "system" fn(*mut Service) -> bool,
+    // MSVC returns a GUID from a member function through a hidden pointer after `this`.
+    get_guid: unsafe extern "system" fn(*mut Service, *mut Guid) -> *mut Guid,
+    override_statusbar_text: unsafe extern "system" fn(*mut Service, *const c_char),
+    revert_statusbar_text: unsafe extern "system" fn(*mut Service),
+    show_now_playing: unsafe extern "system" fn(*mut Service),
+}
+
+unsafe extern "system" fn ui_query(this: *mut Service, out: *mut *mut Service, g: *const Guid) -> bool {
+    if *g == USER_INTERFACE_GUID {
+        service_ptr_assign(out, this);
+        true
+    } else {
+        false
+    }
+}
+unsafe extern "system" fn ui_name(_: *mut Service) -> *const c_char {
+    c"Nova".as_ptr()
+}
+
+static CLASS: [u16; 9] = wide("NovaMain");
+static TITLE: [u16; 11] = wide("foobar2000");
+
+unsafe extern "system" fn ui_init(_: *mut Service, hook: usize) -> HWND {
+    HOOK.store(hook, Ordering::Release);
+    let inst = GetModuleHandleW(std::ptr::null());
+    let wc = WNDCLASSEXW {
+        cbSize: size_of::<WNDCLASSEXW>() as u32,
+        style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
+        lpfnWndProc: wndproc,
+        cbClsExtra: 0,
+        cbWndExtra: 0,
+        hInstance: inst,
+        hIcon: crate::win::LoadIconW(inst, 1 as *const u16), // foobar2000.exe's own icon
+        hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW as *const u16),
+        hbrBackground: std::ptr::null_mut(),
+        lpszMenuName: std::ptr::null(),
+        lpszClassName: CLASS.as_ptr(),
+        hIconSm: std::ptr::null_mut(),
+    };
+    RegisterClassExW(&wc);
+    let saved = App::saved_window();
+    let (x, y, w, hh) = saved.map_or((CW_USEDEFAULT, CW_USEDEFAULT, 1280, 800), |s| (s.0, s.1, s.2, s.3));
+    let h = CreateWindowExW(
+        0, CLASS.as_ptr(), TITLE.as_ptr(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+        x, y, w, hh, std::ptr::null_mut(), std::ptr::null_mut(), inst, std::ptr::null_mut(),
+    );
+    WND.store(h, Ordering::Release);
+    if let Some(mut g) = Gfx::new() {
+        g.dpi = GetDpiForWindow(h).max(96) as f32;
+        let mut app = App::new(h, g);
+        app.create_edit();
+        let mut rc = RECT::default();
+        GetClientRect(h, &mut rc);
+        app.on_resize(rc.right as u32, rc.bottom as u32);
+        APP.with(|a| *a.borrow_mut() = Some(app));
+        let (port, lan, key, on) = with_app(|a| {
+            if a.web_key.is_empty() {
+                a.web_key = random_key();
+                a.save_config();
+            }
+            (a.web_port, a.web_lan, a.web_key.clone(), a.web_on)
+        })
+        .unwrap_or((8880, false, String::new(), false));
+        if on {
+            crate::web::start(h, port, lan, &key, nova_dir("stream"));
+        }
+        with_app(|a| {
+            a.publish_web();
+            if a.hub_on {
+                a.hub_set(true);
+            }
+        });
+        DragAcceptFiles(h, 1);
+    }
+    fb::register_callbacks();
+    ShowWindow(h, if saved.is_some_and(|s| s.4) { SW_MAXIMIZE } else { SW_SHOW });
+    h
+}
+unsafe extern "system" fn ui_shutdown(_: *mut Service) {
+    crate::web::stop();
+    fb::unregister_callbacks();
+    let h = WND.swap(std::ptr::null_mut(), Ordering::AcqRel);
+    if let Some(app) = APP.with(|a| a.borrow_mut().take()) {
+        app.save_config();
+        drop(app);
+    }
+    if !h.is_null() {
+        DestroyWindow(h);
+    }
+}
+unsafe extern "system" fn ui_activate(_: *mut Service) {
+    if IsIconic(hwnd()) != 0 {
+        ShowWindow(hwnd(), SW_RESTORE);
+    } else {
+        ShowWindow(hwnd(), SW_SHOW);
+    }
+    SetForegroundWindow(hwnd());
+}
+unsafe extern "system" fn ui_hide(_: *mut Service) {
+    ShowWindow(hwnd(), SW_MINIMIZE);
+}
+unsafe extern "system" fn ui_is_visible(_: *mut Service) -> bool {
+    let h = hwnd();
+    !h.is_null() && IsWindowVisible(h) != 0 && IsIconic(h) == 0
+}
+unsafe extern "system" fn ui_guid(_: *mut Service, out: *mut Guid) -> *mut Guid {
+    *out = NOVA_UI_GUID;
+    out
+}
+unsafe extern "system" fn ui_status(_: *mut Service, text: *const c_char) {
+    let s = fb::cstr(text);
+    with_app(|a| {
+        a.status = s;
+        a.invalidate(Rect::new(0.0, 0.0, a.w, crate::app::TOP));
+    });
+}
+unsafe extern "system" fn ui_status_revert(_: *mut Service) {
+    with_app(|a| {
+        a.status.clear();
+        a.invalidate(Rect::new(0.0, 0.0, a.w, crate::app::TOP));
+    });
+}
+unsafe extern "system" fn ui_show_now_playing(this: *mut Service) {
+    ui_activate(this);
+}
+
+static UI_VTBL: UiVtbl = UiVtbl {
+    base: ServiceBaseVtbl { release: static_refcount, add_ref: static_refcount, query: ui_query },
+    get_name: ui_name,
+    init: ui_init,
+    shutdown: ui_shutdown,
+    activate: ui_activate,
+    hide: ui_hide,
+    is_visible: ui_is_visible,
+    get_guid: ui_guid,
+    override_statusbar_text: ui_status,
+    revert_statusbar_text: ui_status_revert,
+    show_now_playing: ui_show_now_playing,
+};
+pub static UI_OBJ: crate::Shared<Service> = crate::Shared(Service { vtbl: &UI_VTBL.base });

@@ -1,0 +1,154 @@
+# Nova — a foobar2000 interface written in Rust
+
+*Türkçe: [README.tr.md](README.tr.md)*
+
+Nova replaces foobar2000's whole user interface with its own window. It is one 64-bit DLL written in pure Rust:
+no C++ bridge, no crates, no other components needed. It draws with Direct2D, uses no CPU while idle and
+repaints only what changed.
+
+## Features
+
+- **Now playing:** large cover, title / artist / album / year, format line (e.g. FLAC · 24-bit · 44.1 kHz),
+  synced lyrics from `.lrc` files, seek bar, volume, playback order.
+- **Playlists:** tabs, multi-select (Ctrl / Shift), drag-and-drop from Explorer, Delete, undo / redo,
+  rename (F2), search, right-click menu.
+- **Library:** album wall built from the media library (or from all playlists), large grid / small grid / list.
+- **Visualisations:** stereo spectrum, spectrogram, peak / RMS meters, oscilloscope; spectrum style bars /
+  thin / LED / peaks.
+- **Window modes:** full window, always-on-top mini player, TV mode (F11).
+- **Hub:** a small floating strip at the screen edge (Island / Compact / Control modes) that opens into a
+  player card on hover; can stay below other windows.
+- **Themes:** 9 built-in themes, a live designer (colours, flat / glass / cyber style, corners, glow,
+  background picture or blurred cover) and your own `.ini` themes.
+- **Streamer kit** (off until you switch on the web server):
+  - OBS overlay with 5 styles, configurable live from the settings.
+  - Phone / tablet remote in the browser.
+  - Stream Deck: speaks the Beefweb API, so Beefweb Stream Deck plugins connect directly.
+  - Chat bot song requests (`!sr`) with cooldown, stream-safe mode (skips tracks tagged `NOSTREAM`),
+    optional `nowplaying.json` for file-based overlays.
+- **Languages:** English (source) and Turkish built in; add more with a `.lang` file.
+
+## Requirements
+
+- foobar2000 **2.x, 64-bit**. Tested on 2.26.4. The 32-bit version cannot load it.
+- Windows 10 or 11.
+
+## Install
+
+1. Download `foo_nova.fb2k-component` from the [Releases](../../releases) page (or build it, see below).
+2. Double-click it, or in foobar2000: **File > Preferences > Components > Install…**, then restart foobar2000.
+3. foobar2000 says it found a new user interface: choose **Nova**.
+   To switch back later: **Preferences > Display > User interface module**.
+
+Uninstall: remove Nova on the Components page and choose another interface module.
+
+## Using Nova
+
+| Where | What |
+|---|---|
+| ☰ (top left) | foobar2000's full main menu, themes, window modes, **Settings** |
+| Top tabs | Now playing · Playlist · Library · Visual |
+| Bottom bar | previous / play / next / stop, playback order, seek bar, volume, spectrum |
+
+### Keyboard
+
+| Key | Action |
+|---|---|
+| Space | Play / pause |
+| ← / → | Seek 5 s |
+| ↑ / ↓, Home / End | Move in the playlist |
+| Enter | Play the selected track |
+| Delete | Remove selected tracks |
+| Ctrl+A | Select all |
+| Ctrl+F | Search |
+| Ctrl+Z / Ctrl+Y | Undo / redo playlist changes |
+| F2 | Rename playlist |
+| F11 | TV mode on / off |
+| Esc | Back to the full window |
+
+### Settings (☰ > Settings)
+
+- **Appearance:** language, spectrum, window mode, library layout.
+- **Themes:** click a card to apply; *Open themes folder…*.
+- **Designer:** colours, style, corners, spectrum, glow, background; *Save as theme…*.
+- **Hub:** on/off, mode, position (bottom / top), style, size, alignment, layer, close to the taskbar.
+- **Streamer kit:** network access, song requests, stream-safe mode, `nowplaying.json`, copy buttons.
+- **Overlay:** style, corner, shown fields, auto-hide, size.
+- **Stream Deck:** web server on/off and connection status.
+
+## Streaming
+
+1. **Settings > Stream Deck > Web server**: switch it on. Nova listens on `http://127.0.0.1:8880`
+   (the next free port if 8880 is taken; the page shows which).
+2. **OBS:** add a *Browser source* with `http://127.0.0.1:8880/overlay`. Style and position come from
+   **Settings > Overlay** and change live; the address never changes.
+3. **Phone remote:** **Streamer kit > Allow network access**, then *Remote address* copies the link
+   (with its key) to the clipboard. Windows Firewall will ask once.
+4. **Stream Deck:** install a Beefweb-based foobar2000 Stream Deck plugin and point it at
+   `http://127.0.0.1:8880`. No other foobar component is needed.
+5. **Chat bot:** *Song request (!sr)* and *Now playing (!song)* copy ready-made bot commands.
+
+### HTTP API
+
+Beefweb-compatible: `/api/player`, `/api/player/play|pause|pause/toggle|stop|next|previous|play/random`,
+`/api/player/volume/up|down`, `/api/playlists`, `/api/playqueue`, `/api/query`, `/api/query/updates`
+(server-sent events), `/api/artwork/current`. Nova's own: `/api/nowplaying`, `/nova/request`,
+`/nova/search`, `/overlay`, `/remote`.
+
+By default only this computer can connect. Requests from other web pages are refused; network access needs the key.
+
+## Themes
+
+Themes live in `profile\nova\themes\*.ini` and show up by file name. Any value left out comes from `base`.
+
+```ini
+base = Midnight          ; a built-in theme to start from
+bg = #101820             ; colours: #RRGGBB or #RRGGBBAA
+panel = #FFFFFF0C
+line = #FFFFFF16
+text = #F2F5F8
+dim = #93A1B0
+faint = #5C6875
+accent = #FF6A3D         ; or: accent = cover (taken from the album art)
+cover_bg = 1             ; 1 = blurred cover background, 0 = flat colour
+overlay = 0.82           ; how much the theme colour covers the cover, 0..1
+image = Nebula.jpg       ; optional background picture next to the .ini
+image_dim = 0.7          ; darken the picture, 0..1
+style = flat             ; flat | glass | cyber
+glow = 0.3               ; 0..1
+corners = 1.0            ; 0 sharp .. 2.5 very round
+bars = led               ; bars | thin | led | peaks
+```
+
+Built-in: Midnight, Light, AMOLED, Vinyl, Neon, High contrast, Cyber, Hologram, Aurora.
+The Designer writes this file for you (*Save as theme…*).
+
+## Translations
+
+Copy `profile\nova\lang\_template.lang` to `<code>.lang` (e.g. `de.lang`), fill in the right-hand side and
+pick it in **Settings > Appearance > Language**.
+
+## Files Nova writes
+
+| Path (inside the foobar2000 profile) | Contents |
+|---|---|
+| `nova.cfg` | settings and window position |
+| `nova\themes\` | your themes (Ember is created as an example) |
+| `nova\lang\_template.lang` | translation template |
+| `nova\stream\` | stream files, only when that option is on |
+
+## Building
+
+Needs Rust (MSVC toolchain, x86_64) and the Visual Studio Build Tools.
+
+```powershell
+cargo test --release     # self-tests
+powershell -File package.ps1   # builds and writes dist\foo_nova.fb2k-component
+```
+
+Source map: `lib.rs` (component entry), `fb.rs` (foobar2000 services, hand-written vtables), `ui.rs`
+(user_interface, window procedure), `app.rs` (state and input), `draw.rs` / `gfx.rs` (Direct2D drawing),
+`vis.rs` (visualisations), `hub.rs`, `settings.rs`, `designer.rs`, `theme.rs`, `lang.rs`, `web.rs` / `api.rs`
+(HTTP server and API), `npfile.rs`. The architecture notes are in [docs/MIMARI.md](docs/MIMARI.md) (Turkish).
+
+The foobar2000 SDK was used only as a reference for the binary interface; none of it is part of this code.

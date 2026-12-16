@@ -1,0 +1,546 @@
+//! Direct2D + DirectWrite renderer through raw COM vtables.
+//! Slot numbers come from the Windows SDK 10.0.26100 headers (d2d1.h, dwrite.h C vtables).
+
+use crate::win::{HWND, RECT};
+use std::ffi::c_void;
+use std::ptr::null_mut;
+
+pub type HRESULT = i32;
+
+/// Owned COM pointer; Release on drop.
+pub struct Com(*mut c_void);
+impl Drop for Com {
+    fn drop(&mut self) {
+        unsafe { self.call::<unsafe extern "system" fn(*mut c_void) -> u32>(2)(self.0) };
+    }
+}
+impl Com {
+    pub fn raw(&self) -> *mut c_void {
+        self.0
+    }
+    /// Function pointer from vtable slot `n`.
+    pub unsafe fn call<F: Copy>(&self, n: usize) -> F {
+        let table = *(self.0 as *const *const usize);
+        std::mem::transmute_copy(&*table.add(n))
+    }
+    pub unsafe fn from(p: *mut c_void) -> Option<Com> {
+        (!p.is_null()).then_some(Com(p))
+    }
+}
+unsafe impl Send for Com {}
+impl Clone for Com {
+    fn clone(&self) -> Com {
+        unsafe { self.call::<unsafe extern "system" fn(*mut c_void) -> u32>(1)(self.0) };
+        Com(self.0)
+    }
+}
+
+/// `vcall!(obj, slot, (types...) -> ret, args...)`
+macro_rules! vcall {
+    ($o:expr, $slot:expr, ($($t:ty),*) -> $r:ty $(, $a:expr)*) => {{
+        let o: &Com = &$o;
+        let f: unsafe extern "system" fn(*mut c_void $(, $t)*) -> $r = o.call($slot);
+        f(o.raw() $(, $a)*)
+    }};
+}
+pub(crate) use vcall;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Guid(pub u32, pub u16, pub u16, pub [u8; 8]);
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct Rect {
+    pub l: f32,
+    pub t: f32,
+    pub r: f32,
+    pub b: f32,
+}
+impl Rect {
+    pub const fn new(l: f32, t: f32, r: f32, b: f32) -> Rect {
+        Rect { l, t, r, b }
+    }
+    pub fn xywh(x: f32, y: f32, w: f32, h: f32) -> Rect {
+        Rect { l: x, t: y, r: x + w, b: y + h }
+    }
+    pub fn w(&self) -> f32 {
+        self.r - self.l
+    }
+    pub fn h(&self) -> f32 {
+        self.b - self.t
+    }
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        x >= self.l && x < self.r && y >= self.t && y < self.b
+    }
+    pub fn intersects(&self, o: &Rect) -> bool {
+        self.l < o.r && o.l < self.r && self.t < o.b && o.t < self.b
+    }
+    pub fn inset(&self, dx: f32, dy: f32) -> Rect {
+        Rect { l: self.l + dx, t: self.t + dy, r: self.r - dx, b: self.b - dy }
+    }
+    pub fn cx(&self) -> f32 {
+        (self.l + self.r) * 0.5
+    }
+    pub fn cy(&self) -> f32 {
+        (self.t + self.b) * 0.5
+    }
+}
+
+/// Linear RGBA colour.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Color {
+    pub r: f32,
+    pub g: f32,
+    pub b: f32,
+    pub a: f32,
+}
+impl Color {
+    pub const fn hex(v: u32) -> Color {
+        Color {
+            r: ((v >> 16) & 0xff) as f32 / 255.0,
+            g: ((v >> 8) & 0xff) as f32 / 255.0,
+            b: (v & 0xff) as f32 / 255.0,
+            a: 1.0,
+        }
+    }
+    pub const fn alpha(self, a: f32) -> Color {
+        Color { a, ..self }
+    }
+    /// Multiplies the existing alpha (fading a colour that may already be translucent).
+    pub fn fade(self, f: f32) -> Color {
+        Color { a: self.a * f, ..self }
+    }
+    pub fn mix(self, o: Color, t: f32) -> Color {
+        Color {
+            r: self.r + (o.r - self.r) * t,
+            g: self.g + (o.g - self.g) * t,
+            b: self.b + (o.b - self.b) * t,
+            a: self.a + (o.a - self.a) * t,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Pt {
+    pub x: f32,
+    pub y: f32,
+}
+
+#[repr(C)]
+struct PixelFormat {
+    format: u32,
+    alpha: u32,
+}
+#[repr(C)]
+struct RtProps {
+    kind: u32,
+    pf: PixelFormat,
+    dpi_x: f32,
+    dpi_y: f32,
+    usage: u32,
+    min_level: u32,
+}
+#[repr(C)]
+struct HwndProps {
+    hwnd: HWND,
+    w: u32,
+    h: u32,
+    present: u32,
+}
+#[repr(C)]
+struct BitmapProps {
+    pf: PixelFormat,
+    dpi_x: f32,
+    dpi_y: f32,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SizeU {
+    pub w: u32,
+    pub h: u32,
+}
+#[repr(C)]
+struct RoundedRect {
+    r: Rect,
+    rx: f32,
+    ry: f32,
+}
+#[repr(C)]
+struct Ellipse {
+    c: Pt,
+    rx: f32,
+    ry: f32,
+}
+#[repr(C)]
+struct Trimming {
+    granularity: u32,
+    delimiter: u32,
+    count: u32,
+}
+#[repr(C)]
+#[derive(Default)]
+struct TextMetrics {
+    left: f32,
+    top: f32,
+    width: f32,
+    width_ws: f32,
+    height: f32,
+    layout_w: f32,
+    layout_h: f32,
+    bidi: u32,
+    lines: u32,
+}
+
+const IID_D2D1_FACTORY: Guid = Guid(0x06152247, 0x6f50, 0x465a, [0x92, 0x45, 0x11, 0x8b, 0xfd, 0x3b, 0x60, 0x07]);
+const IID_DWRITE_FACTORY: Guid = Guid(0xb859ee5a, 0xd838, 0x4b5b, [0xa2, 0xe8, 0x1a, 0xdc, 0x7d, 0x93, 0xdb, 0x48]);
+const DXGI_FORMAT_B8G8R8A8_UNORM: u32 = 87;
+const D2D1_ALPHA_MODE_PREMULTIPLIED: u32 = 1;
+const D2DERR_RECREATE_TARGET: HRESULT = 0x8899000C_u32 as i32;
+
+#[link(name = "d2d1")]
+extern "system" {
+    fn D2D1CreateFactory(kind: u32, iid: *const Guid, opts: *const c_void, out: *mut *mut c_void) -> HRESULT;
+}
+#[link(name = "dwrite")]
+extern "system" {
+    fn DWriteCreateFactory(kind: u32, iid: *const Guid, out: *mut *mut c_void) -> HRESULT;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Align {
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct FontKey {
+    size: f32,
+    weight: u32,
+    align: Align,
+    wrap: bool,
+}
+
+pub enum Icon {
+    Play,
+    Pause,
+    Next,
+    Prev,
+    Stop,
+    Expand, // four outward corners (full screen / full window)
+    Shrink, // four inward corners
+}
+
+pub struct Gfx {
+    d2d: Com,
+    dw: Com,
+    rt: Option<Com>,
+    brush: Option<Com>,
+    fonts: Vec<(FontKey, Com)>,
+    pub dpi: f32,
+    pub corners: f32, // theme's corner radius multiplier for round()/round_stroke()
+}
+
+pub fn utf16(s: &str) -> Vec<u16> {
+    s.encode_utf16().collect()
+}
+
+impl Gfx {
+    pub fn new() -> Option<Gfx> {
+        unsafe {
+            let mut d2d = null_mut();
+            let mut dw = null_mut();
+            if D2D1CreateFactory(0, &IID_D2D1_FACTORY, std::ptr::null(), &mut d2d) < 0
+                || DWriteCreateFactory(0, &IID_DWRITE_FACTORY, &mut dw) < 0
+            {
+                return None;
+            }
+            Some(Gfx { d2d: Com(d2d), dw: Com(dw), rt: None, brush: None, fonts: Vec::new(), dpi: 96.0, corners: 1.0 })
+        }
+    }
+
+    /// DIP scale factor (1.0 at 96 DPI).
+    pub fn scale(&self) -> f32 {
+        self.dpi / 96.0
+    }
+
+    fn ensure_target(&mut self, hwnd: HWND) -> bool {
+        if self.rt.is_some() {
+            return true;
+        }
+        unsafe {
+            let mut rc = RECT::default();
+            crate::win::GetClientRect(hwnd, &mut rc);
+            let props = RtProps {
+                kind: 0,
+                pf: PixelFormat { format: DXGI_FORMAT_B8G8R8A8_UNORM, alpha: D2D1_ALPHA_MODE_PREMULTIPLIED },
+                dpi_x: self.dpi,
+                dpi_y: self.dpi,
+                usage: 0,
+                min_level: 0,
+            };
+            let hp = HwndProps { hwnd, w: rc.right.max(1) as u32, h: rc.bottom.max(1) as u32, present: 0 };
+            let mut rt = null_mut();
+            if vcall!(self.d2d, 14, (*const RtProps, *const HwndProps, *mut *mut c_void) -> HRESULT, &props, &hp, &mut rt) < 0 {
+                return false;
+            }
+            let rt = Com(rt);
+            let white = Color::hex(0xffffff);
+            let mut br = null_mut();
+            vcall!(rt, 8, (*const Color, *const c_void, *mut *mut c_void) -> HRESULT, &white, std::ptr::null(), &mut br);
+            // grayscale AA: cleartype looks broken on translucent/blurred backgrounds
+            vcall!(rt, 34, (u32) -> (), 2);
+            self.brush = Com::from(br);
+            self.rt = Some(rt);
+            true
+        }
+    }
+
+    /// Drops device resources; bitmaps created from this target must be dropped by the caller too.
+    pub fn discard(&mut self) {
+        self.brush = None;
+        self.rt = None;
+    }
+
+    pub fn resize(&mut self, w: u32, h: u32) {
+        if let Some(rt) = &self.rt {
+            let s = SizeU { w: w.max(1), h: h.max(1) };
+            unsafe { vcall!(rt, 58, (*const SizeU) -> HRESULT, &s) };
+        }
+    }
+
+    pub fn set_dpi(&mut self, dpi: f32) {
+        self.dpi = dpi;
+        if let Some(rt) = &self.rt {
+            unsafe { vcall!(rt, 51, (f32, f32) -> (), dpi, dpi) };
+        }
+    }
+
+    pub fn begin(&mut self, hwnd: HWND) -> bool {
+        if !self.ensure_target(hwnd) {
+            return false;
+        }
+        unsafe { vcall!(self.rt(), 48, () -> ()) };
+        true
+    }
+
+    /// Returns false when the device was lost (caller drops bitmaps and repaints).
+    pub fn end(&mut self) -> bool {
+        let hr = unsafe { vcall!(self.rt(), 49, (*mut u64, *mut u64) -> HRESULT, null_mut(), null_mut()) };
+        if hr == D2DERR_RECREATE_TARGET {
+            self.discard();
+            return false;
+        }
+        true
+    }
+
+    fn rt(&self) -> &Com {
+        self.rt.as_ref().expect("render target")
+    }
+    fn brush(&self, c: Color) -> *mut c_void {
+        let b = self.brush.as_ref().expect("brush");
+        unsafe { vcall!(b, 8, (*const Color) -> (), &c) };
+        b.raw()
+    }
+
+    pub fn clip(&self, r: Rect) {
+        unsafe { vcall!(self.rt(), 45, (*const Rect, u32) -> (), &r, 1) };
+    }
+    pub fn unclip(&self) {
+        unsafe { vcall!(self.rt(), 46, () -> ()) };
+    }
+    pub fn clear(&self, c: Color) {
+        unsafe { vcall!(self.rt(), 47, (*const Color) -> (), &c) };
+    }
+    pub fn fill(&self, r: Rect, c: Color) {
+        let b = self.brush(c);
+        unsafe { vcall!(self.rt(), 17, (*const Rect, *mut c_void) -> (), &r, b) };
+    }
+    pub fn stroke(&self, r: Rect, c: Color, w: f32) {
+        let b = self.brush(c);
+        unsafe { vcall!(self.rt(), 16, (*const Rect, *mut c_void, f32, *mut c_void) -> (), &r, b, w, null_mut()) };
+    }
+    pub fn round(&self, r: Rect, rad: f32, c: Color) {
+        let b = self.brush(c);
+        let rad = (rad * self.corners).min(r.w() / 2.0).min(r.h() / 2.0);
+        let rr = RoundedRect { r, rx: rad, ry: rad };
+        unsafe { vcall!(self.rt(), 19, (*const RoundedRect, *mut c_void) -> (), &rr, b) };
+    }
+    pub fn round_stroke(&self, r: Rect, rad: f32, c: Color, w: f32) {
+        let b = self.brush(c);
+        let rad = (rad * self.corners).min(r.w() / 2.0).min(r.h() / 2.0);
+        let rr = RoundedRect { r, rx: rad, ry: rad };
+        unsafe { vcall!(self.rt(), 18, (*const RoundedRect, *mut c_void, f32, *mut c_void) -> (), &rr, b, w, null_mut()) };
+    }
+    pub fn circle(&self, cx: f32, cy: f32, rad: f32, c: Color) {
+        let b = self.brush(c);
+        let e = Ellipse { c: Pt { x: cx, y: cy }, rx: rad, ry: rad };
+        unsafe { vcall!(self.rt(), 21, (*const Ellipse, *mut c_void) -> (), &e, b) };
+    }
+    pub fn line(&self, x0: f32, y0: f32, x1: f32, y1: f32, c: Color, w: f32) {
+        let b = self.brush(c);
+        unsafe {
+            vcall!(self.rt(), 15, (Pt, Pt, *mut c_void, f32, *mut c_void) -> (), Pt { x: x0, y: y0 }, Pt { x: x1, y: y1 }, b, w, null_mut())
+        };
+    }
+
+    /// Filled polygon (icons). Geometry is cheap to build for a handful of points.
+    pub fn poly(&self, pts: &[(f32, f32)], c: Color) {
+        unsafe {
+            let mut g = null_mut();
+            if vcall!(self.d2d, 10, (*mut *mut c_void) -> HRESULT, &mut g) < 0 {
+                return;
+            }
+            let g = Com(g);
+            let mut s = null_mut();
+            if vcall!(g, 17, (*mut *mut c_void) -> HRESULT, &mut s) < 0 {
+                return;
+            }
+            let s = Com(s);
+            vcall!(s, 5, (Pt, u32) -> (), Pt { x: pts[0].0, y: pts[0].1 }, 0);
+            for &(x, y) in &pts[1..] {
+                vcall!(s, 10, (Pt) -> (), Pt { x, y });
+            }
+            vcall!(s, 8, (u32) -> (), 1);
+            vcall!(s, 9, () -> HRESULT);
+            let b = self.brush(c);
+            vcall!(self.rt(), 23, (*mut c_void, *mut c_void, *mut c_void) -> (), g.raw(), b, null_mut());
+        }
+    }
+
+    pub fn icon(&self, icon: Icon, r: Rect, c: Color) {
+        let (x, y, s) = (r.cx(), r.cy(), r.w().min(r.h()) * 0.5);
+        match icon {
+            Icon::Play => self.poly(&[(x - s * 0.55, y - s * 0.75), (x + s * 0.8, y), (x - s * 0.55, y + s * 0.75)], c),
+            Icon::Pause => {
+                self.round(Rect::new(x - s * 0.6, y - s * 0.7, x - s * 0.15, y + s * 0.7), s * 0.08, c);
+                self.round(Rect::new(x + s * 0.15, y - s * 0.7, x + s * 0.6, y + s * 0.7), s * 0.08, c);
+            }
+            Icon::Stop => self.round(Rect::new(x - s * 0.6, y - s * 0.6, x + s * 0.6, y + s * 0.6), s * 0.1, c),
+            Icon::Next => {
+                self.poly(&[(x - s * 0.7, y - s * 0.6), (x + s * 0.3, y), (x - s * 0.7, y + s * 0.6)], c);
+                self.fill(Rect::new(x + s * 0.35, y - s * 0.6, x + s * 0.6, y + s * 0.6), c);
+            }
+            Icon::Prev => {
+                self.poly(&[(x + s * 0.7, y - s * 0.6), (x - s * 0.3, y), (x + s * 0.7, y + s * 0.6)], c);
+                self.fill(Rect::new(x - s * 0.6, y - s * 0.6, x - s * 0.35, y + s * 0.6), c);
+            }
+            Icon::Expand | Icon::Shrink => {
+                let k = s * 0.7;
+                let w = (s * 0.18).max(1.4);
+                for (sx, sy) in [(-1.0f32, -1.0f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                    // corner point; the two arms run toward the centre (Expand) or away from it (Shrink)
+                    let (cx, cy, d) = if matches!(icon, Icon::Expand) { (x + sx * s, y + sy * s, -1.0) } else { (x + sx * (s - k), y + sy * (s - k), 1.0) };
+                    self.line(cx, cy, cx + d * sx * k, cy, c, w);
+                    self.line(cx, cy, cx, cy + d * sy * k, c, w);
+                }
+            }
+        }
+    }
+
+    fn font(&mut self, size: f32, weight: u32, align: Align, wrap: bool) -> *mut c_void {
+        let key = FontKey { size, weight, align, wrap };
+        if let Some((_, f)) = self.fonts.iter().find(|(k, _)| *k == key) {
+            return f.raw();
+        }
+        unsafe {
+            let face = utf16("Segoe UI Variable Text\0");
+            let loc = utf16("\0");
+            let mut f = null_mut();
+            vcall!(self.dw, 15, (*const u16, *mut c_void, u32, u32, u32, f32, *const u16, *mut *mut c_void) -> HRESULT,
+                face.as_ptr(), null_mut(), weight, 0, 5, size, loc.as_ptr(), &mut f);
+            let f = Com(f);
+            vcall!(f, 3, (u32) -> HRESULT, match align { Align::Left => 0, Align::Right => 1, Align::Center => 2 });
+            vcall!(f, 4, (u32) -> HRESULT, if wrap { 0 } else { 2 }); // near for wrapped text, else centred
+            vcall!(f, 5, (u32) -> HRESULT, if wrap { 0 } else { 1 });
+            if !wrap {
+                let mut sign = null_mut();
+                vcall!(self.dw, 20, (*mut c_void, *mut *mut c_void) -> HRESULT, f.raw(), &mut sign);
+                let t = Trimming { granularity: 1, delimiter: 0, count: 0 };
+                vcall!(f, 9, (*const Trimming, *mut c_void) -> HRESULT, &t, sign);
+                if let Some(s) = Com::from(sign) {
+                    drop(s); // the format keeps its own reference
+                }
+            }
+            let raw = f.raw();
+            self.fonts.push((key, f));
+            raw
+        }
+    }
+
+    /// Single line text, vertically centred in `r`, trimmed with an ellipsis.
+    pub fn text(&mut self, s: &str, r: Rect, size: f32, weight: u32, align: Align, c: Color) {
+        if s.is_empty() {
+            return;
+        }
+        let f = self.font(size, weight, align, false);
+        self.draw_text(s, r, f, c);
+    }
+    /// Wrapped paragraph from the top of `r`.
+    pub fn para(&mut self, s: &str, r: Rect, size: f32, weight: u32, align: Align, c: Color) {
+        if s.is_empty() {
+            return;
+        }
+        let f = self.font(size, weight, align, true);
+        self.draw_text(s, r, f, c);
+    }
+    fn draw_text(&self, s: &str, r: Rect, f: *mut c_void, c: Color) {
+        let w = utf16(s);
+        let b = self.brush(c);
+        // D2D1_DRAW_TEXT_OPTIONS_CLIP = 2
+        unsafe {
+            vcall!(self.rt(), 27, (*const u16, u32, *mut c_void, *const Rect, *mut c_void, u32, u32) -> (),
+                w.as_ptr(), w.len() as u32, f, &r, b, 2, 0)
+        };
+    }
+
+    /// Width and height of a text in DIPs.
+    pub fn measure(&mut self, s: &str, size: f32, weight: u32, max_w: f32, wrap: bool) -> (f32, f32) {
+        let f = self.font(size, weight, Align::Left, wrap);
+        let w = utf16(s);
+        unsafe {
+            let mut l = null_mut();
+            if vcall!(self.dw, 18, (*const u16, u32, *mut c_void, f32, f32, *mut *mut c_void) -> HRESULT,
+                w.as_ptr(), w.len() as u32, f, max_w, 10000.0, &mut l) < 0 {
+                return (0.0, 0.0);
+            }
+            let l = Com(l);
+            let mut m = TextMetrics::default();
+            vcall!(l, 60, (*mut TextMetrics) -> HRESULT, &mut m);
+            (m.width_ws, m.height)
+        }
+    }
+
+    /// Premultiplied BGRA pixels -> device bitmap.
+    pub fn bitmap(&self, w: u32, h: u32, px: &[u8]) -> Option<Com> {
+        let rt = self.rt.as_ref()?;
+        let props = BitmapProps {
+            pf: PixelFormat { format: DXGI_FORMAT_B8G8R8A8_UNORM, alpha: D2D1_ALPHA_MODE_PREMULTIPLIED },
+            dpi_x: 96.0,
+            dpi_y: 96.0,
+        };
+        let mut out = null_mut();
+        unsafe {
+            vcall!(rt, 4, (SizeU, *const u8, u32, *const BitmapProps, *mut *mut c_void) -> HRESULT,
+                SizeU { w, h }, px.as_ptr(), w * 4, &props, &mut out);
+            Com::from(out)
+        }
+    }
+    /// Pixel size of a bitmap (ID2D1Bitmap::GetPixelSize; MSVC returns the struct through a hidden pointer).
+    pub fn bitmap_size(&self, bmp: &Com) -> (u32, u32) {
+        let mut s = SizeU { w: 0, h: 0 };
+        unsafe { vcall!(bmp, 5, (*mut SizeU) -> *mut SizeU, &mut s) };
+        (s.w, s.h)
+    }
+    /// Draws `bmp` into `dst`; `src` crops in bitmap pixels.
+    pub fn image(&self, bmp: &Com, dst: Rect, opacity: f32, src: Option<Rect>) {
+        let s = src.as_ref().map_or(std::ptr::null(), |s| s as *const Rect);
+        // interpolation 1 = linear: a tiny bitmap stretched this way doubles as a cheap blur
+        unsafe {
+            vcall!(self.rt(), 26, (*mut c_void, *const Rect, f32, u32, *const Rect) -> (), bmp.raw(), &dst, opacity, 1, s)
+        };
+    }
+}

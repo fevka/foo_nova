@@ -1,0 +1,362 @@
+//! Web requests answered on the main thread (the only thread allowed to call foobar2000).
+//! The /api/ routes follow Beefweb's player API, so its Stream Deck plugin and phone clients work with Nova.
+
+use crate::app::App;
+use crate::fb::{self, PfcStr, Script};
+use crate::web::{self, js, jbool, jnum, jstr, Req, Resp};
+
+const BEEFWEB_VERSION: &str = "0.11";
+const REQUEST_QUEUE_MAX: usize = 20;
+
+impl App {
+    pub fn on_web(&mut self) {
+        for r in web::take_requests() {
+            let resp = self.api(&r);
+            let _ = r.reply.send(resp);
+        }
+    }
+
+    fn api(&mut self, r: &Req) -> Resp {
+        let post = r.method == "POST";
+        let p = r.path.trim_end_matches('/');
+        let ok = || Resp::code(204);
+        match (post, p) {
+            (false, "/api/player") => Resp::json(format!("{{\"player\":{}}}", self.player_json(r.q("columns")))),
+            (false, "/api/query") => self.query(r),
+            (false, "/api/playlists") => Resp::json(format!("{{\"playlists\":{}}}", self.playlists_json())),
+            (false, "/api/playqueue") => Resp::json("{\"playQueue\":[]}".into()), // shortcut: queue contents not listed, only counted
+            (true, "/api/player") => {
+                self.set_player(&r.body);
+                ok()
+            }
+            (true, "/api/player/play") => {
+                if let Some(pb) = &self.pb {
+                    if pb.is_paused() {
+                        pb.pause(false)
+                    } else {
+                        pb.start(fb::CMD_PLAY)
+                    }
+                }
+                ok()
+            }
+            (true, "/api/player/stop") => self.pb_do(|p| p.stop()),
+            (true, "/api/player/pause") => self.pb_do(|p| p.pause(true)),
+            (true, "/api/player/pause/toggle" | "/api/player/play-pause") => {
+                self.play_pause();
+                ok()
+            }
+            (true, "/api/player/next") => self.pb_do(|p| p.start(fb::CMD_NEXT)),
+            (true, "/api/player/previous") => self.pb_do(|p| p.start(fb::CMD_PREV)),
+            (true, "/api/player/play/random") => self.pb_do(|p| p.start(fb::CMD_RAND)),
+            (true, "/api/player/volume/up") => self.pb_do(|p| p.set_volume((p.volume() + 2.0).min(0.0))),
+            (true, "/api/player/volume/down") => self.pb_do(|p| p.set_volume((p.volume() - 2.0).max(-100.0))),
+            (true, p) if p.starts_with("/api/player/play/") => {
+                let mut it = p["/api/player/play/".len()..].split('/');
+                match (it.next().and_then(|s| self.pl_ref(s)), it.next().and_then(|s| s.parse::<usize>().ok()), &self.pls) {
+                    (Some(pl), Some(i), Some(pls)) if i < pls.item_count(pl) => {
+                        pls.play(pl, i);
+                        ok()
+                    }
+                    _ => Resp::code(404),
+                }
+            }
+            (true, "/api/playlists") => {
+                if let (Some(pl), Some(pls)) = (jstr(&r.body, "current").and_then(|s| self.pl_ref(&s)), &self.pls) {
+                    pls.set_active(pl);
+                }
+                ok()
+            }
+            (true, "/api/playqueue/add") => {
+                let pl = jstr(&r.body, "plref").and_then(|s| self.pl_ref(&s));
+                match (pl, jnum(&r.body, "itemIndex"), &self.pls) {
+                    (Some(pl), Some(i), Some(pls)) if (i as usize) < pls.item_count(pl) => {
+                        pls.queue_add(pl, i as usize);
+                        ok()
+                    }
+                    _ => Resp::code(400),
+                }
+            }
+            (false, p) if p.starts_with("/api/playlists/") => self.items(r, &p["/api/playlists/".len()..]),
+            (false, p) if p.starts_with("/api/artwork/") => {
+                let mut it = p["/api/artwork/".len()..].split('/');
+                let path = match (it.next().and_then(|s| self.pl_ref(s)), it.next().and_then(|s| s.parse::<usize>().ok()), &self.pls) {
+                    (Some(pl), Some(i), Some(pls)) => pls.items(pl).get(i).map(|row| fb::track_path(&row.handle)),
+                    _ => None,
+                };
+                match path {
+                    Some(path) => Resp { status: 200, ctype: "", body: Vec::new(), art: Some(path) },
+                    None => Resp::code(404),
+                }
+            }
+            (_, "/nova/request") => Resp::text(self.song_request(r.q("q").unwrap_or(""), r.q("user").unwrap_or(""))),
+            (false, "/nova/search") => Resp::json(self.search_json(r.q("q").unwrap_or(""))),
+            _ => Resp::code(404),
+        }
+    }
+
+    fn pb_do(&self, f: impl FnOnce(&fb::Playback)) -> Resp {
+        if let Some(pb) = &self.pb {
+            f(pb);
+        }
+        Resp::code(204)
+    }
+
+    /// "p3", "3" or "current".
+    fn pl_ref(&self, s: &str) -> Option<usize> {
+        let pls = self.pls.as_ref()?;
+        let i = if s == "current" { pls.active() } else { s.trim_start_matches('p').parse().ok()? };
+        (i < pls.count()).then_some(i)
+    }
+
+    pub(crate) fn script(&mut self, spec: &str) -> Option<&Script> {
+        if !self.tf_cache.contains_key(spec) {
+            if self.tf_cache.len() > 64 {
+                self.tf_cache.clear();
+            }
+            let s = Script::compile(spec)?;
+            self.tf_cache.insert(spec.to_string(), s);
+        }
+        self.tf_cache.get(spec)
+    }
+
+    fn columns_now(&mut self, cols: Option<&str>) -> String {
+        let cols: Vec<String> = cols.map(|c| c.split(',').map(str::to_string).collect()).unwrap_or_default();
+        let playing = self.pb.as_ref().is_some_and(|p| p.is_playing());
+        let mut out = Vec::with_capacity(cols.len());
+        for c in &cols {
+            let mut s = PfcStr::new();
+            if playing {
+                let pb = self.pb.as_ref().map(|p| p as *const fb::Playback);
+                if let (Some(pb), Some(tf)) = (pb, self.script(c)) {
+                    unsafe { (*pb).format(tf, &mut s) };
+                }
+            }
+            out.push(js(s.as_str()));
+        }
+        format!("[{}]", out.join(","))
+    }
+
+    fn player_json(&mut self, cols: Option<&str>) -> String {
+        let columns = self.columns_now(cols);
+        let (playing, paused) = self.pb.as_ref().map_or((false, false), |p| (p.is_playing(), p.is_paused()));
+        let (pl, idx) = self.pls.as_ref().and_then(|p| p.playing_location()).map_or((String::new(), -1i64), |(p, i)| (format!("p{p}"), i as i64));
+        let pos = if playing { self.pb.as_ref().map_or(0.0, |p| p.position()) } else { 0.0 };
+        let state = if !playing { "stopped" } else if paused { "paused" } else { "playing" };
+        let (order, names) = self.pls.as_ref().map_or((0, Vec::new()), |p| (p.order(), (0..p.order_count()).map(|i| js(&p.order_name(i))).collect()));
+        let names = names.join(",");
+        let a = self.accent;
+        let accent = format!("#{:02x}{:02x}{:02x}", (a.r * 255.0) as u8, (a.g * 255.0) as u8, (a.b * 255.0) as u8);
+        let lyric = self.lyrics.current.filter(|_| self.lyrics.synced).and_then(|i| self.lyrics.lines.get(i)).map_or(String::new(), |l| l.1.clone());
+        format!(
+            concat!(
+                "{{\"info\":{{\"name\":\"foobar2000\",\"title\":\"foobar2000 (Nova)\",\"version\":\"2\",\"pluginVersion\":\"{bw}\"}},",
+                "\"activeItem\":{{\"playlistId\":{pl},\"playlistIndex\":{pli},\"index\":{idx},\"position\":{pos},\"duration\":{dur},\"columns\":{cols}}},",
+                "\"playbackState\":\"{state}\",\"playbackMode\":{order},\"playbackModes\":[{names}],",
+                "\"options\":[{{\"id\":\"playbackOrder\",\"name\":\"Playback order\",\"type\":\"enum\",\"value\":{order},\"enumNames\":[{names}]}}],",
+                "\"volume\":{{\"type\":\"db\",\"min\":-100,\"max\":0,\"value\":{vol},\"isMuted\":{muted}}},",
+                "\"permissions\":{{\"changePlaylists\":true,\"changeOutput\":false,\"changeClientConfig\":false}},",
+                "\"nova\":{{\"title\":{title},\"artist\":{artist},\"album\":{album},\"year\":{year},\"accent\":\"{accent}\",\"artId\":{art},\"lyric\":{lyric},\"theme\":{theme},\"dark\":{dark},\"ov\":{ov}}}}}"
+            ),
+            bw = BEEFWEB_VERSION,
+            pl = js(&pl),
+            pli = if idx < 0 { -1 } else { pl.trim_start_matches('p').parse::<i64>().unwrap_or(-1) },
+            idx = idx,
+            pos = pos,
+            dur = if playing { self.np.length } else { 0.0 },
+            cols = columns,
+            state = state,
+            order = order,
+            names = names,
+            vol = self.vol_db,
+            muted = self.vol_db <= -99.0,
+            title = js(if playing { &self.np.title } else { "" }),
+            artist = js(if playing { &self.np.artist } else { "" }),
+            album = js(if playing { &self.np.album } else { "" }),
+            year = js(if playing { &self.np.year } else { "" }),
+            accent = accent,
+            art = hash(&self.np.path),
+            lyric = js(&lyric),
+            theme = js(&self.theme_name),
+            dark = self.dark,
+            ov = self.ov.json(),
+        )
+    }
+
+    fn playlists_json(&self) -> String {
+        let Some(pls) = &self.pls else { return "[]".into() };
+        let cur = pls.active();
+        let v: Vec<String> = (0..pls.count())
+            .map(|i| format!("{{\"id\":\"p{i}\",\"index\":{i},\"title\":{},\"isCurrent\":{},\"itemCount\":{},\"totalTime\":0}}", js(&pls.name(i)), i == cur, pls.item_count(i)))
+            .collect();
+        format!("[{}]", v.join(","))
+    }
+
+    fn items_json(&mut self, pl: usize, range: &str, cols: Option<&str>) -> Option<String> {
+        let pls = self.pls.as_ref()?;
+        let rows = pls.items(pl);
+        let (off, cnt) = range.split_once(':').map_or((0, 100), |(a, b)| (a.parse().unwrap_or(0), b.parse().unwrap_or(100)));
+        let off = off.min(rows.len());
+        let end = off.saturating_add(cnt.min(5000)).min(rows.len());
+        let cols: Vec<String> = cols.map(|c| c.split(',').map(str::to_string).collect()).unwrap_or_default();
+        let mut items = Vec::with_capacity(end - off);
+        let mut s = PfcStr::new();
+        for row in &rows[off..end] {
+            let mut c = Vec::with_capacity(cols.len());
+            for col in &cols {
+                s.clear();
+                if let Some(tf) = self.script(col) {
+                    tf.format(&row.handle, &mut s);
+                }
+                c.push(js(s.as_str()));
+            }
+            items.push(format!("{{\"columns\":[{}]}}", c.join(",")));
+        }
+        Some(format!("{{\"offset\":{off},\"totalCount\":{},\"items\":[{}]}}", rows.len(), items.join(",")))
+    }
+
+    fn items(&mut self, r: &Req, rest: &str) -> Resp {
+        // {pl}/items/{range}
+        let mut it = rest.split('/');
+        let pl = it.next().and_then(|s| self.pl_ref(s));
+        match (pl, it.next(), it.next()) {
+            (Some(pl), Some("items"), Some(range)) => match self.items_json(pl, range, r.q("columns")) {
+                Some(j) => Resp::json(format!("{{\"playlistItems\":{j}}}")),
+                None => Resp::code(404),
+            },
+            _ => Resp::code(404),
+        }
+    }
+
+    fn query(&mut self, r: &Req) -> Resp {
+        let on = |k: &str| r.q(k) == Some("true");
+        let mut parts = Vec::new();
+        if on("player") {
+            parts.push(format!("\"player\":{}", self.player_json(r.q("trcolumns"))));
+        }
+        if on("playlists") {
+            parts.push(format!("\"playlists\":{}", self.playlists_json()));
+        }
+        if on("playlistItems") {
+            let pl = r.q("plref").and_then(|s| self.pl_ref(s)).or_else(|| self.pls.as_ref().map(|p| p.active()));
+            if let Some(j) = pl.and_then(|pl| self.items_json(pl, r.q("plrange").unwrap_or("0:100"), r.q("plcolumns"))) {
+                parts.push(format!("\"playlistItems\":{j}"));
+            }
+        }
+        if on("playQueue") {
+            parts.push("\"playQueue\":[]".into());
+        }
+        Resp::json(format!("{{{}}}", parts.join(",")))
+    }
+
+    fn set_player(&mut self, body: &str) {
+        let Some(pb) = &self.pb else { return };
+        if let Some(v) = jnum(body, "volume") {
+            pb.set_volume((v as f32).clamp(-100.0, 0.0));
+        }
+        if let Some(v) = jnum(body, "relativeVolume") {
+            pb.set_volume((pb.volume() + v as f32).clamp(-100.0, 0.0));
+        }
+        match jbool(body, "isMuted") {
+            Some(true) => pb.set_volume(-100.0),
+            Some(false) if pb.volume() <= -99.0 => pb.set_volume(0.0),
+            _ => {}
+        }
+        if pb.is_playing() && pb.can_seek() {
+            if let Some(t) = jnum(body, "position") {
+                pb.seek(t.max(0.0));
+            }
+            if let Some(d) = jnum(body, "relativePosition") {
+                pb.seek((pb.position() + d).max(0.0));
+            }
+        }
+        let order = jnum(body, "playbackMode").or_else(|| body.contains("playbackOrder").then(|| jnum(body, "value")).flatten());
+        if let (Some(o), Some(pls)) = (order, &self.pls) {
+            if (o as usize) < pls.order_count() {
+                pls.set_order(o as usize);
+            }
+        }
+    }
+
+    /// (playlist, index, "artist\ttitle") of every item whose text holds all words of `q`.
+    /// shortcut: formats every playlist item per search; fine for a few thousand tracks, index it beyond that.
+    fn find_tracks(&mut self, q: &str, max: usize) -> Vec<(usize, usize, String)> {
+        let words: Vec<String> = q.to_lowercase().split_whitespace().map(str::to_string).collect();
+        if words.is_empty() {
+            return Vec::new();
+        }
+        let Some(n) = self.pls.as_ref().map(|p| p.count()) else { return Vec::new() };
+        let mut out = Vec::new();
+        let mut s = PfcStr::new();
+        for pl in 0..n {
+            let rows = self.pls.as_ref().map(|p| p.items(pl)).unwrap_or_default();
+            for (i, row) in rows.iter().enumerate() {
+                s.clear();
+                if let Some(tf) = self.script("[%artist%]\t$if2(%title%,%filename%)\t[%album%]") {
+                    tf.format(&row.handle, &mut s);
+                }
+                let text = s.as_str();
+                let low = text.to_lowercase();
+                if words.iter().all(|w| low.contains(w.as_str())) && !out.iter().any(|(_, _, t): &(usize, usize, String)| t == text) {
+                    out.push((pl, i, text.to_string()));
+                    if out.len() >= max {
+                        return out;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn search_json(&mut self, q: &str) -> String {
+        let v: Vec<String> = self
+            .find_tracks(q, 60)
+            .into_iter()
+            .map(|(pl, i, t)| {
+                let mut f = t.split('\t');
+                let (artist, title, album) = (f.next().unwrap_or(""), f.next().unwrap_or(""), f.next().unwrap_or(""));
+                format!("{{\"playlistId\":\"p{pl}\",\"index\":{i},\"artist\":{},\"title\":{},\"album\":{}}}", js(artist), js(title), js(album))
+            })
+            .collect();
+        format!("{{\"results\":[{}]}}", v.join(","))
+    }
+
+    /// Chat-bot song request: `!sr <words>` -> queue the first match. Returns the line the bot should post.
+    fn song_request(&mut self, q: &str, user: &str) -> String {
+        if !self.requests_on {
+            return crate::lang::tr("Song requests are closed right now.").into();
+        }
+        let q = q.trim();
+        if q.chars().count() < 2 {
+            return crate::lang::tr("Usage: !sr artist or song title").into();
+        }
+        let now = unsafe { crate::win::GetTickCount64() };
+        let who = user.trim().to_lowercase();
+        if let Some(&t) = self.req_last.get(&who) {
+            let cooldown = self.req_cooldown_s * 1000;
+            if !who.is_empty() && now - t < cooldown {
+                return format!("@{user} biraz bekle: {} sn sonra yeni istek atabilirsin.", (cooldown - (now - t)) / 1000 + 1);
+            }
+        }
+        let Some(queued) = self.pls.as_ref().map(|p| p.queue_count()) else { return crate::lang::tr("The player is not ready.").into() };
+        if queued >= REQUEST_QUEUE_MAX {
+            return crate::lang::tr("The request queue is full, try again in a bit.").into();
+        }
+        let Some((pl, i, text)) = self.find_tracks(q, 1).into_iter().next() else {
+            return crate::lang::tr("\"{q}\" was not found in the library.").replace("{q}", q);
+        };
+        if let Some(pls) = &self.pls {
+            pls.queue_add(pl, i);
+        }
+        self.req_last.insert(who, now);
+        let mut f = text.split('\t');
+        let (artist, title) = (f.next().unwrap_or(""), f.next().unwrap_or(""));
+        let name = if artist.is_empty() { title.to_string() } else { format!("{artist} - {title}") };
+        let by = if user.is_empty() { String::new() } else { format!(" (@{user})") };
+        crate::lang::tr("Queued: {name} · position {n}").replace("{name}", &format!("{name}{by}")).replace("{n}", &(queued + 1).to_string())
+    }
+}
+
+/// Stable small id for a path (cover cache-busting in pages).
+fn hash(s: &str) -> u64 {
+    s.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3)) % 1_000_000_007
+}

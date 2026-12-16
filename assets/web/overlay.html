@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="{{en}}">
+<head>
+<meta charset="utf-8">
+<title>Nova overlay</title>
+<style>
+:root { --a: #a77bff; --k: 1; }
+html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; color: #fff; }
+#w { position: absolute; left: 16px; right: 16px; bottom: 16px; opacity: 0; transform: translateY(14px);
+  transition: opacity .45s ease, transform .45s ease; zoom: var(--k); }
+#w.on { opacity: 1; transform: none; }
+#w.on.swap, #w.on.gone { opacity: 0; transform: translateY(8px); }
+.top #w { top: 16px; bottom: auto; transform: translateY(-14px); }
+.top #w.on.swap, .top #w.on.gone { transform: translateY(-8px); }
+.right #w { display: flex; justify-content: flex-end; }
+.t, .r, .l { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.t { font-weight: 700; }
+.r { color: var(--a); font-weight: 600; }
+.l { opacity: .62; }
+.bar { height: 4px; background: rgba(255,255,255,.16); border-radius: 2px; overflow: hidden; }
+.bar i { display: block; height: 100%; width: 0; background: var(--a); }
+.tm { font-size: 11px; opacity: .6; font-variant-numeric: tabular-nums; margin-top: 4px; }
+img { object-fit: cover; flex: none; background: #222; }
+.nocover img, .nocover .disc { display: none !important; }
+.noprog .bar { display: none !important; }
+.noalbum .l { display: none !important; }
+.notime .tm { display: none !important; }
+#in { display: flex; align-items: center; gap: 14px; min-width: 0; }
+
+/* kart */
+.card #in { max-width: 560px; padding: 12px; border-radius: 18px;
+  background: rgba(12,14,18,.74); backdrop-filter: blur(16px); box-shadow: 0 12px 32px rgba(0,0,0,.35); }
+.card img { width: 96px; height: 96px; border-radius: 12px; }
+.card .x { flex: 1; min-width: 0; }
+.card .t { font-size: 20px; } .card .r { font-size: 15px; margin: 2px 0 3px; } .card .l { font-size: 12px; margin-bottom: 10px; }
+
+/* alt bant */
+.band #w { left: 0; right: 0; bottom: 0; }
+.band.top #w { top: 0; }
+.band #in { padding: 10px 20px 14px; background: linear-gradient(90deg, rgba(10,12,16,.92), rgba(10,12,16,.55)); }
+.band img { width: 54px; height: 54px; border-radius: 8px; }
+.band .x { flex: 1; min-width: 0; }
+.band .k { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--a); font-weight: 700; }
+.band .t { font-size: 18px; } .band .r { display: inline; font-size: 15px; }
+.band .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; border-radius: 0; }
+
+/* minimal */
+.min #in { display: block; text-shadow: 0 2px 10px rgba(0,0,0,.85), 0 0 2px rgba(0,0,0,.9); }
+.min img { display: none; }
+.min .t { font-size: 22px; } .min .r { font-size: 16px; }
+.min .bar { width: 220px; height: 3px; margin-top: 8px; box-shadow: 0 1px 6px rgba(0,0,0,.6); }
+
+/* vinil */
+.vinyl #in { gap: 18px; }
+.vinyl .disc { position: relative; width: 132px; height: 132px; flex: none; border-radius: 50%;
+  background: repeating-radial-gradient(circle, #111 0 2px, #1b1b1b 2px 4px); box-shadow: 0 10px 28px rgba(0,0,0,.5);
+  animation: spin 6s linear infinite; }
+.vinyl .disc img { position: absolute; left: 36px; top: 36px; width: 60px; height: 60px; border-radius: 50%; }
+.vinyl .disc::after { content: ""; position: absolute; left: 62px; top: 62px; width: 8px; height: 8px; border-radius: 50%; background: #0b0b0b; }
+.vinyl .x { min-width: 0; padding: 10px 16px; border-radius: 14px; background: rgba(12,14,18,.7); backdrop-filter: blur(14px); max-width: 420px; }
+.vinyl .t { font-size: 19px; } .vinyl .r { font-size: 15px; margin-bottom: 8px; }
+#w.paused .disc, #w.paused .eq i { animation-play-state: paused; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* cam: liquid-glass pill with an accent rim, a live equaliser and the cover's colour bleeding through */
+.glass #in { position: relative; max-width: 520px; padding: 10px 18px 10px 10px; border-radius: 26px; overflow: hidden;
+  background: linear-gradient(135deg, rgba(255,255,255,.16), rgba(255,255,255,.04)), rgba(14,16,22,.42);
+  backdrop-filter: blur(22px) saturate(1.6); box-shadow: 0 14px 40px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.28); }
+.glass #in::before { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none;
+  background: linear-gradient(120deg, var(--a), rgba(255,255,255,.35) 40%, transparent 70%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; }
+.glass #in::after { content: ""; position: absolute; left: -30%; top: -60%; width: 60%; height: 220%; pointer-events: none;
+  background: radial-gradient(closest-side, var(--a), transparent); opacity: .28; filter: blur(18px); }
+.glass img { width: 64px; height: 64px; border-radius: 18px; box-shadow: 0 6px 18px rgba(0,0,0,.4); position: relative; z-index: 1; }
+.glass .x { flex: 1; min-width: 0; position: relative; z-index: 1; }
+.glass .t { font-size: 17px; } .glass .r { font-size: 13.5px; margin: 1px 0 6px; } .glass .l { font-size: 11.5px; }
+.glass .bar { height: 3px; }
+.eq { display: none; gap: 3px; align-items: flex-end; height: 22px; flex: none; position: relative; z-index: 1; }
+.glass .eq { display: flex; }
+.eq i { width: 4px; border-radius: 2px; background: var(--a); animation: eq 1s ease-in-out infinite alternate; }
+.eq i:nth-child(1) { height: 40%; animation-delay: -.2s; } .eq i:nth-child(2) { height: 90%; animation-delay: -.6s; }
+.eq i:nth-child(3) { height: 60%; animation-delay: -.4s; } .eq i:nth-child(4) { height: 75%; animation-delay: -.8s; }
+@keyframes eq { from { transform: scaleY(.3); } to { transform: scaleY(1); } }
+.eq i { transform-origin: bottom; }
+</style>
+</head>
+<body>
+<div id="w"></div>
+<script>
+// Nova OBS overlay. Look and behaviour come from Nova's settings (Ayarlar > Overlay) and change live;
+// ?style=card|bar|minimal|vinyl|glass in the URL pins a style for this source only.
+// Updates arrive by server-sent events; the progress bar is one CSS transition per state change.
+const pinned = new URLSearchParams(location.search).get('style');
+const CLS = { card: 'card', bar: 'band', minimal: 'min', vinyl: 'vinyl', glass: 'glass' };
+const lay = {
+  card: '<div id="in"><img id="c"><div class="x"><div class="t" id="t"></div><div class="r" id="r"></div><div class="l" id="l"></div><div class="bar"><i id="b"></i></div><div class="tm" id="tm"></div></div></div>',
+  band: '<div id="in"><img id="c"><div class="x"><div class="k">{{Now playing}}</div><div class="t"><span id="t"></span> <span class="r" id="r"></span></div><div class="l" id="l"></div></div><div class="tm" id="tm"></div><div class="bar"><i id="b"></i></div></div>',
+  min: '<div id="in"><img id="c"><div class="t">♪ <span id="t"></span></div><div class="r" id="r"></div><div class="l" id="l"></div><div class="bar"><i id="b"></i></div><div class="tm" id="tm"></div></div>',
+  vinyl: '<div id="in"><div class="disc"><img id="c"></div><div class="x"><div class="t" id="t"></div><div class="r" id="r"></div><div class="l" id="l"></div><div class="bar"><i id="b"></i></div><div class="tm" id="tm"></div></div></div>',
+  glass: '<div id="in"><img id="c"><div class="x"><div class="t" id="t"></div><div class="r" id="r"></div><div class="l" id="l"></div><div class="bar"><i id="b"></i></div><div class="tm" id="tm"></div></div><div class="eq"><i></i><i></i><i></i><i></i></div></div>'
+};
+const w = document.getElementById('w');
+const $ = id => document.getElementById(id);
+let cls = '', art = null, last = null, hideT = 0, tick = 0, pos = 0, dur = 0, playing = false;
+
+function build(c) {
+  cls = c;
+  w.innerHTML = lay[c];
+  art = null;
+}
+
+function fill(n) {
+  $('t').textContent = n.title || '';
+  $('r').textContent = n.artist || '';
+  $('l').textContent = [n.album, n.year].filter(Boolean).join(' · ');
+  const cover = $('c');
+  cover.onerror = () => { cover.onerror = null; cover.src = '/nocover.jpg'; };
+  cover.src = '/api/artwork/current?' + n.artId;
+  w.classList.remove('swap');
+}
+
+const fmt = s => { s = Math.max(0, Math.floor(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+function time() { const e = $('tm'); if (e) e.textContent = dur ? fmt(pos) + ' / ' + fmt(dur) : ''; }
+
+function progress(p) {
+  const a = p.activeItem || {};
+  dur = a.duration || 0; pos = a.position || 0;
+  playing = p.playbackState === 'playing';
+  const bar = $('b');
+  bar.style.transition = 'none';
+  bar.style.width = (dur ? Math.min(100, pos / dur * 100) : 0) + '%';
+  void bar.offsetWidth; // commit the start width before animating
+  if (playing && dur > pos) {
+    bar.style.transition = 'width ' + (dur - pos) + 's linear';
+    bar.style.width = '100%';
+  }
+  // the clock text needs one update a second, and only while it is shown and moving
+  clearInterval(tick); tick = 0; time();
+  if (playing && !document.body.classList.contains('notime')) {
+    const t0 = Date.now(), p0 = pos;
+    tick = setInterval(() => { pos = p0 + (Date.now() - t0) / 1000; time(); }, 1000);
+  }
+}
+
+// shows the card, then hides it after `hide` seconds (0 = stays); a new track or resume shows it again
+function show(hide) {
+  w.classList.remove('gone');
+  clearTimeout(hideT);
+  if (hide > 0) hideT = setTimeout(() => w.classList.add('gone'), hide * 1000);
+}
+
+function apply(p) {
+  const n = p.nova || {}, o = n.ov || {};
+  const c = CLS[pinned || o.style] || 'card';
+  if (c !== cls) build(c);
+  const b = document.body.classList;
+  b.value = c;
+  b.toggle('top', o.pos === 'tl' || o.pos === 'tr');
+  b.toggle('right', o.pos === 'br' || o.pos === 'tr');
+  b.toggle('nocover', o.cover === 0);
+  b.toggle('noprog', o.progress === 0);
+  b.toggle('noalbum', o.album === 0);
+  b.toggle('notime', o.time !== 1);
+  document.documentElement.style.setProperty('--k', (o.scale || 100) / 100);
+  document.documentElement.style.setProperty('--a', n.accent || '#a77bff');
+  const on = p.playbackState !== 'stopped' && !!n.title;
+  const key = n.artId + '|' + (n.title || '');
+  if (key !== art) {
+    const first = art === null || !w.classList.contains('on');
+    art = key;
+    if (first) fill(n); else { w.classList.add('swap'); setTimeout(() => fill(n), 380); }
+    show(o.hide || 0);
+  } else if (p.playbackState === 'playing' && last && last !== 'playing') {
+    show(o.hide || 0);
+  }
+  last = p.playbackState;
+  w.classList.toggle('on', on);
+  w.classList.toggle('paused', p.playbackState === 'paused');
+  progress(p);
+}
+
+function connect() {
+  const es = new EventSource('/api/query/updates?player=true');
+  es.onmessage = e => { const j = JSON.parse(e.data); if (j.player) apply(j.player); };
+  es.onerror = () => { es.close(); setTimeout(connect, 3000); }; // foobar2000 restarted: keep trying
+}
+connect();
+</script>
+</body>
+</html>
