@@ -154,3 +154,7 @@ Kaynak haritası: `lib.rs` (bileşen girişi), `fb.rs` (foobar2000 servisleri, e
 (HTTP sunucusu ve API), `npfile.rs`. Mimari notları: [docs/MIMARI.md](docs/MIMARI.md).
 
 foobar2000 SDK'sı yalnızca ikili arayüz için başvuru olarak kullanıldı; hiçbir parçası bu kodda yok.
+
+## Lisans
+
+Copyright (c) 2026 fevka. Tüm hakları saklıdır. Ayrıntılar [LICENSE](LICENSE) dosyasında: yazılı izin olmadan kopyalanamaz, değiştirilemez, dağıtılamaz.

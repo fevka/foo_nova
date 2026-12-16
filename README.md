@@ -152,3 +152,7 @@ Source map: `lib.rs` (component entry), `fb.rs` (foobar2000 services, hand-writt
 (HTTP server and API), `npfile.rs`. The architecture notes are in [docs/MIMARI.md](docs/MIMARI.md) (Turkish).
 
 The foobar2000 SDK was used only as a reference for the binary interface; none of it is part of this code.
+
+## License
+
+Copyright (c) 2026 fevka. All rights reserved. See [LICENSE](LICENSE): no copying, modification or redistribution without written permission.
