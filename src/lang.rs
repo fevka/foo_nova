@@ -371,6 +371,8 @@ pub static TR: &[(&str, &str)] = &[
     ("Web server", "Web sunucusu"),
     ("Stream Deck, phone remote and OBS overlays. Off: no port is opened, nothing listens.", "Stream Deck, telefon kumandası ve OBS overlay'leri. Kapalı: hiçbir port açılmaz, hiçbir şey dinlemez."),
     ("Off: no port is open.", "Kapalı: hiçbir port açık değil."),
+    ("Off: OBS shows nothing until the web server is on.", "Kapalı: web sunucusu açılana kadar OBS'te hiçbir şey görünmez."),
+    ("Off: remote, song requests and Stream Deck do not work until it is on.", "Kapalı: açılana kadar kumanda, şarkı istekleri ve Stream Deck çalışmaz."),
     ("Open in browser", "Tarayıcıda aç"),
     ("Search", "Ara"),
     ("Show more", "Daha fazla göster"),

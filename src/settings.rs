@@ -478,6 +478,10 @@ impl App {
                 seg_row!("Layer", Pick::HubLayer, [(0, tr("Always on top")), (1, tr("Normal")), (2, tr("Below windows"))]);
             }
             4 => {
+                // remote, requests and Stream Deck all need the web server, which is off by default
+                let kit_desc = if !on(Key::WebOn) { tr("Off: remote, song requests and Stream Deck do not work until it is on.").to_string() } else if port != 0 { format!("{}http://127.0.0.1:{port}", tr("Listening: ")) } else { tr("Server not running (the port may be taken)").to_string() };
+                switch!(Key::WebOn, "Web server", kit_desc);
+                y += 14.0;
                 switch!(Key::Lan, "Allow network access", tr("Phone and tablet remote, protected by a key. Windows Firewall may ask."));
                 switch!(Key::Requests, "Accept song requests", tr("A chat bot adds the track to the queue with !sr."));
                 switch!(Key::Safe, "Stream safe mode", tr("Tracks tagged NOSTREAM are skipped automatically."));
@@ -502,6 +506,10 @@ impl App {
                 button!(Rect::xywh(x0 + bw + 10.0, y, bw, 32.0), "Stream files folder…", Act::Cmd(crate::ui::id::STREAM_DIR));
             }
             5 => {
+                // the overlay is served by the web server, which is off by default: offer the switch here too
+                let ov_desc = if !on(Key::WebOn) { tr("Off: OBS shows nothing until the web server is on.").to_string() } else if port != 0 { format!("{}http://127.0.0.1:{port}/overlay", tr("Listening: ")) } else { tr("Server not running (the port may be taken)").to_string() };
+                switch!(Key::WebOn, "Web server", ov_desc);
+                y += 14.0;
                 pics!(x0, "STYLE", Mini::OvStyle, 100.0, pk(Pick::OvStyle, &[(0, "Card"), (1, "Bottom band"), (2, "Minimal"), (3, "Vinyl"), (4, "Glass")]));
                 y += 104.0;
                 pics!(x0, "POSITION", Mini::OvPos, 84.0, pk(Pick::OvPos, &[(0, "Bottom left"), (1, "Bottom right"), (2, "Top left"), (3, "Top right")]));
