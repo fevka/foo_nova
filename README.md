@@ -8,7 +8,7 @@ repaints only what changed.
 
 ![Nova playing a FLAC album: cover, track info and the playlist](docs/images/playlist.png)
 
-*The main window. Left: the cover, title, artist, album and format of the playing track, with its lyrics under them (blurred here). Right: playlist tabs and the album, grouped with its cover. Bottom: playback order, transport buttons, volume and seek bar. The Windows title bar is folded into Nova's top bar.*
+*The main window. Left: the cover, title, artist, album and format of the playing track, with its lyrics under them (blurred here). Right: the playlist selector with its **+** button and the album, grouped with its cover. Bottom: playback order, transport buttons, volume and seek bar. The Windows title bar is folded into Nova's top bar.*
 
 ## Features
 
@@ -71,7 +71,11 @@ repaints only what changed.
 | | |
 |---|---|
 | ![Library album wall](docs/images/library.png) | ![Visualiser, oscilloscope mode](docs/images/visuals.png) |
-| **Library**: every album with its cover. The three buttons top right switch between large grid, small grid and list. Double-click an album to play it. | **Visuals**: spectrum, spectrogram, peak / RMS meters and oscilloscope (shown), left and right channel. |
+| **Library**: tabs for Albums, Artists, Genres, Years and Folders, a sort list, and three buttons for large grid, small grid and list. Double-click an album to open it. | **Visuals**: spectrum, spectrogram, peak / RMS meters and oscilloscope (shown), left and right channel. |
+
+![Queue view](docs/images/queue.png)
+
+*Queue: the first entry of the playlist selector. Tracks added with Q or a middle-click, in play order; drag or Alt+↑ / Alt+↓ to reorder, Delete to remove, Clear queue to empty it.*
 
 ![Mini player](docs/images/mini.png)
 
@@ -157,6 +161,8 @@ Each visual option is picked from a small drawing of what it changes:
 | **Themes**: one click applies a theme; your own `.ini` themes appear here too. | **Designer**: colours, accent from the cover, style, corners, spectrum look, glow and background. *Save as theme…* writes it as a file. |
 | ![Hub page](docs/images/settings-hub.png) | ![Overlay page](docs/images/settings-overlay.png) |
 | **Hub**: the floating strip at the screen edge: mode, position, style, size, alignment and whether it stays above or below other windows. | **Overlay**: the OBS overlay's style, corner, fields, auto-hide and size, plus the web server switch it needs. |
+| ![Requests & Discord page](docs/images/settings-requests.png) | ![Services page](docs/images/settings-services.png) |
+| **Requests & Discord**: approve-first mode, longest track, banned users and words, play history, Discord Rich Presence and its application ID, and the requests waiting for approval. | **Services**: ListenBrainz scrobbling and its token, the update check, and settings export / import / reset. Every service is off until switched on. |
 
 ## Streaming
 

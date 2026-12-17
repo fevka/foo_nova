@@ -8,7 +8,7 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
 
 ![Bir FLAC albümünü çalan Nova: kapak, parça bilgisi ve playlist](docs/images/playlist.png)
 
-*Ana pencere. Solda: çalan parçanın kapağı, başlığı, sanatçısı, albümü ve biçimi; altında şarkı sözleri (burada bulanık). Sağda: playlist sekmeleri ve kapağıyla gruplanmış albüm. Altta: çalma sırası, oynatma düğmeleri, ses ve seekbar. Windows başlık çubuğu Nova'nın üst çubuğuna katıldı.*
+*Ana pencere. Solda: çalan parçanın kapağı, başlığı, sanatçısı, albümü ve biçimi; altında şarkı sözleri (burada bulanık). Sağda: **+** düğmeli liste seçici ve kapağıyla gruplanmış albüm. Altta: çalma sırası, oynatma düğmeleri, ses ve seekbar. Windows başlık çubuğu Nova'nın üst çubuğuna katıldı.*
 
 ## Özellikler
 
@@ -73,7 +73,11 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
 | | |
 |---|---|
 | ![Kütüphane albüm duvarı](docs/images/library.png) | ![Görselleştirici, osiloskop modu](docs/images/visuals.png) |
-| **Kütüphane**: her albüm kapağıyla. Sağ üstteki üç düğme büyük ızgara, küçük ızgara ve liste arasında geçiş yapar. Albüme çift tıklayınca çalar. | **Görsel**: spektrum, spektrogram, tepe / RMS göstergeleri ve osiloskop (görünen), sol ve sağ kanal. |
+| **Kütüphane**: Albüm, Sanatçı, Tür, Yıl ve Klasör sekmeleri, sıralama listesi ve büyük ızgara / küçük ızgara / liste düğmeleri. Albüme çift tıklayınca açılır. | **Görsel**: spektrum, spektrogram, tepe / RMS göstergeleri ve osiloskop (görünen), sol ve sağ kanal. |
+
+![Sıra görünümü](docs/images/queue.png)
+
+*Sıra: liste seçicinin ilk satırı. Q ya da orta tıkla eklenen parçalar çalınacağı sırayla; sürükleyerek ya da Alt+↑ / Alt+↓ ile taşı, Delete ile çıkar, Clear queue ile boşalt.*
 
 ![Mini oynatıcı](docs/images/mini.png)
 
@@ -160,6 +164,8 @@ Görsel ayarların her biri, neyi değiştirdiğini gösteren küçük bir çizi
 | **Temalar**: tek tıkla tema uygulanır; kendi `.ini` temaların da burada görünür. | **Tasarım**: renkler, kapaktan vurgu rengi, stil, köşeler, spektrum görünümü, ışıltı ve arka plan. *Tema olarak kaydet…* bunu dosyaya yazar. |
 | ![Hub sayfası](docs/images/settings-hub.png) | ![Overlay sayfası](docs/images/settings-overlay.png) |
 | **Hub**: ekran kenarındaki yüzen şerit: mod, konum, stil, boyut, hiza ve diğer pencerelerin üstünde mi altında mı duracağı. | **Overlay**: OBS overlay'inin stili, köşesi, gösterdiği bilgiler, otomatik gizleme ve boyutu; ayrıca gerektirdiği web sunucusu anahtarı. |
+| ![İstekler ve Discord sayfası](docs/images/settings-requests.png) | ![Servisler sayfası](docs/images/settings-services.png) |
+| **İstekler ve Discord**: önce onayla modu, en uzun parça, yasaklı kullanıcılar ve kelimeler, çalma geçmişi, Discord Rich Presence ve uygulama kimliği, onay bekleyen istekler. | **Servisler**: ListenBrainz scrobble ve anahtarı, güncelleme denetimi, ayarları dışa / içe aktarma ve sıfırlama. Her servis açılana kadar kapalıdır. |
 
 ## Yayın
 
