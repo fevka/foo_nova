@@ -1,5 +1,5 @@
 //! Nova main window as a foobar2000 user_interface module (SDK ui.h).
-//! Event driven: paints on WM_PAINT only; a 33 ms timer runs only while playing.
+//! Event driven: paints on WM_PAINT only; a timer runs only while playing (33 ms with a spectrum on screen, else 250 ms).
 
 use crate::app::{App, Hit, Mode, Popup, MINI_H, MINI_W};
 use crate::fb::{self, Event};
@@ -8,7 +8,7 @@ use crate::win::*;
 use crate::{service_ptr_assign, static_refcount, Guid, Service, ServiceBaseVtbl};
 use std::cell::RefCell;
 use std::ffi::{c_char, c_void};
-use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicUsize, Ordering};
 
 // {1ADD4DC4-B278-4A0C-A105-2629F4B312F4} user_interface::class_guid
 pub const USER_INTERFACE_GUID: Guid = Guid::new(0x1add4dc4, 0xb278, 0x4a0c, [0xa1, 0x05, 0x26, 0x29, 0xf4, 0xb3, 0x12, 0xf4]);
@@ -33,6 +33,20 @@ const WM_EVENTS: u32 = 0x8000 + 2; // WM_APP + 2: queued foobar2000 events
 const WM_SEARCH: u32 = 0x8000 + 3; // WM_APP + 3: search text changed
 const WM_REPAINT: u32 = 0x8000 + 4; // WM_APP + 4: paint that hit a busy app
 const WM_RESIZE: u32 = 0x8000 + 6; // WM_APP + 6: size change that hit a busy app (WM_APP + 5 is web)
+const WM_DPI_SYNC: u32 = 0x8000 + 9; // WM_APP + 9: DPI change that hit a busy app
+
+/// Messages that must not be lost when they arrive while the app is busy (a menu or a foobar2000
+/// dialog opened from inside an app call). Each gets a one-shot 15 ms timer that posts it again:
+/// reposting at once would spin the message loop at 100% CPU for as long as the dialog is open.
+const RETRY: [u32; 7] = [WM_EVENTS, WM_REPAINT, WM_RESIZE, WM_DPI_SYNC, crate::web::WM_WEB, crate::lyrics::WM_LYRICS_READY, crate::img::WM_COVER_READY];
+const RETRY_ID: usize = 100;
+unsafe fn retry(h: HWND, msg: u32) {
+    if let Some(i) = RETRY.iter().position(|m| *m == msg) {
+        SetTimer(h, RETRY_ID + i, 15, std::ptr::null());
+    }
+}
+/// The key press was used as a command: its WM_CHAR must not also feed type-to-find.
+static SKIP_CHAR: AtomicBool = AtomicBool::new(false);
 
 /// foobar2000 callbacks only set bits here; the window processes them in one batch.
 /// Callbacks can fire inside our own calls into the core, so they must never touch App directly.
@@ -45,11 +59,24 @@ pub mod ev {
     pub const VOLUME: u32 = 64;
     pub const DYN: u32 = 128;
     pub const PLAYLIST: u32 = 256;
+    pub const SELECTION: u32 = 512;
+    pub const ENSURE: u32 = 1024;
+    pub const ORDER: u32 = 2048;
+    pub const LIBRARY: u32 = 4096;
+    pub const QUEUE: u32 = 8192;
 }
 static PENDING: AtomicU32 = AtomicU32::new(0);
+static ENSURE_ITEM: AtomicUsize = AtomicUsize::new(0);
+/// The item of the last "ensure visible" request (ev::ENSURE).
+pub fn ensure_item() -> usize {
+    ENSURE_ITEM.load(Ordering::Relaxed)
+}
 
 pub fn event(e: Event) {
     use ev::*;
+    if hwnd().is_null() {
+        return; // library callbacks can come before the window: a bit left set would stop all later posts
+    }
     let bit = match e {
         Event::NewTrack => NEW_TRACK,
         Event::Stop => STOP,
@@ -58,8 +85,15 @@ pub fn event(e: Event) {
         Event::Edited => EDITED,
         Event::Volume(_) => VOLUME,
         Event::DynamicInfo => DYN,
-        Event::PlaylistChanged | Event::PlaylistsChanged => PLAYLIST,
-        Event::LibraryChanged => PLAYLIST,
+        Event::PlaylistChanged => PLAYLIST,
+        Event::Selection => SELECTION,
+        Event::EnsureVisible(i) => {
+            ENSURE_ITEM.store(i, Ordering::Relaxed);
+            ENSURE
+        }
+        Event::Order => ORDER,
+        Event::LibraryChanged => LIBRARY,
+        Event::QueueChanged => QUEUE,
         Event::Time(_) => return, // our timer is finer
     };
     if PENDING.fetch_or(bit, Ordering::AcqRel) == 0 {
@@ -114,7 +148,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             });
             EndPaint(h, &ps);
             if done.is_none() {
-                post(h, WM_REPAINT);
+                retry(h, WM_REPAINT);
             }
             0
         }
@@ -136,28 +170,50 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             0
         }
         crate::plman::WM_RENAME_DONE => {
-            with_app(|a| a.pl_end_rename(wp == 1));
+            with_app(|a| a.pl_end_rename(wp == 1, lp as HWND));
             0
         }
-        WM_RESIZE => {
+        crate::app::WM_SEARCH_KEY => {
+            if wp == 1 {
+                with_app(|a| a.play_first_match());
+            } else {
+                let edit = with_app(|a| a.edit).unwrap_or(std::ptr::null_mut());
+                SetWindowTextW(edit, [0u16].as_ptr());
+                SetFocus(h);
+                post(h, WM_SEARCH);
+            }
+            0
+        }
+        WM_RESIZE | WM_DPI_SYNC => {
             let mut rc = RECT::default();
             GetClientRect(h, &mut rc);
-            with_app(|a| {
+            let dpi = GetDpiForWindow(h).max(96) as f32;
+            let done = with_app(|a| {
+                if msg == WM_DPI_SYNC {
+                    a.g.set_dpi(dpi);
+                    a.full_redraw = true;
+                }
                 if rc.right > 0 && rc.bottom > 0 {
                     a.on_resize(rc.right as u32, rc.bottom as u32);
                 }
                 a.update_timer();
             });
+            if done.is_none() {
+                retry(h, msg);
+            }
             0
         }
         WM_DPICHANGED => {
             let dpi = (wp & 0xFFFF) as f32;
-            with_app(|a| {
+            let done = with_app(|a| {
                 a.g.set_dpi(dpi);
                 a.full_redraw = true;
             });
             let r = &*(lp as *const RECT);
             SetWindowPos(h, std::ptr::null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            if done.is_none() {
+                retry(h, WM_DPI_SYNC); // or every size would stay scaled for the old monitor
+            }
             0
         }
         WM_GETMINMAXINFO => {
@@ -222,28 +278,37 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         crate::web::WM_WEB => {
             if with_app(|a| a.on_web()).is_none() {
-                post(h, crate::web::WM_WEB);
+                retry(h, msg);
             }
             0
         }
         WM_TIMER => {
-            with_app(|a| a.on_timer());
+            if (RETRY_ID..RETRY_ID + RETRY.len()).contains(&wp) {
+                KillTimer(h, wp);
+                post(h, RETRY[wp - RETRY_ID]);
+            } else {
+                with_app(|a| a.on_timer_id(wp));
+            }
             0
         }
         WM_EVENTS => {
             let flags = PENDING.swap(0, Ordering::AcqRel);
-            if with_app(|a| a.on_events(flags)).is_none() {
+            if flags != 0 && with_app(|a| a.on_events(flags)).is_none() {
                 PENDING.fetch_or(flags, Ordering::AcqRel);
-                post(h, WM_EVENTS);
+                retry(h, msg);
             }
             0
         }
         crate::lyrics::WM_LYRICS_READY => {
-            with_app(|a| a.on_lyrics_ready());
+            if with_app(|a| a.on_lyrics_ready()).is_none() {
+                retry(h, msg);
+            }
             0
         }
         crate::img::WM_COVER_READY => {
-            with_app(|a| a.on_covers_ready());
+            if with_app(|a| a.on_covers_ready()).is_none() {
+                retry(h, msg);
+            }
             0
         }
         WM_MOUSEMOVE => {
@@ -273,6 +338,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             if GetFocus() == with_app(|a| a.edit).unwrap_or(std::ptr::null_mut()) {
                 SetFocus(h);
             }
+            with_app(|a| a.pl_end_rename(true, std::ptr::null_mut())); // a click elsewhere ends an inline rename
             let popup = with_app(|a| a.on_down(x as f32 / s, y as f32 / s, ctrl, shift)).flatten();
             if let Some(p) = popup {
                 show_popup(h, p, s);
@@ -303,11 +369,49 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             with_app(|a| a.on_wheel(p.x as f32 / s, p.y as f32 / s, delta));
             0
         }
-        WM_KEYDOWN => {
-            if with_app(|a| a.on_key(wp as u32)).unwrap_or(false) {
+        WM_MBUTTONDOWN => {
+            let (x, y) = lparam_xy(lp);
+            let s = scale();
+            with_app(|a| a.on_middle(x as f32 / s, y as f32 / s));
+            0
+        }
+        WM_XBUTTONDOWN => {
+            // back / forward mouse buttons: previous / next track
+            let cmd = if (wp >> 16) & 0xFFFF == 1 { fb::CMD_PREV } else { fb::CMD_NEXT };
+            with_app(|a| {
+                if let Some(pb) = &a.pb {
+                    pb.start(cmd);
+                }
+            });
+            1
+        }
+        WM_KEYDOWN | WM_SYSKEYDOWN => {
+            let vk = wp as u32;
+            if matches!(vk, 0x10..=0x12 | 0x5B | 0x5C) {
+                return DefWindowProcW(h, msg, wp, lp); // a modifier on its own
+            }
+            let held = GetKeyState(VK_CONTROL) < 0 || GetKeyState(0x12) < 0;
+            // Moving in the list (arrows, page, home, end, Enter) and Delete are Nova's, and so is every key
+            // while a search hides rows: foobar2000's own commands would also act on the hidden ones.
+            // All other keys are offered to the user's foobar2000 shortcuts first (Ctrl+O, Ctrl+P, Alt+Enter...).
+            // Ctrl+F stays Nova's search box (foobar2000 binds it to its own search window by default).
+            let ctrl_f = vk == 0x46 && GetKeyState(VK_CONTROL) < 0 && GetKeyState(0x12) >= 0;
+            let nova_first = ctrl_f || (!held && matches!(vk, 0x21..=0x28 | 0x0D | 0x2E)) || with_app(|a| !a.search.is_empty()).unwrap_or(false);
+            let nova = || msg == WM_KEYDOWN && with_app(|a| a.on_key(vk)).unwrap_or(false);
+            let done = if nova_first { nova() || fb::process_key(vk) } else { fb::process_key(vk) || nova() };
+            SKIP_CHAR.store(done, Ordering::Relaxed);
+            if done {
                 return 0;
             }
             DefWindowProcW(h, msg, wp, lp)
+        }
+        WM_CHAR => {
+            if !SKIP_CHAR.swap(false, Ordering::Relaxed) {
+                if let Some(c) = char::from_u32(wp as u32) {
+                    with_app(|a| a.on_char(c));
+                }
+            }
+            0
         }
         WM_COMMAND => {
             if (wp >> 16) as u32 == EN_CHANGE {
@@ -410,6 +514,7 @@ unsafe fn show_popup(h: HWND, p: Popup, scale: f32) {
             let id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, 0, h, std::ptr::null()) as usize;
             DestroyMenu(m); // destroys the sort submenu too
             if id == 8 && count > 0 {
+                // the box runs its own message loop: pl_delete checks that tab i is still this playlist
                 let text = utf16(&format!("{}\0", crate::lang::tr("Delete the playlist \"{name}\" ({n} tracks)?").replace("{name}", &name).replace("{n}", &count.to_string())));
                 if MessageBoxW(h, text.as_ptr(), utf16("Nova\0").as_ptr(), MB_YESNO_WARN) != IDYES {
                     return;
@@ -425,7 +530,7 @@ unsafe fn show_popup(h: HWND, p: Popup, scale: f32) {
                     a.pl_set_active_for_undo(i);
                     a.pl_undo(id == 7);
                 }
-                8 => a.pl_delete(i),
+                8 => a.pl_delete(i, &name),
                 20..=29 => {
                     if let Some((_, pat)) = crate::plman::SORTS.get(id - 20) {
                         a.pl_sort(i, pat);
@@ -433,6 +538,37 @@ unsafe fn show_popup(h: HWND, p: Popup, scale: f32) {
                 }
                 _ => {}
             });
+        }
+        Popup::AddMenu(x, y) => {
+            let cmds = [
+                ("Add files…", fb::CMD_ADD_FILES),
+                ("Add folder…", fb::CMD_ADD_FOLDER),
+                ("Add location…", fb::CMD_ADD_LOCATION),
+                ("Load playlist…", fb::CMD_LOAD_PLAYLIST),
+                ("Save playlist…", fb::CMD_SAVE_PLAYLIST),
+            ];
+            let m = CreatePopupMenu();
+            for (i, (label, _)) in cmds.iter().enumerate() {
+                if i == 3 {
+                    AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
+                }
+                item(m, i as u32 + 1, label, false);
+            }
+            AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
+            item(m, 9, "New playlist", false);
+            let pt = to_screen(x, y + 4);
+            let id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, h, std::ptr::null()) as usize;
+            DestroyMenu(m);
+            match id {
+                9 => {
+                    with_app(|a| a.pl_new());
+                }
+                // foobar2000's own dialogs; they add to the active playlist
+                1..=5 => {
+                    fb::run_main_command(&cmds[id - 1].1);
+                }
+                _ => {}
+            }
         }
         Popup::LibMenu(x, y, ai, track) => {
             let handles: Vec<fb::Ptr> = with_app(|a| {
@@ -475,7 +611,7 @@ unsafe fn show_popup(h: HWND, p: Popup, scale: f32) {
         }
         Popup::RowMenu(x, y) => {
             let m = CreatePopupMenu();
-            for (id, label) in [(1usize, "Play"), (3, "Remove from playlist")] {
+            for (id, label) in [(1usize, "Play"), (4, "Add to queue\tQ"), (5, "Remove from queue"), (0, ""), (3, "Remove from playlist\tDel")] {
                 if id == 0 {
                     AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
                 } else {
@@ -500,6 +636,8 @@ unsafe fn show_popup(h: HWND, p: Popup, scale: f32) {
             with_app(|a| match id {
                 1 => a.play_focused(),
                 3 => a.remove_selected(),
+                4 => a.queue_selected(Some(true)),
+                5 => a.queue_selected(Some(false)),
                 _ => {}
             });
         }
@@ -678,24 +816,63 @@ fn nova_command(cmd: u32, themes: &[String]) {
     });
 }
 
-/// Files dropped from Explorer go to foobar2000's own `/add` handling (playlist, formats, folders, cue sheets...).
-/// shortcut: one command line, so a drop of thousands of files can exceed 32K characters; use the core's
-/// incoming-item filter API if that ever matters.
+/// Files dropped from Explorer go through the core's incoming-item filter (folders, playlists, cue sheets,
+/// the user's sort and file-type settings) into the active playlist: before the row they were dropped on,
+/// at the end when dropped anywhere else.
 unsafe fn drop_files(h: HWND, drop: *mut c_void) {
     let n = DragQueryFileW(drop, u32::MAX, std::ptr::null_mut(), 0);
-    let mut args = String::from("/add");
+    let mut paths = Vec::with_capacity(n as usize);
     for i in 0..n {
         let len = DragQueryFileW(drop, i, std::ptr::null_mut(), 0);
         let mut buf = vec![0u16; len as usize + 1];
         DragQueryFileW(drop, i, buf.as_mut_ptr(), len + 1);
-        args.push_str(&format!(" \"{}\"", String::from_utf16_lossy(&buf[..len as usize])));
+        paths.push(String::from_utf16_lossy(&buf[..len as usize]));
     }
+    let mut pt = POINT::default();
+    DragQueryPoint(drop, &mut pt);
     DragFinish(drop);
+    if paths.is_empty() {
+        return;
+    }
+    let s = with_app(|a| a.g.scale()).unwrap_or(1.0);
+    let (pl, at) = with_app(|a| a.drop_target(pt.x as f32 / s, pt.y as f32 / s)).unwrap_or((usize::MAX, usize::MAX));
+    if fb::add_locations(&paths, pl, at, h) {
+        return;
+    }
+    // a core without that API: its `/add` command line, in pieces under the 32K limit (appends only)
     let mut exe = [0u16; 1024];
     let len = GetModuleFileNameW(std::ptr::null_mut(), exe.as_mut_ptr(), exe.len() as u32) as usize;
-    if n > 0 && len > 0 {
+    if len == 0 || len >= exe.len() {
+        return; // no path, or one cut off without its terminator
+    }
+    for args in command_lines(&paths, 30000) {
         let a = utf16(&format!("{args}\0"));
-        ShellExecuteW(h, std::ptr::null(), exe[..=len].as_ptr(), a.as_ptr(), std::ptr::null(), SW_SHOWNORMAL);
+        ShellExecuteW(h, std::ptr::null(), exe.as_ptr(), a.as_ptr(), std::ptr::null(), SW_SHOWNORMAL);
+    }
+}
+
+/// `/add "a" "b"...` command lines, each at most `max` characters (a single longer path still gets its own).
+fn command_lines(paths: &[String], max: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for p in paths {
+        let arg = format!(" \"{p}\"");
+        match out.last_mut() {
+            Some(l) if l.chars().count() + arg.chars().count() <= max => l.push_str(&arg),
+            _ => out.push(format!("/add{arg}")),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn drop_command_lines_stay_short() {
+        let paths: Vec<String> = (0..10).map(|i| format!("C:\\music\\{i}.flac")).collect();
+        let l = super::command_lines(&paths, 60);
+        assert!(l.len() > 1 && l.iter().all(|c| c.len() <= 60 && c.starts_with("/add \"")));
+        assert_eq!(l.iter().map(|c| c.matches(".flac").count()).sum::<usize>(), 10);
+        assert_eq!(super::command_lines(&["x".repeat(100)], 10).len(), 1);
     }
 }
 
@@ -864,6 +1041,7 @@ unsafe extern "system" fn ui_status_revert(_: *mut Service) {
 }
 unsafe extern "system" fn ui_show_now_playing(this: *mut Service) {
     ui_activate(this);
+    with_app(|a| a.jump_to_playing());
 }
 
 static UI_VTBL: UiVtbl = UiVtbl {

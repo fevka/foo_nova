@@ -179,9 +179,22 @@ static CV_FACTORY: Shared<UnsafeCell<Factory>> = Shared(UnsafeCell::new(Factory 
 }));
 static UI_FACTORY: Shared<UnsafeCell<Factory>> = Shared(UnsafeCell::new(Factory {
     vtbl: &FACTORY_VTBL,
-    next: std::ptr::null(),
+    next: &raw const LIB_CB_FACTORY as *const Factory,
     guid: &ui::USER_INTERFACE_GUID,
     instance: &ui::UI_OBJ.0,
+}));
+// Media Library and playback queue notifications: the core calls every registered service of these classes.
+static LIB_CB_FACTORY: Shared<UnsafeCell<Factory>> = Shared(UnsafeCell::new(Factory {
+    vtbl: &FACTORY_VTBL,
+    next: &raw const QUEUE_CB_FACTORY as *const Factory,
+    guid: &fb::LIBRARY_CALLBACK,
+    instance: &fb::LIB_CB_OBJ.0,
+}));
+static QUEUE_CB_FACTORY: Shared<UnsafeCell<Factory>> = Shared(UnsafeCell::new(Factory {
+    vtbl: &FACTORY_VTBL,
+    next: std::ptr::null(),
+    guid: &fb::PLAYBACK_QUEUE_CALLBACK,
+    instance: &fb::QUEUE_CB_OBJ.0,
 }));
 
 // ---------- foobar2000_client ----------
@@ -278,7 +291,18 @@ mod tests {
             let f = ((*(*c).vtbl).get_service_list)(c);
             assert!(*(*f).guid == COMPONENTVERSION_GUID);
             let u = (*f).next;
-            assert!(*(*u).guid == ui::USER_INTERFACE_GUID && (*u).next.is_null());
+            assert!(*(*u).guid == ui::USER_INTERFACE_GUID);
+            let l = (*u).next;
+            assert!(*(*l).guid == fb::LIBRARY_CALLBACK);
+            let q = (*l).next;
+            assert!(*(*q).guid == fb::PLAYBACK_QUEUE_CALLBACK && (*q).next.is_null());
+            for f in [l, q] {
+                let mut o: *mut Service = std::ptr::null_mut();
+                ((*(*f).vtbl).instance_create)(f, &mut o);
+                let mut out: *mut Service = std::ptr::null_mut();
+                assert!(((*(*o).vtbl).query)(o, &mut out, (*f).guid) && out == o);
+                assert!(!((*(*o).vtbl).query)(o, &mut out, &COMPONENTVERSION_GUID));
+            }
 
             let mut obj: *mut Service = std::ptr::null_mut();
             ((*(*f).vtbl).instance_create)(f, &mut obj);

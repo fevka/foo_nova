@@ -155,8 +155,7 @@ unsafe extern "system" fn ps_get(s: *const PfcStr) -> *const c_char {
 }
 unsafe extern "system" fn ps_set(s: *mut PfcStr, p: *const c_char, len: usize) {
     // copy first: p may point into our own buffer
-    let n = if p.is_null() { 0 } else { strnlen(p, len) };
-    let v = std::slice::from_raw_parts(p.cast::<u8>(), n).to_vec();
+    let v = if p.is_null() { Vec::new() } else { std::slice::from_raw_parts(p.cast::<u8>(), strnlen(p, len)).to_vec() };
     let b = &mut (*s).buf;
     b.clear();
     b.extend_from_slice(&v);
@@ -201,7 +200,9 @@ impl PfcStr {
         self.buf.push(0);
     }
     pub fn as_str(&self) -> &str {
-        std::str::from_utf8(&self.buf[..self.buf.len() - 1]).unwrap_or("")
+        let b = &self.buf[..self.buf.len() - 1];
+        // a tag with one broken byte keeps its readable start instead of blanking the whole row
+        std::str::from_utf8(b).unwrap_or_else(|e| std::str::from_utf8(&b[..e.valid_up_to()]).unwrap_or(""))
     }
     pub fn ptr(&mut self) -> *mut c_void {
         self as *mut PfcStr as *mut c_void
@@ -221,6 +222,20 @@ const OUTPUT_MANAGER: Guid = Guid::new(0x6cc5827e, 0x2c89, 0x42ff, [0x83, 0x51, 
 const OUTPUT_MANAGER_V2: Guid = Guid::new(0xcc8aa352, 0x7af1, 0x41d2, [0x94, 0x7e, 0xa2, 0x65, 0x17, 0x5b, 0x68, 0x96]);
 const VISUALISATION_MANAGER: Guid = Guid::new(0x98b00b13, 0x8c0e, 0x49ff, [0xb1, 0x7c, 0x5e, 0x53, 0x7d, 0x3a, 0xe4, 0xb7]);
 
+const KEYBOARD_SHORTCUT_MANAGER: Guid = Guid::new(0x95de5842, 0x30f5, 0x4f72, [0xb4, 0x0c, 0x19, 0x16, 0x63, 0x78, 0x2f, 0x80]);
+const KEYBOARD_SHORTCUT_MANAGER_V2: Guid = Guid::new(0xcd19c870, 0xda6a, 0x4b8a, [0xa1, 0x18, 0x73, 0x2a, 0x81, 0x02, 0xd0, 0x7d]);
+const INCOMING_ITEM_FILTER: Guid = Guid::new(0xeb8fa333, 0xf365, 0x46ad, [0x86, 0x21, 0x34, 0x56, 0x71, 0x56, 0x7b, 0xaa]);
+const INCOMING_ITEM_FILTER_V2: Guid = Guid::new(0xf335802b, 0xa522, 0x434d, [0xbe, 0x89, 0xe8, 0x6d, 0x59, 0x56, 0x16, 0x48]);
+const PROCESS_LOCATIONS_NOTIFY: Guid = Guid::new(0x7d7eddac, 0xf93e, 0x4707, [0x96, 0x9b, 0xcf, 0x44, 0xa9, 0xe1, 0xfb, 0x78]);
+pub const LIBRARY_CALLBACK: Guid = Guid::new(0x9a08b50f, 0xe8c6, 0x40c0, [0x88, 0xc3, 0x75, 0x30, 0xcf, 0x2c, 0x31, 0x15]);
+pub const PLAYBACK_QUEUE_CALLBACK: Guid = Guid::new(0xa49e087e, 0xd064, 0x4b2e, [0xa0, 0x8d, 0x11, 0x26, 0x4f, 0x69, 0x1f, 0xfe]);
+
+// standard_commands (SDK guids.cpp)
+pub const CMD_ADD_FILES: Guid = Guid::new(0xfc89c278, 0x4475, 0x4853, [0x96, 0xc9, 0xf7, 0xf0, 0x5e, 0x8c, 0xc8, 0x37]);
+pub const CMD_ADD_FOLDER: Guid = Guid::new(0x2dc43c22, 0xca09, 0x4ef9, [0xa6, 0x1e, 0x7a, 0x0c, 0x1d, 0xaa, 0xe2, 0x1e]);
+pub const CMD_ADD_LOCATION: Guid = Guid::new(0x9ca39d38, 0xac9b, 0x4cca, [0xb0, 0xce, 0xc0, 0xf6, 0x2d, 0x18, 0x81, 0x14]);
+pub const CMD_LOAD_PLAYLIST: Guid = Guid::new(0xd94393d4, 0x9dbb, 0x4e5c, [0xbe, 0x8c, 0xbe, 0x9c, 0xa8, 0x0e, 0x21, 0x4d]);
+pub const CMD_SAVE_PLAYLIST: Guid = Guid::new(0x370b720b, 0x4cf7, 0x465b, [0x90, 0x8c, 0x2d, 0x2a, 0xdd, 0x02, 0x79, 0x00]);
 pub const CMD_MAIN_EXIT: Guid = Guid::new(0x6d38c73a, 0x15d8, 0x472c, [0x8e, 0x68, 0x6f, 0x94, 0x6b, 0x82, 0xec, 0xb4]);
 pub const MENU_GROUPS: [(&str, Guid); 6] = [
     ("File", Guid::new(0x8f487f1f, 0x419f, 0x47a7, [0x8e, 0xcf, 0xec, 0x44, 0xaf, 0x44, 0x49, 0xa3])),
@@ -230,6 +245,30 @@ pub const MENU_GROUPS: [(&str, Guid); 6] = [
     ("Library", Guid::new(0x15d22753, 0x9d30, 0x4929, [0xaa, 0x14, 0x51, 0x24, 0x01, 0x6f, 0x7e, 0x68])),
     ("Help", Guid::new(0x25dc3db7, 0x996a, 0x4f48, [0xaf, 0x53, 0x71, 0x20, 0x32, 0xef, 0xa0, 0x4f])),
 ];
+
+/// service_query: the extension interface `class` of `p`, if it has one.
+fn query(p: &Ptr, class: &Guid) -> Option<Ptr> {
+    let mut out = Ptr::null();
+    let ok = unsafe { svc!(p, 2, (*mut *mut Service, *const Guid) -> bool, &mut out.0, class) };
+    (ok && !out.is_null()).then_some(out)
+}
+
+// ---------- keyboard shortcuts ----------
+
+/// SDK get_key_code: virtual key in the low byte, HOTKEYF_* modifiers shifted left by 8.
+pub fn key_code(vk: u32, shift: bool, ctrl: bool, alt: bool, win: bool) -> u32 {
+    (vk & 0xFF) | (shift as u32) << 8 | (ctrl as u32) << 9 | (alt as u32) << 10 | (win as u32) << 11
+}
+
+/// Runs the user's foobar2000 keyboard shortcut for this key (Preferences > Keyboard Shortcuts), if one is bound.
+/// keyboard_shortcut_manager_v2 slot 6: process_keydown_simple. Can open dialogs: call with the app not borrowed.
+pub fn process_key(vk: u32) -> bool {
+    use crate::win::GetKeyState;
+    let Some(v2) = get(&KEYBOARD_SHORTCUT_MANAGER).and_then(|m| query(&m, &KEYBOARD_SHORTCUT_MANAGER_V2)) else { return false };
+    let down = |k: i32| unsafe { GetKeyState(k) } < 0;
+    let code = key_code(vk, down(0x10), down(0x11), down(0x12), down(0x5B) || down(0x5C));
+    crate::win::with_host_dpi(|| unsafe { svc!(v2, 6, (u32) -> bool, code) })
+}
 
 // ---------- menus ----------
 
@@ -270,7 +309,7 @@ impl MenuGroup {
 /// Runs a main menu item found by its labels, e.g. ["View", "DSP", "Equalizer"] (foobar's menus are English only).
 pub fn run_menu_path(path: &[&str]) -> bool {
     use crate::win::*;
-    let Some((_, guid)) = MENU_GROUPS.iter().find(|(n, _)| *n == path[0]) else { return false };
+    let Some((_, guid)) = path.first().and_then(|first| MENU_GROUPS.iter().find(|(n, _)| n == first)) else { return false };
     let Some(g) = MenuGroup::new(guid) else { return false };
     let mut id = 0u32;
     unsafe {
@@ -390,10 +429,7 @@ unsafe fn build_context(m: *mut c_void, parent: *mut c_void, base: u32) {
 
 /// output_manager_v2 (core, foobar2000 1.4+): the output devices and the one in use.
 fn output_v2() -> Option<Ptr> {
-    let m = get(&OUTPUT_MANAGER)?;
-    let mut v2 = Ptr::null();
-    let ok = unsafe { svc!(m, 2, (*mut *mut Service, *const Guid) -> bool, &mut v2.0, &OUTPUT_MANAGER_V2) }; // service_query
-    (ok && !v2.is_null()).then_some(v2)
+    query(&get(&OUTPUT_MANAGER)?, &OUTPUT_MANAGER_V2)
 }
 
 /// (name, output, device) for every device, and the index of the device in use.
@@ -455,8 +491,14 @@ impl Script {
 
 /// Path of a track (metadb_handle slot 3 -> playable_location slot 0).
 pub fn track_path(track: &Ptr) -> String {
+    if track.is_null() {
+        return String::new();
+    }
     unsafe {
         let loc: *mut Service = svc!(track, 3, () -> *mut Service);
+        if loc.is_null() {
+            return String::new();
+        }
         let get_path: unsafe extern "system" fn(*mut Service) -> *const c_char = std::mem::transmute(*((*loc).vtbl as *const usize));
         let p = cstr(get_path(loc));
         // local files: "file://C:\..."
@@ -540,8 +582,13 @@ pub enum Event {
     Volume(f32),
     DynamicInfo,
     PlaylistChanged,
-    PlaylistsChanged,
+    /// Selection or focus moved: no row text changed.
+    Selection,
+    /// The core asks to scroll the active playlist to this item.
+    EnsureVisible(usize),
+    Order,
     LibraryChanged,
+    QueueChanged,
 }
 
 #[repr(C)]
@@ -611,11 +658,22 @@ unsafe extern "system" fn pl_changed() {
     crate::ui::event(Event::PlaylistChanged);
 }
 unsafe extern "system" fn pl_ignore() {}
-// All 15 methods just mark the view dirty; extra args are ignored (win64: caller cleans the stack).
+unsafe extern "system" fn pl_selection() {
+    crate::ui::event(Event::Selection);
+}
+unsafe extern "system" fn pl_order() {
+    crate::ui::event(Event::Order);
+}
+unsafe extern "system" fn pl_ensure(_: *mut c_void, item: usize) {
+    crate::ui::event(Event::EnsureVisible(item));
+}
+// Extra args are ignored (win64: caller cleans the stack). Selection and focus have their own event:
+// they fire on every click and must not cost a title-format pass over the whole playlist.
 static PL_CB_VTBL: PlCbVtbl = PlCbVtbl([
-    pl_changed, pl_changed, pl_ignore, pl_changed, pl_changed, // added, reordered, removing, removed, selection
-    pl_changed, pl_changed, pl_changed, pl_changed, pl_ignore, // focus, modified, modified_fromplayback, replaced, ensure_visible
-    pl_changed, pl_changed, pl_changed, pl_changed, pl_changed, // switch, renamed, locked, default_format, order
+    pl_changed, pl_changed, pl_ignore, pl_changed, pl_selection, // added, reordered, removing, removed, selection
+    pl_selection, pl_changed, pl_changed, pl_changed, // focus, modified, modified_fromplayback, replaced
+    unsafe { std::mem::transmute::<unsafe extern "system" fn(*mut c_void, usize), unsafe extern "system" fn()>(pl_ensure) }, // ensure_visible
+    pl_changed, pl_changed, pl_changed, pl_changed, pl_order, // switch, renamed, locked, default_format, order
     pl_changed, pl_changed, pl_changed, pl_changed, // spare: playlist_callback (non-single) has 19 methods
 ]);
 static PL_CB: crate::Shared<*const PlCbVtbl> = crate::Shared(&PL_CB_VTBL);
@@ -626,8 +684,9 @@ fn pl_cb_ptr() -> *mut c_void {
 /// Registers play and playlist callbacks.
 pub fn register_callbacks() {
     if let Some(m) = get(&PLAY_CALLBACK_MANAGER) {
-        // all except on_playback_starting / dynamic_info (stream only), not forwarding status
-        let flags = 0x3FF & !1;
+        // not on_playback_starting (bit 0), on_playback_time (bit 8: our timer is finer) and
+        // on_playback_dynamic_info (bit 6: about once a second on VBR); bit 7 still brings stream titles
+        let flags = 0x3FF & !(1 | 1 << 6 | 1 << 8);
         unsafe { svc!(m, 3, (*mut c_void, u32, bool) -> (), play_cb_ptr(), flags, false) };
     }
     if let Some(p) = get(&PLAYLIST_MANAGER) {
@@ -643,6 +702,133 @@ pub fn unregister_callbacks() {
     if let Some(p) = get(&PLAYLIST_MANAGER) {
         unsafe { svc!(p, 52, (*mut c_void) -> (), pl_cb_ptr()) };
     }
+}
+
+// ---------- library_callback and playback_queue_callback (static services, registered in lib.rs) ----------
+#[repr(C)]
+struct LibCbVtbl {
+    base: crate::ServiceBaseVtbl,
+    changed: [unsafe extern "system" fn(*mut Service, *const c_void); 3], // on_items_added, removed, modified
+}
+unsafe extern "system" fn lib_query(this: *mut Service, out: *mut *mut Service, g: *const Guid) -> bool {
+    let ok = *g == LIBRARY_CALLBACK;
+    if ok {
+        crate::service_ptr_assign(out, this);
+    }
+    ok
+}
+unsafe extern "system" fn lib_changed(_: *mut Service, _: *const c_void) {
+    crate::ui::event(Event::LibraryChanged);
+}
+static LIB_CB_VTBL: LibCbVtbl = LibCbVtbl {
+    base: crate::ServiceBaseVtbl { release: crate::static_refcount, add_ref: crate::static_refcount, query: lib_query },
+    changed: [lib_changed; 3],
+};
+pub static LIB_CB_OBJ: crate::Shared<Service> = crate::Shared(Service { vtbl: &LIB_CB_VTBL.base });
+
+#[repr(C)]
+struct QueueCbVtbl {
+    base: crate::ServiceBaseVtbl,
+    on_changed: unsafe extern "system" fn(*mut Service, u32),
+}
+unsafe extern "system" fn queue_query(this: *mut Service, out: *mut *mut Service, g: *const Guid) -> bool {
+    let ok = *g == PLAYBACK_QUEUE_CALLBACK;
+    if ok {
+        crate::service_ptr_assign(out, this);
+    }
+    ok
+}
+unsafe extern "system" fn queue_changed(_: *mut Service, _origin: u32) {
+    crate::ui::event(Event::QueueChanged);
+}
+static QUEUE_CB_VTBL: QueueCbVtbl = QueueCbVtbl {
+    base: crate::ServiceBaseVtbl { release: crate::static_refcount, add_ref: crate::static_refcount, query: queue_query },
+    on_changed: queue_changed,
+};
+pub static QUEUE_CB_OBJ: crate::Shared<Service> = crate::Shared(Service { vtbl: &QUEUE_CB_VTBL.base });
+
+// ---------- dropped files: playlist_incoming_item_filter_v2::process_locations_async ----------
+// The core resolves folders, playlists and cue sheets in the background, applies the user's sort
+// and filter settings, then hands the tracks to our notify object on the main thread.
+static DROP_PLAYLIST: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
+static DROP_AT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
+
+#[repr(C)]
+struct NotifyVtbl {
+    base: crate::ServiceBaseVtbl,
+    on_completion: unsafe extern "system" fn(*mut Service, *const c_void),
+    on_aborted: unsafe extern "system" fn(*mut Service),
+}
+unsafe extern "system" fn notify_query(this: *mut Service, out: *mut *mut Service, g: *const Guid) -> bool {
+    let ok = *g == PROCESS_LOCATIONS_NOTIFY;
+    if ok {
+        crate::service_ptr_assign(out, this);
+    }
+    ok
+}
+/// `items` is the core's own metadb_handle_list: it goes straight back into playlist_insert_items.
+unsafe extern "system" fn notify_done(_: *mut Service, items: *const c_void) {
+    let Some(p) = Playlists::get() else { return };
+    let pl = DROP_PLAYLIST.load(Ordering::Relaxed);
+    let mut pl = if pl < p.count() { pl } else { p.active() };
+    if pl >= p.count() {
+        // no playlist to drop into: make one, as the core's own "add files" does
+        pl = p.create("Default");
+        p.set_active(pl);
+    }
+    let at = DROP_AT.load(Ordering::Relaxed).min(p.item_count(pl));
+    p.undo_backup(pl);
+    p.set_selection(pl, &Bits::new(BitsKind::All(true)), &Bits::new(BitsKind::All(false)));
+    let all = Bits::new(BitsKind::All(true));
+    svc!(p.0, 20, (usize, usize, *const c_void, *const c_void) -> usize, pl, at, items, all.ptr());
+    p.set_focus(pl, at);
+}
+unsafe extern "system" fn notify_aborted(_: *mut Service) {}
+static NOTIFY_VTBL: NotifyVtbl = NotifyVtbl {
+    base: crate::ServiceBaseVtbl { release: crate::static_refcount, add_ref: crate::static_refcount, query: notify_query },
+    on_completion: notify_done,
+    on_aborted: notify_aborted,
+};
+static NOTIFY_OBJ: crate::Shared<Service> = crate::Shared(Service { vtbl: &NOTIFY_VTBL.base });
+
+/// Adds files, folders or playlists to playlist `pl` at item `at` (usize::MAX: the end). False when the
+/// core has no incoming-item filter v2 (older than 0.9.3).
+/// shortcut: one target for all running drops, a second drop before the first finished lands at the newer spot.
+pub fn add_locations(paths: &[String], pl: usize, at: usize, parent: *mut c_void) -> bool {
+    // pfc::list_base_const_t<const char*>: vtable [get_count, get_item_ex]
+    #[repr(C)]
+    struct Urls {
+        vtbl: *const UrlsVt,
+        items: Vec<std::ffi::CString>,
+    }
+    #[repr(C)]
+    struct UrlsVt {
+        count: unsafe extern "system" fn(*const Urls) -> usize,
+        item: unsafe extern "system" fn(*const Urls, *mut *const c_char, usize),
+    }
+    unsafe extern "system" fn count(l: *const Urls) -> usize {
+        (*l).items.len()
+    }
+    unsafe extern "system" fn item(l: *const Urls, out: *mut *const c_char, n: usize) {
+        let items = &(*l).items;
+        *out = items.get(n).map_or(std::ptr::null(), |s| s.as_ptr());
+    }
+    static VT: UrlsVt = UrlsVt { count, item };
+    let Some(f) = get(&INCOMING_ITEM_FILTER).and_then(|f| query(&f, &INCOMING_ITEM_FILTER_V2)) else { return false };
+    let urls = Urls { vtbl: &VT, items: paths.iter().filter_map(|p| std::ffi::CString::new(p.as_str()).ok()).collect() };
+    if urls.items.is_empty() {
+        return true;
+    }
+    DROP_PLAYLIST.store(pl, Ordering::Relaxed);
+    DROP_AT.store(at, Ordering::Relaxed);
+    // by-value service_ptr_t: the callee releases it (a no-op on our static object)
+    let mut notify = &NOTIFY_OBJ.0 as *const Service as *mut Service;
+    unsafe {
+        // slot 11: process_locations_async(urls, op_flags, restrict mask, exclude mask, parent, notify); 4 = op_flag_delay_ui
+        svc!(f, 11, (*const Urls, u32, *const c_char, *const c_char, *mut c_void, *mut *mut Service) -> (),
+            &urls, 4, std::ptr::null(), std::ptr::null(), parent, &mut notify);
+    }
+    true
 }
 
 // ---------- bit_array (ours) ----------
@@ -763,6 +949,27 @@ impl Playlists {
         unsafe { svc!(self.0, 12, (usize, *mut Cb, *const c_void) -> (), pl, &mut cb, all.ptr()) };
         cb.out
     }
+    /// Selection state of every item, without touching the handles (no reference counting, no formatting).
+    pub fn selection(&self, pl: usize) -> Vec<bool> {
+        #[repr(C)]
+        struct Cb {
+            vtbl: *const unsafe extern "system" fn(*mut Cb, usize, *const *mut Service, bool) -> bool,
+            out: Vec<bool>,
+        }
+        unsafe extern "system" fn on_item(cb: *mut Cb, _i: usize, _h: *const *mut Service, sel: bool) -> bool {
+            (*cb).out.push(sel);
+            true
+        }
+        static VT: unsafe extern "system" fn(*mut Cb, usize, *const *mut Service, bool) -> bool = on_item;
+        let mut cb = Cb { vtbl: &VT, out: Vec::with_capacity(self.item_count(pl)) };
+        let all = Bits::new(BitsKind::All(true));
+        unsafe { svc!(self.0, 12, (usize, *mut Cb, *const c_void) -> (), pl, &mut cb, all.ptr()) };
+        cb.out
+    }
+    /// `order[i]` = old index of the item that ends up at i (slot 15: playlist_reorder_items).
+    pub fn reorder_items(&self, pl: usize, order: &[usize]) -> bool {
+        unsafe { svc!(self.0, 15, (usize, *const usize, usize) -> bool, pl, order.as_ptr(), order.len()) }
+    }
     pub fn focus(&self, pl: usize) -> usize {
         unsafe { svc!(self.0, 13, (usize) -> usize, pl) }
     }
@@ -834,6 +1041,16 @@ impl Playlists {
     }
     pub fn queue_count(&self) -> usize {
         unsafe { svc!(self.0, 47, () -> usize) }
+    }
+    /// Position of a playlist item in the queue (slot 49: queue_find_index, "infinite" when absent).
+    pub fn queue_find(&self, handle: &Ptr, pl: usize, item: usize) -> Option<usize> {
+        // t_playback_queue_item: metadb_handle_ptr, playlist, item; borrowed for the call
+        let q: [usize; 3] = [handle.0 as usize, pl, item];
+        let i = unsafe { svc!(self.0, 49, (*const [usize; 3]) -> usize, &q) };
+        (i != usize::MAX).then_some(i)
+    }
+    pub fn queue_remove(&self, mask: &Bits) {
+        unsafe { svc!(self.0, 44, (*const c_void) -> (), mask.ptr()) }
     }
     pub fn play(&self, pl: usize, item: usize) -> bool {
         unsafe { svc!(self.0, 56, (usize, usize) -> bool, pl, item) }
@@ -1021,6 +1238,20 @@ mod tests {
             ps_set(&mut s, own.add(1), usize::MAX); // aliasing own buffer
             assert_eq!(s.as_str(), "y");
         }
+    }
+
+    #[test]
+    fn key_codes_and_broken_utf8() {
+        assert_eq!(key_code(0x4F, false, true, false, false), 0x24F); // Ctrl+O
+        assert_eq!(key_code(0x0D, false, false, true, false), 0x40D); // Alt+Enter
+        assert_eq!(key_code(0x141, true, false, false, true), 0x941);
+        let mut s = PfcStr::new();
+        unsafe { ps_add(&mut s, [b'o', b'k', 0xFFu8, b'x', 0].as_ptr().cast(), usize::MAX) };
+        assert_eq!(s.as_str(), "ok");
+        unsafe { ps_set(&mut s, std::ptr::null(), 5) };
+        assert_eq!(s.as_str(), "");
+        assert!(!run_menu_path(&[]));
+        assert_eq!(track_path(&Ptr::null()), "");
     }
 
     #[test]
