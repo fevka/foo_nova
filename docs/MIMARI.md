@@ -97,6 +97,10 @@ Bütün sayılar SDK başlığındaki sanal fonksiyon sırasından sayıldı. `s
 
 Her satır başlıkla karşılaştırıldı ve hepsi tutuyor. `audio_chunk` (11 yuva) ve `bit_array` (get ve find) Rust tarafında yazılmış. Bunların düzeni de başlıkla aynı (audio_chunk.h:94-125, pfc/bit_array.h:10-13).
 
+Ek (2026-12-17, yayıncı ekleri): `playlist_manager` yuva 48 `queue_get_contents` (playlist.h:223) eklendi. Çekirdek bu çağrıda Nova'nın yazdığı bir `pfc::list_base_t<t_playback_queue_item>` nesnesini doldurur (`fb.rs` `QList`: 10 sanal yöntem, pfc/list.h:63-64 ve 259-266 sırasıyla). Doğrulanmadı: yalnızca başlıktan çıkarıldı, foobar2000 içinde denenmedi. Yalnızca "Sıradaki" overlay eki açıkken ve `/nova/queue` isteğinde çağrılır.
+
+Yeni modüller: `stream.rs` (istek onayı, isteyen adı, çalma geçmişi, "sıradaki"; hepsi ana iş parçacığında, olayla tetiklenir) ve `discord.rs` (Discord Rich Presence; `\\.\pipe\discord-ipc-N` üzerinde tek arka plan iş parçacığı, güncellemeler arasında `recv` içinde uyur, çekirdeğe hiç dokunmaz).
+
 ---
 
 ## 2. Yetenek matrisi
@@ -138,7 +142,7 @@ Bu tablo 2026-12-17'de, v0.1.6 koduna (ve `feat-services` dalına) göre yeniden
 | DSP / ekolayzer | kısmi | Ekolayzer düğmesi foobar'ın kendi Equalizer penceresini açar; DSP zinciri ana menü > Çalma üzerinden. |
 | Klavye kısayolları (foobar'ın) | var | `keyboard_shortcut_manager_v2::process_keydown_simple`. Liste gezinme tuşları ve Ctrl+F Nova'da kalır. |
 | İpuçları (tooltip) | var | Simge düğmelerinde, gecikmeli (`TIMER_TIP`) |
-| Ayar penceresi | var | `settings.rs`, 9 bölüm: Görünüm, Temalar, Tasarım, Hub, Yayıncı kiti, Overlay, Stream Deck, Servisler, Hakkında. `np_format` ve `web_port` hâlâ yalnızca nova.cfg'de. |
+| Ayar penceresi | var | `settings.rs`, 10 bölüm: Görünüm, Temalar, Tasarım, Hub, Yayıncı kiti, Overlay, Stream Deck, İstekler ve Discord, Servisler, Hakkında. `np_format` ve `web_port` hâlâ yalnızca nova.cfg'de. |
 | Skin / tema | kısmi | 9 yerleşik tema, canlı tasarımcı (renkler, düz/cam/siber stil, köşeler, ışıltı, arka plan resmi ya da bulanık kapak), .ini temalar. Düzen önayarları (kokpit vb.) ve yazı tipi seçimi yok. |
 | Mini oynatıcı | var | 440×148, hep üstte, boş yerinden sürüklenir |
 | TV modu | var | F11 |

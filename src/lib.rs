@@ -33,6 +33,8 @@ impl Guid {
 mod api;
 mod backup;
 mod designer;
+mod discord;
+mod stream;
 mod lang;
 mod lyrics;
 mod net;

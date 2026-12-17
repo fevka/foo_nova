@@ -186,6 +186,7 @@ fn apply(a: &mut App, cfg: &str) {
     a.np_file_last.clear();
     a.np_file_update();
     a.scrobble_configure();
+    a.set_discord(a.stream.discord_on);
     a.update_timer();
     a.save_config();
     a.update_check();

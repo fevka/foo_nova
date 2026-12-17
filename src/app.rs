@@ -154,18 +154,24 @@ pub struct Overlay {
     pub time: bool,
     pub hide: u32,  // seconds after a track change; 0 = stays
     pub scale: u32, // percent
+    pub lyric: bool, // current synced lyric line
+    pub next: bool,  // "Next up"
+    pub by: bool,    // who requested the playing track
 }
 impl Default for Overlay {
     fn default() -> Self {
-        Overlay { style: 0, pos: 0, cover: true, progress: true, album: true, time: false, hide: 0, scale: 100 }
+        Overlay { style: 0, pos: 0, cover: true, progress: true, album: true, time: false, hide: 0, scale: 100, lyric: false, next: false, by: false }
     }
 }
 pub const OV_STYLES: [&str; 5] = ["card", "bar", "minimal", "vinyl", "glass"];
 const OV_POS: [&str; 4] = ["bl", "br", "tl", "tr"];
 impl Overlay {
-    /// Compact cfg form: style,pos,cover,progress,album,time,hide,scale
+    /// Compact cfg form: style,pos,cover,progress,album,time,hide,scale,lyric,next,by
     pub fn save(&self) -> String {
-        format!("{},{},{},{},{},{},{},{}", self.style, self.pos, self.cover as u8, self.progress as u8, self.album as u8, self.time as u8, self.hide, self.scale)
+        format!(
+            "{},{},{},{},{},{},{},{},{},{},{}",
+            self.style, self.pos, self.cover as u8, self.progress as u8, self.album as u8, self.time as u8, self.hide, self.scale, self.lyric as u8, self.next as u8, self.by as u8
+        )
     }
     pub fn parse(s: &str) -> Overlay {
         let v: Vec<u32> = s.split(',').map(|x| x.trim().parse().unwrap_or(u32::MAX)).collect();
@@ -180,12 +186,15 @@ impl Overlay {
             time: g(5, 0) == 1,
             hide: g(6, 0).min(600),
             scale: g(7, 100).clamp(50, 200),
+            lyric: g(8, 0) == 1,
+            next: g(9, 0) == 1,
+            by: g(10, 0) == 1,
         }
     }
     pub fn json(&self) -> String {
         format!(
-            "{{\"style\":\"{}\",\"pos\":\"{}\",\"cover\":{},\"progress\":{},\"album\":{},\"time\":{},\"hide\":{},\"scale\":{}}}",
-            OV_STYLES[self.style as usize], OV_POS[self.pos as usize], self.cover as u8, self.progress as u8, self.album as u8, self.time as u8, self.hide, self.scale
+            "{{\"style\":\"{}\",\"pos\":\"{}\",\"cover\":{},\"progress\":{},\"album\":{},\"time\":{},\"hide\":{},\"scale\":{},\"lyric\":{},\"next\":{},\"by\":{}}}",
+            OV_STYLES[self.style as usize], OV_POS[self.pos as usize], self.cover as u8, self.progress as u8, self.album as u8, self.time as u8, self.hide, self.scale, self.lyric as u8, self.next as u8, self.by as u8
         )
     }
 }
@@ -195,8 +204,9 @@ mod overlay_tests {
     use super::Overlay;
     #[test]
     fn overlay_cfg_roundtrip() {
-        let o = Overlay { style: 4, pos: 3, cover: false, progress: true, album: false, time: true, hide: 20, scale: 125 };
+        let o = Overlay { style: 4, pos: 3, cover: false, progress: true, album: false, time: true, hide: 20, scale: 125, lyric: true, next: false, by: true };
         assert_eq!(Overlay::parse(&o.save()), o);
+        assert_eq!(Overlay::parse("4,3,0,1,0,1,20,125"), Overlay { lyric: false, by: false, ..o }); // cfg from before the extras
         assert_eq!(Overlay::parse(""), Overlay::default());
         assert_eq!(Overlay::parse("9,9,1,1,1,1,9999,5").style, 4);
         assert!(o.json().contains("\"style\":\"glass\",\"pos\":\"tr\""));
@@ -404,6 +414,7 @@ pub struct App {
     pub np_dir: String,       // folder for nowplaying.json; empty = off
     pub np_file_last: String, // last written content, to skip identical writes
     pub svc: crate::services::Svc, // scrobbling, update check, crash notice
+    pub stream: crate::stream::Stream, // request moderation, history, next up, Discord
 }
 
 pub const SPEC_BARS: usize = 40;
@@ -504,6 +515,7 @@ impl App {
             np_dir: String::new(),
             np_file_last: String::new(),
             svc: Default::default(),
+            stream: Default::default(),
         };
         a.svc.defaults = crate::backup::public_cfg(&a.config_text()); // nothing loaded yet: these are the defaults
         a.load_config();
@@ -715,6 +727,7 @@ impl App {
                 pb.start(fb::CMD_NEXT); // streamer safe mode: tracks tagged NOSTREAM are skipped
             }
         }
+        self.stream_events(flags);
         if flags & (NEW_TRACK | STOP | PAUSE | SEEK | VOLUME | EDITED | DYN | PLAYLIST) != 0 {
             self.publish_web();
         }
@@ -1418,8 +1431,12 @@ impl App {
         let t = self.pos + 0.15;
         let cur = self.lyrics.lines.partition_point(|(ts, _)| *ts <= t).checked_sub(1);
         if cur != self.lyrics.current || force {
+            let moved = cur != self.lyrics.current;
             self.lyrics.current = cur;
             self.invalidate(self.lyrics_rect());
+            if moved && self.web_on && self.ov.lyric {
+                self.publish_web(); // the overlay shows the line
+            }
         }
     }
 
@@ -2598,6 +2615,7 @@ impl App {
     }
     /// Applies nova.cfg text over the current values (keys it does not hold stay as they are).
     pub fn apply_config(&mut self, text: &str) {
+        self.stream.load_cfg(text);
         for line in text.lines() {
             match line.split_once('=') {
                 Some(("dark", v)) => self.dark = v == "1",
@@ -2692,7 +2710,7 @@ impl App {
                 self.time_left as u8,
                 self.svc.save(),
                 self.window_cfg()
-            )
+            ) + &self.stream.cfg()
         }
     }
     fn window_cfg(&self) -> String {
