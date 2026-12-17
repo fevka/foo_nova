@@ -4,6 +4,7 @@
 use crate::fb::{self, Bits, BitsKind, PfcStr, Playback, Playlists, Ptr, Script, Spectrum};
 use crate::gfx::{Color, Com, Gfx, Rect};
 use crate::img;
+use crate::library::LibTarget;
 pub use crate::theme::Theme;
 use crate::win::*;
 use std::collections::HashMap;
@@ -70,10 +71,18 @@ pub enum Hit {
     Device,
     PopItem(usize),
     Time,
+    /// Library header: a tab chip (index into LibTab::ALL), the sort chip.
+    LibTab(u32),
+    LibSort,
+    /// Row of a Library group list (index into gvisible).
+    Group(usize),
+    /// A star of a playlist line / of the now-playing panel (1..=5).
+    Rate(usize, u8),
+    NpRate(u8),
 }
 impl Hit {
     pub fn clickable(self) -> bool {
-        !matches!(self, Hit::None | Hit::Line(_) | Hit::Album(_) | Hit::Scrollbar)
+        !matches!(self, Hit::None | Hit::Line(_) | Hit::Album(_) | Hit::Group(_) | Hit::Scrollbar)
     }
 }
 
@@ -85,6 +94,7 @@ pub enum PopKind {
     Order,
     Device,
     Playlists,
+    LibSort,
 }
 
 pub struct Pop {
@@ -118,8 +128,8 @@ pub enum Popup {
     TabMenu(i32, i32, usize),
     /// The "+" next to the playlist selector: add files, folders, playlists.
     AddMenu(i32, i32),
-    /// Library right-click: album index, and the track on the album page.
-    LibMenu(i32, i32, usize, Option<usize>),
+    /// Library right-click on an album, a track of the album page or a group.
+    LibMenu(i32, i32, crate::library::LibTarget),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -214,6 +224,8 @@ pub struct NowPlaying {
     pub length: f64,
     pub path: String,
     pub valid: bool,
+    /// Stars, 0 = not rated.
+    pub rating: u8,
 }
 
 pub struct PlRow {
@@ -230,6 +242,7 @@ pub struct PlRow {
     pub length: String,
     pub secs: f64,
     pub path: String,
+    pub rating: u8,
 }
 
 pub struct Group {
@@ -261,6 +274,8 @@ pub struct PlView {
     pub anchor: Option<usize>,
     pub focus: usize,
     pub tabs: Vec<(String, Rect)>,
+    /// Per playlist: it is an autoplaylist (a smart playlist the core keeps filled).
+    pub auto: Vec<bool>,
     pub playing_row: Option<usize>,
     /// Item count of the playlist when the rows were built.
     pub total: usize,
@@ -276,12 +291,29 @@ pub struct Album {
     pub year: String,
     pub path: String,
     pub tracks: Vec<(String, Ptr)>,
+    pub genres: Vec<String>,
+    /// Newest %added% of its tracks; empty without a component that knows it.
+    pub added: String,
 }
 
 #[derive(Default)]
 pub struct LibView {
     pub built: bool,
+    /// The library's albums, by artist / year / title; while a top-list tab is open, that list follows as one more album.
     pub albums: Vec<Album>,
+    /// Number of real albums.
+    pub real: usize,
+    pub tab: crate::library::LibTab,
+    /// Album order: index into library::SORTS.
+    pub sort: u32,
+    /// Group list of `groups_of`, the rows the search leaves, and the group the grid is drilled into.
+    pub groups: Vec<crate::library::GroupRow>,
+    pub groups_of: Option<crate::library::LibTab>,
+    pub gvisible: Vec<usize>,
+    pub group: Option<usize>,
+    pub group_scroll: f32,
+    /// Selected item of what is on screen: album tile, group row or album page track.
+    pub sel: Option<usize>,
     pub visible: Vec<usize>,
     pub scroll: f32,
     pub item_count: usize,
@@ -403,6 +435,7 @@ pub struct App {
     pub rename: Option<(usize, HWND, String)>, // playlist being renamed, its inline edit, the name it had
     pub np_dir: String,       // folder for nowplaying.json; empty = off
     pub np_file_last: String, // last written content, to skip identical writes
+    pub stats: crate::stats::Stats,
 }
 
 pub const SPEC_BARS: usize = 40;
@@ -420,13 +453,13 @@ impl App {
             pb: Playback::get(),
             pls: Playlists::get(),
             row_tf: Script::compile(
-                "$if2(%album artist%,[%artist%])\t$if2(%album%,$directory(%path%))\t[%date%]\t$if($greater(%totaldiscs%,1),%discnumber%.)[$num(%tracknumber%,2)]\t$if2(%title%,%filename%)\t[%artist%]\t%length%\t%length_seconds_fp%\t%path%",
+                "$if2(%album artist%,[%artist%])\t$if2(%album%,$directory(%path%))\t[%date%]\t$if($greater(%totaldiscs%,1),%discnumber%.)[$num(%tracknumber%,2)]\t$if2(%title%,%filename%)\t[%artist%]\t%length%\t%length_seconds_fp%\t%path%\t[%rating%]",
             ),
             np_tf: Script::compile(
-                "$if2(%title%,%filename%)\t[%artist%]\t$if2(%album%,$directory(%path%))\t$if2(%album artist%,[%artist%])\t[%date%]\t[%codec%]\t[%__bitspersample%]\t[%samplerate%]\t[%bitrate%]\t[%channels%]\t[%length_seconds_fp%]\t%path%\t[%lyrics%][%unsyncedlyrics%]",
+                "$if2(%title%,%filename%)\t[%artist%]\t$if2(%album%,$directory(%path%))\t$if2(%album artist%,[%artist%])\t[%date%]\t[%codec%]\t[%__bitspersample%]\t[%samplerate%]\t[%bitrate%]\t[%channels%]\t[%length_seconds_fp%]\t%path%\t[%rating%]\t[%lyrics%][%unsyncedlyrics%]",
             ),
             lib_tf: Script::compile(
-                "$if2(%album artist%,[%artist%])\t$if2(%album%,$directory(%path%))\t[%date%]\t$num(%discnumber%,2)$num(%tracknumber%,3)%path%\t%path%",
+                "$if2(%album artist%,[%artist%])\t$if2(%album%,$directory(%path%))\t[%date%]\t$num(%discnumber%,2)$num(%tracknumber%,3)%path%\t%path%\t$meta_sep(genre,';')\t[%added%]",
             ),
             np: NowPlaying::default(),
             playing: false,
@@ -502,6 +535,7 @@ impl App {
             rename: None,
             np_dir: String::new(),
             np_file_last: String::new(),
+            stats: crate::stats::Stats::detect(),
         };
         a.load_config();
         crate::lang::set(&a.lang);
@@ -547,7 +581,8 @@ impl App {
     }
     pub fn list(&self) -> Rect {
         let m = self.main();
-        Rect::new(m.l + 8.0, m.t + 48.0, m.r - 14.0, m.b)
+        let head = if self.view == View::Library { crate::library::HEAD } else { 48.0 };
+        Rect::new(m.l + 8.0, m.t + head, m.r - 14.0, m.b)
     }
     pub fn scrollbar(&self) -> Rect {
         let l = self.list();
@@ -561,7 +596,7 @@ impl App {
     pub fn info_rect(&self) -> Rect {
         let c = self.cover_rect();
         let s = self.side();
-        Rect::new(s.l + 24.0, c.b + 14.0, s.r - 24.0, c.b + 118.0)
+        Rect::new(s.l + 24.0, c.b + 14.0, s.r - 24.0, self.np_stars().map_or(c.b + 118.0, |r| r.b + 6.0))
     }
     pub fn lyrics_rect(&self) -> Rect {
         let s = self.side();
@@ -835,7 +870,7 @@ impl App {
         if !pb.format(tf, &mut s) || !pb.is_playing() {
             return; // keep showing the last track after stop
         }
-        let f: Vec<&str> = s.as_str().splitn(13, '\t').collect();
+        let f: Vec<&str> = s.as_str().splitn(14, '\t').collect();
         let get = |i: usize| f.get(i).copied().unwrap_or("").to_string();
         let mut tech = Vec::new();
         if !get(5).is_empty() {
@@ -850,6 +885,7 @@ impl App {
         if !get(8).is_empty() {
             tech.push(format!("{} kbps", get(8)));
         }
+        let handle = pb.now_playing().unwrap_or(Ptr::null());
         let np = NowPlaying {
             title: get(0),
             artist: get(1),
@@ -858,11 +894,13 @@ impl App {
             year: get(4),
             tech: tech.join(" · "),
             length: get(10).parse().unwrap_or(0.0),
-            path: fb::track_path(&pb.now_playing().unwrap_or(Ptr::null())),
+            path: fb::track_path(&handle),
             valid: true,
+            rating: crate::stats::stars(&get(12)),
         };
         let changed = np.path != self.np.path;
-        let tag_lyrics = get(12);
+        let tag_lyrics = get(13);
+        self.stats.probe(&handle);
         self.np = np;
         if changed || self.lyrics.path != self.np.path {
             self.load_lyrics(&tag_lyrics);
@@ -986,6 +1024,7 @@ impl App {
         }
         self.pl.playlist = active;
         self.pl.tabs = (0..pls.count()).map(|i| (pls.name(i), Rect::default())).collect();
+        self.pl.auto = fb::autoplaylists(pls.count());
         let playing = pls.playing_location().filter(|(p, _)| *p == active).map(|(_, i)| i);
         let items = if active < pls.count() { pls.items(active) } else { Vec::new() };
         self.pl.focus = pls.focus(active);
@@ -997,9 +1036,10 @@ impl App {
             if let Some(tf) = &self.row_tf {
                 tf.format(&it.handle, &mut s);
             }
-            let f: Vec<&str> = s.as_str().splitn(9, '\t').collect();
+            let f: Vec<&str> = s.as_str().splitn(10, '\t').collect();
             let get = |i: usize| f.get(i).copied().unwrap_or("").to_string();
             let row = PlRow {
+                rating: crate::stats::stars(f.get(9).copied().unwrap_or("")),
                 handle: it.handle,
                 index,
                 selected: it.selected,
@@ -1026,6 +1066,9 @@ impl App {
         self.pl.playing_row = playing.and_then(|i| rows.binary_search_by_key(&i, |r| r.index).ok());
         self.pl.total = index_count;
         self.pl.queue_n = pls.queue_count();
+        if let Some(r) = rows.first() {
+            self.stats.probe(&r.handle);
+        }
         self.pl.anchor = self.pl.anchor.filter(|&a| a < rows.len()); // a stale anchor would index past the rows
         self.pl.drop_row = None;
         // groups and lines
@@ -1063,6 +1106,7 @@ impl App {
         match self.view {
             View::Playlist => self.pl.height,
             View::Library if self.lib.open.is_some() => ALBUM_HEAD + self.lib.rows.len() as f32 * ALBUM_ROW + 16.0,
+            View::Library if self.lib_group_list() => self.lib.gvisible.len() as f32 * crate::library::GROUP_ROW + 16.0,
             View::Library => self.lib_rows() as f32 * self.lib_row_h() + self.lib_geom().2,
             View::Visual => 0.0,
         }
@@ -1083,7 +1127,7 @@ impl App {
             View::Visual => {}
         }
     }
-    fn clamp_scroll(&mut self) {
+    pub(crate) fn clamp_scroll(&mut self) {
         self.set_scroll(self.scroll());
     }
 
@@ -1199,7 +1243,7 @@ impl App {
     }
     pub fn lib_mode_rect(&self, i: u32) -> Rect {
         let m = self.main();
-        Rect::xywh(m.r - 20.0 - (3 - i) as f32 * 34.0, m.t + 12.0, 30.0, 26.0)
+        Rect::xywh(m.r - 20.0 - (3 - i) as f32 * 34.0, m.t + 48.0, 30.0, 26.0)
     }
     pub fn lib_cols(&self) -> usize {
         if self.lib_mode == 2 {
@@ -1213,7 +1257,7 @@ impl App {
     }
     pub fn lib_back_rect(&self) -> Rect {
         let m = self.main();
-        Rect::xywh(m.l + 16.0, m.t + 10.0, 130.0, 30.0)
+        Rect::xywh(m.l + 16.0, m.t + 46.0, 150.0, 30.0)
     }
     pub fn album_cover_rect(&self) -> Rect {
         let l = self.list();
@@ -1230,7 +1274,7 @@ impl App {
     /// Double-click on an album opens its page: cover, details, Play and the track list.
     pub fn open_album(&mut self, ai: usize) {
         let Some(a) = self.lib.albums.get(ai) else { return };
-        let tf = Script::compile("[%tracknumber%]\t%title%\t[%length%]");
+        let tf = Script::compile(self.lib_row_format(ai));
         let mut s = PfcStr::new();
         self.lib.rows = a
             .tracks
@@ -1249,7 +1293,7 @@ impl App {
         self.lib.scroll = 0.0;
         self.invalidate(self.main());
     }
-    fn close_album(&mut self) {
+    pub(crate) fn close_album(&mut self) {
         if self.lib.open.take().is_some() {
             self.lib.scroll = self.lib.back_scroll;
             self.clamp_scroll();
@@ -1291,7 +1335,7 @@ impl App {
             if let Some(tf) = &self.lib_tf {
                 tf.format(&h, &mut s);
             }
-            let f: Vec<&str> = s.as_str().splitn(5, '\t').collect();
+            let f: Vec<&str> = s.as_str().splitn(7, '\t').collect();
             let get = |i: usize| f.get(i).copied().unwrap_or("").to_string();
             let key = format!("{}\u{1}{}", get(0).to_lowercase(), get(1).to_lowercase());
             let idx = *map.entry(key).or_insert_with(|| {
@@ -1301,10 +1345,21 @@ impl App {
                     year: get(2),
                     path: get(4).strip_prefix("file://").map(str::to_string).unwrap_or(get(4)),
                     tracks: Vec::new(),
+                    genres: Vec::new(),
+                    added: String::new(),
                 });
                 albums.len() - 1
             });
-            albums[idx].tracks.push((get(3), h));
+            let a = &mut albums[idx];
+            for g in f.get(5).copied().unwrap_or("").split(';').map(str::trim).filter(|g| !g.is_empty()) {
+                if !a.genres.iter().any(|x| x == g) {
+                    a.genres.push(g.to_string());
+                }
+            }
+            if let Some(added) = f.get(6).filter(|d| **d > a.added.as_str()) {
+                a.added = added.to_string();
+            }
+            a.tracks.push((get(3), h));
         }
         for a in &mut albums {
             a.tracks.sort_by(|x, y| x.0.cmp(&y.0));
@@ -1312,7 +1367,9 @@ impl App {
         albums.sort_by(|a, b| {
             (a.artist.to_lowercase(), &a.year, a.title.to_lowercase()).cmp(&(b.artist.to_lowercase(), &b.year, b.title.to_lowercase()))
         });
+        let group = self.lib_group_key();
         self.lib.albums = albums;
+        self.lib_rebuilt(group);
         self.filter_library();
     }
     /// The Media Library changed: rebuild the albums, keep the scroll position and the open album.
@@ -1330,20 +1387,16 @@ impl App {
         self.invalidate(self.main());
     }
     fn filter_library(&mut self) {
-        self.lib.open = None; // a new search shows the matching albums
-        let n = self.search.to_lowercase();
-        self.lib.visible = (0..self.lib.albums.len())
-            .filter(|&i| {
-                let a = &self.lib.albums[i];
-                n.is_empty() || a.title.to_lowercase().contains(&n) || a.artist.to_lowercase().contains(&n)
-            })
-            .collect();
-        self.clamp_scroll();
+        self.lib_refilter(); // a new search shows the matching albums or groups
     }
     pub fn play_album(&mut self, i: usize, start: usize) {
-        let Some(pls) = &self.pls else { return };
         let Some(a) = self.lib.albums.get(i) else { return };
         let handles: Vec<Ptr> = a.tracks.iter().map(|(_, h)| h.clone()).collect();
+        self.play_tracks(&handles, start);
+    }
+    /// Plays `handles` from track `start` in the "Nova" playlist.
+    pub fn play_tracks(&mut self, handles: &[Ptr], start: usize) {
+        let Some(pls) = &self.pls else { return };
         // the playlist Nova made itself wins over another one that happens to be called "Nova"
         let pl = self.nova_pl.filter(|&i| i < pls.count() && pls.name(i) == "Nova").unwrap_or_else(|| pls.find_or_create("Nova"));
         self.nova_pl = Some(pl);
@@ -1540,13 +1593,13 @@ impl App {
                 return Hit::VisMode(i);
             }
         }
-        if self.view == View::Library && self.lib.open.is_some() && self.lib_back_rect().contains(x, y) {
-            return Hit::LibBack;
-        }
-        if self.view == View::Library && self.lib.open.is_none() && !self.lib.albums.is_empty() {
-            if let Some(i) = (0..3).find(|&i| self.lib_mode_rect(i).contains(x, y)) {
-                return Hit::LibMode(i);
+        if self.view == View::Library {
+            if let Some(h) = self.lib_head_hit(x, y) {
+                return h;
             }
+        }
+        if let Some(r) = self.np_stars().filter(|r| self.stats.can_rate() && r.contains(x, y)) {
+            return Hit::NpRate(crate::stats::star_at(r, x));
         }
         if self.scrollbar().inset(-4.0, 0.0).contains(x, y) && self.content_h() > self.list().h() {
             return Hit::Scrollbar;
@@ -1556,7 +1609,12 @@ impl App {
             match self.view {
                 View::Playlist => {
                     if let Some(i) = self.line_at(y - l.t + self.pl.scroll) {
-                        return Hit::Line(i);
+                        return self.rate_hit(i, x).unwrap_or(Hit::Line(i));
+                    }
+                }
+                View::Library if self.lib_group_list() => {
+                    if let Some(i) = self.group_at(y) {
+                        return Hit::Group(i);
                     }
                 }
                 View::Library if self.lib.open.is_some() => {
@@ -1677,7 +1735,7 @@ impl App {
     pub fn drop_target(&mut self, x: f32, y: f32) -> (usize, usize) {
         self.sync_playlist();
         let at = match self.hit(x, y) {
-            Hit::Line(i) if self.mode == Mode::Full => match self.pl.lines.get(i).map(|l| l.kind) {
+            Hit::Line(i) | Hit::Rate(i, _) if self.mode == Mode::Full => match self.pl.lines.get(i).map(|l| l.kind) {
                 Some(LineKind::Row(r)) => self.pl.rows.get(r),
                 Some(LineKind::Header(g)) => self.pl.groups.get(g).and_then(|g| self.pl.rows.get(g.first)),
                 None => None,
@@ -1703,11 +1761,16 @@ impl App {
             PopKind::Playlists => {
                 if let Some(p) = &self.pls {
                     for i in 0..p.count() {
-                        items.push((format!("{}\t{}", p.name(i), p.item_count(i)), i == self.pl.playlist));
+                        let mark = if self.pl.auto.get(i) == Some(&true) { "✦ " } else { "" };
+                        items.push((format!("{mark}{}\t{}", p.name(i), p.item_count(i)), i == self.pl.playlist));
                     }
                 }
                 items.push((String::new(), false));
                 items.push((format!("+  {}", crate::lang::tr("New playlist")), false));
+            }
+            PopKind::LibSort => {
+                let n = if self.stats.added { 4 } else { 3 };
+                items = (0..n).map(|i| (crate::lang::tr(crate::library::SORTS[i]).to_string(), i as u32 == self.lib.sort)).collect();
             }
             PopKind::Device => {
                 let (list, cur) = fb::output_devices();
@@ -1726,6 +1789,9 @@ impl App {
             let b = self.pl.tabs.get(self.pl.playlist).map_or(Rect::xywh(self.main().l + 16.0, self.main().t + 10.0, 200.0, 30.0), |t| t.1);
             let w = 380.0f32.max(b.w());
             Rect::new(b.l, b.b + 6.0, b.l + w, (b.b + 6.0 + h).min(self.h - BOTTOM - 6.0))
+        } else if kind == PopKind::LibSort {
+            let b = self.lib_sort_rect();
+            Rect::new(b.l, b.b + 6.0, b.l + 200.0, b.b + 6.0 + h)
         } else {
             let b = self.btn(if kind == PopKind::Order { Hit::Order } else { Hit::Device });
             let w = if kind == PopKind::Order { 230.0 } else { 420.0 };
@@ -1766,6 +1832,13 @@ impl App {
                     fb::set_output_device(&o, &d);
                 }
             }
+            PopKind::LibSort => {
+                self.lib.sort = i as u32;
+                self.lib.sel = None;
+                self.lib_refilter();
+                self.save_config();
+                self.invalidate(self.main());
+            }
             PopKind::Playlists => {
                 let n = p.items.len().saturating_sub(2);
                 self.close_pop();
@@ -1794,6 +1867,10 @@ impl App {
                     }
                 }
             }
+            Hit::Rate(i, _) => self.invalidate_hit(Hit::Line(i)),
+            Hit::NpRate(_) => self.invalidate(self.np_stars().unwrap_or_default()),
+            Hit::Group(i) => self.invalidate(self.group_row_rect(i)),
+            Hit::LibTab(_) | Hit::LibSort => self.invalidate(Rect::new(self.main().l, self.main().t, self.main().r, self.main().t + crate::library::HEAD)),
             Hit::Album(_) | Hit::Scrollbar | Hit::PlTab(_) | Hit::NewPl | Hit::LibSetup | Hit::LibBack | Hit::AlbumPlay | Hit::AlbumTrack(_) => self.invalidate(self.main()),
             Hit::None | Hit::Cover => {}
             Hit::Seek | Hit::Volume | Hit::Spectrum | Hit::Time => self.invalidate(self.bottom()),
@@ -1867,7 +1944,7 @@ impl App {
                 self.pl_start_rename(i); // the first click of the double-click opened the list
                 return None;
             }
-            if matches!((h, was), (Hit::Order, Some(PopKind::Order)) | (Hit::Device, Some(PopKind::Device)) | (Hit::PlTab(_), Some(PopKind::Playlists))) || !h.clickable() {
+            if matches!((h, was), (Hit::Order, Some(PopKind::Order)) | (Hit::Device, Some(PopKind::Device)) | (Hit::PlTab(_), Some(PopKind::Playlists)) | (Hit::LibSort, Some(PopKind::LibSort))) || !h.clickable() {
                 return None;
             }
         }
@@ -1972,22 +2049,23 @@ impl App {
                     _ => self.click_line(i, ctrl, shift, dbl),
                 }
             }
-            Hit::Album(vi) => {
+            // one click selects, the second opens / drills in / plays
+            Hit::Album(i) | Hit::Group(i) | Hit::AlbumTrack(i) => {
                 if dbl {
-                    if let Some(&ai) = self.lib.visible.get(vi) {
-                        self.open_album(ai);
-                    }
+                    self.lib_activate(i);
+                } else {
+                    self.lib.sel = Some(i);
+                    self.invalidate(self.main());
                 }
             }
-            Hit::LibBack => self.close_album(),
+            Hit::LibBack => self.lib_back(),
+            Hit::LibTab(i) => self.lib_set_tab(crate::library::LibTab::ALL[(i as usize).min(6)]),
+            Hit::LibSort => self.open_pop(PopKind::LibSort),
+            Hit::Rate(line, n) => self.rate_line(line, n),
+            Hit::NpRate(n) => self.rate_playing(n),
             Hit::AlbumPlay => {
                 if let Some(ai) = self.lib.open {
                     self.play_album(ai, 0);
-                }
-            }
-            Hit::AlbumTrack(i) => {
-                if let (true, Some(ai)) = (dbl, self.lib.open) {
-                    self.play_album(ai, i);
                 }
             }
             Hit::LibSetup => fb::library_preferences(),
@@ -2164,12 +2242,23 @@ impl App {
         match self.hit(x, y) {
             Hit::Album(vi) => {
                 if let Some(&ai) = self.lib.visible.get(vi) {
-                    return Some(Popup::LibMenu(p.x, p.y, ai, None));
+                    self.lib.sel = Some(vi);
+                    self.invalidate(self.main());
+                    return Some(Popup::LibMenu(p.x, p.y, LibTarget::Album(ai)));
                 }
             }
             Hit::AlbumTrack(i) => {
                 if let Some(ai) = self.lib.open {
-                    return Some(Popup::LibMenu(p.x, p.y, ai, Some(i)));
+                    self.lib.sel = Some(i);
+                    self.invalidate(self.main());
+                    return Some(Popup::LibMenu(p.x, p.y, LibTarget::Track(ai, i)));
+                }
+            }
+            Hit::Group(vi) => {
+                if let Some(&g) = self.lib.gvisible.get(vi) {
+                    self.lib.sel = Some(vi);
+                    self.invalidate(self.main());
+                    return Some(Popup::LibMenu(p.x, p.y, LibTarget::Group(g)));
                 }
             }
             _ => {}
@@ -2368,7 +2457,8 @@ impl App {
         let list = self.view == View::Playlist && self.mode == Mode::Full;
         match vk {
             VK_ESCAPE if self.pop.is_some() => self.close_pop(),
-            VK_ESCAPE | 0x08 if self.view == View::Library && self.lib.open.is_some() => self.close_album(), // Esc / Backspace
+            VK_ESCAPE | 0x08 if self.view == View::Library && (self.lib.open.is_some() || self.lib.group.is_some()) => self.lib_back(), // Esc / Backspace
+            _ if self.view == View::Library && self.mode == Mode::Full && !ctrl && self.lib_key(vk) => {}
             VK_ESCAPE if self.mode != Mode::Full => self.set_mode(Mode::Full),
             VK_F11 => self.set_mode(if self.mode == Mode::Tv { Mode::Full } else { Mode::Tv }),
             0x71 if list => self.pl_start_rename(self.pl.playlist), // F2
@@ -2601,6 +2691,7 @@ impl App {
                     }
                 }
                 Some(("lib_mode", v)) => self.lib_mode = v.parse().unwrap_or(0).min(2),
+                Some(("lib_view", v)) => self.lib_load_cfg(v),
                 Some(("vis_mode", v)) => self.vis.mode = v.parse().unwrap_or(0).min(crate::vis::MODES.len() as u32 - 1),
                 Some(("web_on", v)) => self.web_on = v == "1",
                 Some(("spectrum", v)) => self.show_spectrum = v == "1",
@@ -2668,7 +2759,7 @@ impl App {
                 self.close_min as u8,
                 self.ov.save(),
                 self.lang,
-                self.lib_mode,
+                format_args!("{}\nlib_view={}", self.lib_mode, self.lib_cfg()), // own line, the format string above stays as it is
                 self.vis.mode,
                 self.web_on as u8,
                 self.req_cooldown_s,

@@ -18,6 +18,18 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
 - **Playlist'ler:** sekmeler, çoklu seçim (Ctrl / Shift), Explorer'dan sürükle-bırak, Delete, geri al / yinele,
   yeniden adlandırma (F2), arama, sağ tık menüsü.
 - **Kütüphane:** medya kütüphanesinden (ya da tüm playlist'lerden) albüm duvarı; büyük ızgara / küçük ızgara / liste.
+  Sekmelerle **Albümler / Sanatçılar / Türler / Yıllar / Klasörler** olarak gezilir: albüm ve parça sayılı bir
+  liste, tıklanan grubun albümlerini açar (Backspace ya da üstteki yol geri döner). Albümler sanatçıya, albüme,
+  yıla ya da eklenme tarihine göre sıralanır. Tık seçer, oklar / Page / Home / End gezdirir, Enter ya da çift tık
+  açar; albüme, parçaya ya da bütün bir gruba sağ tıkla: **Oynat**, **Sıradaki olarak çal** (kuyruk),
+  **Listeye ekle**.
+- **Puanlar ve istatistikler:** foo_playcount kuruluysa playlist'te ve çalan parçanın altında beş yıldız
+  (üzerine gelince önizler, tık puanlar, aynı yıldıza tekrar tık siler) ve Kütüphane'de iki sekme daha:
+  **En çok çalınan** ve **Son eklenen** (ilk 100). Kurulu değilse `RATING` etiketi salt okunur gösterilir.
+- **Akıllı listeler:** playlist "+" menüsü > *Yeni akıllı liste…* bir ad ve bir foobar2000 sorgusu alır
+  (`%rating% GREATER 3`, `genre HAS rock AND %date% GREATER 1999 SORT BY %album%`) ve gerçek bir foobar2000
+  autoplaylist'i oluşturur; liste seçicide ✦ ile işaretlenir. Nova yalnızca kendi doğrulayabildiği sorgulardan
+  oluşturur; diğerlerini foobar2000'in "Create autoplaylist" seçeneği olan kendi arama penceresine yollar.
 - **Görselleştirmeler:** stereo spektrum, spektrogram, tepe / RMS göstergeleri, osiloskop; spektrum biçimi
   çubuk / ince / LED / tepe.
 - **Pencere modları:** tam pencere, her zaman üstte mini oynatıcı, TV modu (F11).

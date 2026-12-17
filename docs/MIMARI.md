@@ -483,6 +483,10 @@ Rust'ın `extern "system"` çerçeveleri bir yabancı istisnanın içlerinden ge
 
 Ya da girdi önceden doğrulanmalı. `docs` içinde "istisna atan yuvalar" listesi tutulmalı.
 
+**İstisna atan yuvalar (Nova'nın çağırdıkları):**
+
+- `autoplaylist_manager::add_client_simple` (yuva 7), akıllı listeler. Bozuk sorguda `exception_autoplaylist` atar; atmayan bir doğrulama API'si yoktur (`search_filter_manager::create` de atar). Koruma: `src/smart.rs` içindeki `check`. Sorgu dilinin yalnızca emin olunan alt kümesini kabul eder (alan, `HAS / IS / GREATER / LESS / EQUAL / MISSING / PRESENT / BEFORE / AFTER / SINCE / DURING`, `AND / OR / NOT`, parantez, `SORT BY`); geri kalan her şey çağrıya hiç ulaşmaz ve foobar'ın kendi arama penceresine (`library_search_ui::show`) yönlendirilir. Doğrulayıcının kabul kümesi çekirdek dilbilgisinin alt kümesi olmak zorundadır: `check`'i gevşeten her değişiklik foobar içinde denenmeli.
+
 ### R5. Ayar dosyası bozulması. Düşük, S.
 
 `save_config` doğrudan `std::fs::write` kullanıyor. Yazma sırasında çökme olursa `nova.cfg` yarım kalır ve web anahtarı kaybolur.

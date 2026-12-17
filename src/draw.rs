@@ -452,6 +452,10 @@ impl App {
                 }
                 self.g.text(&alb, Rect::new(i.l, i.t + 54.0, i.r, i.t + 76.0), 13.0, NORMAL, Align::Center, t.dim);
                 self.g.text(&np.tech, Rect::new(i.l, i.t + 76.0, i.r, i.t + 96.0), 11.5, NORMAL, Align::Center, t.faint);
+                if let Some(sr) = self.np_stars() {
+                    let preview = if let Hit::NpRate(n) = self.hover { Some(n) } else { None };
+                    self.draw_stars(sr, np.rating, preview, t.dim);
+                }
             } else {
                 self.g.text(tr("Nothing playing yet"), Rect::new(i.l, i.t, i.r, i.t + 30.0), 17.0, SEMIBOLD, Align::Center, t.dim);
                 self.g.text(tr("Double-click a track or press ▶"), Rect::new(i.l, i.t + 30.0, i.r, i.t + 52.0), 13.0, NORMAL, Align::Center, t.faint);
@@ -543,6 +547,10 @@ impl App {
             self.g.line(r.l + 12.0, y, r.l + 24.0, y, if open { a } else { t.dim }, 1.5);
         }
         self.g.text(&name, Rect::new(r.l + 34.0, r.t, r.r - 26.0, r.b), 14.0, SEMIBOLD, Align::Left, t.text);
+        if self.pl.auto.get(cur) == Some(&true) {
+            // autoplaylist: a spark in the corner of the list icon
+            self.g.text("✦", Rect::xywh(r.l + 19.0, r.t + 1.0, 14.0, 14.0), 10.0, NORMAL, Align::Center, a);
+        }
         let (vx, vy) = (r.r - 16.0, r.cy() + if open { 2.0 } else { -2.0 });
         let d = if open { -4.0 } else { 4.0 };
         self.g.line(vx - 5.0, vy, vx, vy + d, t.dim, 1.5);
@@ -573,7 +581,7 @@ impl App {
         self.g.clip(Rect::new(l.l - 4.0, l.t, l.r, l.b));
         let top = self.pl.scroll;
         let first = self.pl.lines.partition_point(|ln| ln.y + ln.h <= top);
-        let hover_line = if let Hit::Line(i) = self.hover { Some(i) } else { None };
+        let hover_line = if let Hit::Line(i) | Hit::Rate(i, _) = self.hover { Some(i) } else { None };
         for li in first..self.pl.lines.len() {
             let ln = &self.pl.lines[li];
             let y = l.t + ln.y - top;
@@ -603,6 +611,7 @@ impl App {
                     // position in the playback queue; the core is only asked while there is a queue
                     let queued = if self.pl.queue_n > 0 { self.pls.as_ref().and_then(|p| p.queue_find(&row.handle, self.pl.playlist, row.index)) } else { None };
                     let (track, title, artist, length, aa) = (row.track.clone(), row.title.clone(), row.artist.clone(), row.length.clone(), row.album_artist.clone());
+                    let stars = self.row_stars(r, row.rating).map(|s| (s, row.rating));
                     if playing {
                         let icon = if self.paused { Icon::Pause } else { Icon::Play };
                         self.g.icon(icon, Rect::xywh(r.l + 18.0, r.cy() - 6.0, 12.0, 12.0), a);
@@ -611,6 +620,14 @@ impl App {
                     }
                     let show_artist = !artist.is_empty() && artist != aa;
                     let mut right = r.r - 70.0;
+                    if let Some((s, rating)) = stars {
+                        let preview = match self.hover {
+                            Hit::Rate(i, n) if i == li => Some(n),
+                            _ => None,
+                        };
+                        self.draw_stars(s, rating, preview, t.dim);
+                        right = s.l - 8.0;
+                    }
                     if let Some(q) = queued {
                         let b = Rect::xywh(right - 30.0, r.cy() - 9.0, 26.0, 18.0);
                         self.g.round(b, 9.0, a.alpha(0.28));
@@ -691,29 +708,19 @@ impl App {
         let m = self.main();
         let l = self.list();
         let n = self.lib.visible.len();
-        let head = if self.lib.albums.is_empty() { String::new() } else { tr("{n} albums").replace("{n}", &n.to_string()) };
-        self.g.text(tr("Library"), Rect::new(m.l + 24.0, m.t + 8.0, m.l + 240.0, m.t + 44.0), 18.0, BOLD, Align::Left, t.text);
-        self.g.text(&head, Rect::new(m.r - 330.0, m.t + 10.0, self.lib_mode_rect(0).l - 10.0, m.t + 40.0), 12.0, NORMAL, Align::Right, t.faint);
-        if !self.lib.albums.is_empty() {
-            for i in 0..3u32 {
-                let b = self.lib_mode_rect(i);
-                let on = self.lib_mode == i;
-                self.g.round(b, 7.0, if on { self.accent.alpha(0.22) } else if self.hover == Hit::LibMode(i) { t.panel.mix(t.text, 0.06) } else { t.panel });
-                let c = if on { t.text } else { t.dim };
-                let (x, y) = (b.cx() - 7.0, b.cy() - 7.0);
-                match i {
-                    0 => (0..4).for_each(|k| self.g.round(Rect::xywh(x + (k % 2) as f32 * 8.0, y + (k / 2) as f32 * 8.0, 6.0, 6.0), 1.5, c)),
-                    1 => (0..9).for_each(|k| self.g.fill(Rect::xywh(x + (k % 3) as f32 * 5.0, y + (k / 3) as f32 * 5.0, 4.0, 4.0), c)),
-                    _ => (0..3).for_each(|k| self.g.round(Rect::xywh(x, y + 1.0 + k as f32 * 5.0, 14.0, 2.0), 1.0, c)),
-                }
-            }
-        }
         if self.lib.albums.is_empty() {
+            self.g.text(tr("Library"), Rect::new(m.l + 24.0, m.t + 8.0, m.l + 240.0, m.t + 44.0), 18.0, BOLD, Align::Left, t.text);
             self.g.text(tr("Your library looks empty"), Rect::new(l.l, l.cy() - 40.0, l.r, l.cy()), 17.0, SEMIBOLD, Align::Center, t.dim);
             self.g.text(tr("Add your music folders and albums show up here as a grid"), Rect::new(l.l, l.cy() - 6.0, l.r, l.cy() + 16.0), 13.0, NORMAL, Align::Center, t.faint);
             let b = self.lib_setup_rect();
             self.g.round(b, 10.0, self.accent.alpha(if self.hover == Hit::LibSetup { 0.35 } else { 0.22 }));
             self.g.text(tr("Add folder…"), b, 14.0, SEMIBOLD, Align::Center, t.text);
+            return;
+        }
+        self.lib_header();
+        if self.lib_group_list() {
+            self.lib_groups_view(dirty);
+            self.scrollbar_view();
             return;
         }
         if n == 0 {
@@ -741,7 +748,9 @@ impl App {
             let c = Rect::xywh(r.l, r.t, tile, tile);
             let key = std::path::Path::new(&path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
             let hover = self.hover == Hit::Album(vi);
-            if list_mode && hover {
+            if self.lib.sel == Some(vi) {
+                self.g.round(r.inset(-8.0, if list_mode { -4.0 } else { -8.0 }), 8.0, self.accent.alpha(0.20));
+            } else if list_mode && hover {
                 self.g.round(r.inset(-8.0, -4.0), 8.0, t.panel);
             }
             self.g.round(c.inset(-2.0, -2.0), if list_mode { 5.0 } else { 8.0 }, Color::hex(0).alpha(if self.dark { 0.3 } else { 0.1 }));
@@ -779,14 +788,7 @@ impl App {
         let l = self.list();
         let Some(al) = self.lib.albums.get(ai) else { return };
         let (title, artist, year, path, n) = (al.title.clone(), al.artist.clone(), al.year.clone(), al.path.clone(), al.tracks.len());
-        let b = self.lib_back_rect();
-        if self.hover == Hit::LibBack {
-            self.g.round(b, 6.0, t.panel);
-        }
-        let c = if self.hover == Hit::LibBack { t.text } else { t.dim };
-        self.g.line(b.l + 17.0, b.cy(), b.l + 22.0, b.cy() - 5.0, c, 1.6);
-        self.g.line(b.l + 17.0, b.cy(), b.l + 22.0, b.cy() + 5.0, c, 1.6);
-        self.g.text(tr("Library"), Rect::new(b.l + 32.0, b.t, b.r, b.b), 13.5, SEMIBOLD, Align::Left, c);
+        self.lib_header();
         self.g.clip(l);
         let cr = self.album_cover_rect();
         let key = std::path::Path::new(&path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
@@ -812,7 +814,9 @@ impl App {
             }
             let (num, name, len, p) = self.lib.rows[i].clone();
             let now = self.playing && p == self.np.path;
-            if self.hover == Hit::AlbumTrack(i) {
+            if self.lib.sel == Some(i) {
+                self.g.round(r, 6.0, a.alpha(0.20));
+            } else if self.hover == Hit::AlbumTrack(i) {
                 self.g.round(r, 6.0, t.panel);
             }
             let ink = if now { a } else { t.text };

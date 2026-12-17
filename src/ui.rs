@@ -556,6 +556,7 @@ unsafe fn show_popup(h: HWND, p: Popup, scale: f32) {
             }
             AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
             item(m, 9, "New playlist", false);
+            item(m, 10, "New smart playlist…", false);
             let pt = to_screen(x, y + 4);
             let id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, h, std::ptr::null()) as usize;
             DestroyMenu(m);
@@ -563,6 +564,7 @@ unsafe fn show_popup(h: HWND, p: Popup, scale: f32) {
                 9 => {
                     with_app(|a| a.pl_new());
                 }
+                10 => crate::smart::run(h),
                 // foobar2000's own dialogs; they add to the active playlist
                 1..=5 => {
                     fb::run_main_command(&cmds[id - 1].1);
@@ -570,45 +572,7 @@ unsafe fn show_popup(h: HWND, p: Popup, scale: f32) {
                 _ => {}
             }
         }
-        Popup::LibMenu(x, y, ai, track) => {
-            let handles: Vec<fb::Ptr> = with_app(|a| {
-                a.lib.albums.get(ai).map_or(Vec::new(), |al| match track {
-                    Some(i) => al.tracks.get(i).map(|t| vec![t.1.clone()]).unwrap_or_default(),
-                    None => al.tracks.iter().map(|t| t.1.clone()).collect(),
-                })
-            })
-            .unwrap_or_default();
-            if handles.is_empty() {
-                return;
-            }
-            let m = CreatePopupMenu();
-            AppendMenuW(m, MF_STRING, 1, utf16(&format!("{}\0", crate::lang::tr("Play"))).as_ptr());
-            if track.is_none() {
-                AppendMenuW(m, MF_STRING, 2, utf16(&format!("{}\0", crate::lang::tr("Open album"))).as_ptr());
-            }
-            // foobar2000's track menu: Properties, Convert, File Operations (delete, move, rename)...
-            let ctx = fb::ContextMenu::for_tracks(&handles);
-            if let Some(c) = &ctx {
-                AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
-                c.fill(m, 1000);
-            }
-            let id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, 0, h, std::ptr::null());
-            DestroyMenu(m);
-            match id {
-                1 => {
-                    with_app(|a| a.play_album(ai, track.unwrap_or(0)));
-                }
-                2 => {
-                    with_app(|a| a.open_album(ai));
-                }
-                n if n >= 1000 => {
-                    if let Some(c) = &ctx {
-                        c.execute(n as u32 - 1000);
-                    }
-                }
-                _ => {}
-            }
-        }
+        Popup::LibMenu(x, y, target) => crate::library::menu(h, x, y, target),
         Popup::RowMenu(x, y) => {
             let m = CreatePopupMenu();
             for (id, label) in [(1usize, "Play"), (4, "Add to queue\tQ"), (5, "Remove from queue"), (0, ""), (3, "Remove from playlist\tDel")] {

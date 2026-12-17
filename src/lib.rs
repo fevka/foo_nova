@@ -33,6 +33,9 @@ impl Guid {
 mod api;
 mod designer;
 mod lang;
+mod library;
+mod smart;
+mod stats;
 mod lyrics;
 mod hub;
 mod plman;

@@ -227,6 +227,9 @@ const KEYBOARD_SHORTCUT_MANAGER_V2: Guid = Guid::new(0xcd19c870, 0xda6a, 0x4b8a,
 const INCOMING_ITEM_FILTER: Guid = Guid::new(0xeb8fa333, 0xf365, 0x46ad, [0x86, 0x21, 0x34, 0x56, 0x71, 0x56, 0x7b, 0xaa]);
 const INCOMING_ITEM_FILTER_V2: Guid = Guid::new(0xf335802b, 0xa522, 0x434d, [0xbe, 0x89, 0xe8, 0x6d, 0x59, 0x56, 0x16, 0x48]);
 const PROCESS_LOCATIONS_NOTIFY: Guid = Guid::new(0x7d7eddac, 0xf93e, 0x4707, [0x96, 0x9b, 0xcf, 0x44, 0xa9, 0xe1, 0xfb, 0x78]);
+const AUTOPLAYLIST_MANAGER: Guid = Guid::new(0x01571d0d, 0xc1e1, 0x44bf, [0xb5, 0x29, 0x7a, 0x0e, 0x4e, 0x89, 0x15, 0xbc]);
+const LIBRARY_SEARCH_UI: Guid = Guid::new(0xe5eb14fa, 0xbb08, 0x4564, [0xaf, 0xfa, 0x6f, 0x27, 0x3f, 0x37, 0xbd, 0x3d]);
+const DISPLAY_FIELD_PROVIDER: Guid = Guid::new(0x5923fa2a, 0x504b, 0x4022, [0xb2, 0x86, 0x00, 0x22, 0x75, 0x38, 0x45, 0x5e]);
 pub const LIBRARY_CALLBACK: Guid = Guid::new(0x9a08b50f, 0xe8c6, 0x40c0, [0x88, 0xc3, 0x75, 0x30, 0xcf, 0x2c, 0x31, 0x15]);
 pub const PLAYBACK_QUEUE_CALLBACK: Guid = Guid::new(0xa49e087e, 0xd064, 0x4b2e, [0xa0, 0x8d, 0x11, 0x26, 0x4f, 0x69, 0x1f, 0xfe]);
 
@@ -347,6 +350,10 @@ impl ContextMenu {
     }
     /// The same menu for the given tracks (library albums, album page rows).
     pub fn for_tracks(handles: &[Ptr]) -> Option<ContextMenu> {
+        Self::for_tracks_flags(handles, 1)
+    }
+    /// `flags` (contextmenu_manager.h:88-95): 1 show shortcuts, 8 the full menu, also what the user hid.
+    pub fn for_tracks_flags(handles: &[Ptr], flags: u32) -> Option<ContextMenu> {
         // pfc::list_base_const_t<metadb_handle_ptr>: vtable [get_count, get_item_ex], no destructor slot
         #[repr(C)]
         struct List {
@@ -371,8 +378,21 @@ impl ContextMenu {
         static VT: ListVt = ListVt { count, item };
         let m = get(&CONTEXTMENU_MANAGER)?;
         let list = List { vtbl: &VT, items: handles.as_ptr(), n: handles.len() };
-        unsafe { svc!(m, 3, (*const List, u32) -> (), &list, 1) }; // init_context(data, show shortcuts)
+        unsafe { svc!(m, 3, (*const List, u32) -> (), &list, flags) }; // init_context(data, flags)
         Some(ContextMenu(m))
+    }
+    /// The command at `path` (labels, e.g. ["Playback Statistics", "Rating", "5"]) exists; `run` also executes it.
+    pub fn run_path(&self, path: &[&str], run: bool) -> bool {
+        unsafe {
+            let n = find_node(svc!(self.0, 5, () -> *mut c_void), path); // get_root
+            if n.is_null() {
+                return false;
+            }
+            if run {
+                crate::win::with_host_dpi(|| node_fn::<unsafe extern "system" fn(*mut c_void)>(n, 6)(n)); // execute
+            }
+            true
+        }
     }
     /// Appends the items to `hmenu`; command ids are `base` + the node's id.
     pub fn fill(&self, hmenu: *mut c_void, base: u32) {
@@ -392,6 +412,34 @@ impl ContextMenu {
 unsafe fn node_fn<F: Copy>(n: *mut c_void, slot: usize) -> F {
     let table = *(n as *const *const usize);
     std::mem::transmute_copy(&*table.add(slot))
+}
+
+/// The command node reached from popup `parent` by the labels in `path`; null when there is none.
+/// A label is also looked for inside other submenus: the user can regroup the context menu.
+unsafe fn find_node(parent: *mut c_void, path: &[&str]) -> *mut c_void {
+    type U32 = unsafe extern "system" fn(*mut c_void) -> u32;
+    if parent.is_null() || path.is_empty() || node_fn::<U32>(parent, 0)(parent) != 0 {
+        return std::ptr::null_mut();
+    }
+    let count = node_fn::<unsafe extern "system" fn(*mut c_void) -> usize>(parent, 2)(parent);
+    for i in 0..count {
+        let c = node_fn::<unsafe extern "system" fn(*mut c_void, usize) -> *mut c_void>(parent, 3)(parent, i);
+        let kind = if c.is_null() { 2 } else { node_fn::<U32>(c, 0)(c) };
+        if kind == 2 {
+            continue;
+        }
+        let named = cstr(node_fn::<unsafe extern "system" fn(*mut c_void) -> *const c_char>(c, 1)(c)).eq_ignore_ascii_case(path[0]);
+        let found = match (named, kind, path.len()) {
+            (true, 1, 1) => c,
+            (true, 0, 2..) => find_node(c, &path[1..]),
+            (false, 0, _) => find_node(c, path),
+            _ => std::ptr::null_mut(),
+        };
+        if !found.is_null() {
+            return found;
+        }
+    }
+    std::ptr::null_mut()
 }
 
 /// SDK contextmenu_manager::win32_build_menu: 0 popup, 1 command, 2 separator.
@@ -1039,6 +1087,12 @@ impl Playlists {
     pub fn queue_add(&self, pl: usize, item: usize) {
         unsafe { svc!(self.0, 45, (usize, usize) -> (), pl, item) }
     }
+    /// Slot 46: queue_add_item(metadb_handle_ptr by value): the callee releases the reference added here.
+    pub fn queue_add_handle(&self, h: &Ptr) {
+        let mut tmp = h.clone();
+        unsafe { svc!(self.0, 46, (*mut *mut Service) -> (), &mut tmp.0) };
+        std::mem::forget(tmp);
+    }
     pub fn queue_count(&self) -> usize {
         unsafe { svc!(self.0, 47, () -> usize) }
     }
@@ -1084,6 +1138,57 @@ pub fn library_preferences() {
     if let Some(lib) = get(&LIBRARY_MANAGER) {
         crate::win::with_host_dpi(|| unsafe { svc!(lib, 14, () -> ()) });
     }
+}
+
+/// Opens foobar2000's Media Library Search window on `query` (library_manager.h:154-156, slot 3: show).
+pub fn library_search_show(query: &str) {
+    if let (Some(ui), Ok(q)) = (get(&LIBRARY_SEARCH_UI), std::ffi::CString::new(query)) {
+        crate::win::with_host_dpi(|| unsafe { svc!(ui, 3, (*const c_char) -> (), q.as_ptr()) });
+    }
+}
+
+/// Lower-case names of the title-format fields components add (metadb_display_field_provider.h:21-32,
+/// slots 3 get_field_count, 4 get_field_name): foo_playcount brings play_count, rating, added, last_played.
+pub fn display_fields() -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(api) = api() else { return out };
+    let api = api as *const Api as *mut Api;
+    let mut s = PfcStr::new();
+    unsafe {
+        let v = &*(*api).vtbl;
+        let cls = (v.find_class)(api, &DISPLAY_FIELD_PROVIDER);
+        for i in 0..(v.get_count)(api, cls) {
+            let mut p = Ptr::null();
+            if !(v.create)(api, &mut p.0, cls, i) || p.is_null() {
+                continue;
+            }
+            for f in 0..svc!(p, 3, () -> u32) {
+                s.clear();
+                svc!(p, 4, (u32, *mut c_void) -> (), f, s.ptr());
+                out.push(s.as_str().to_ascii_lowercase());
+            }
+        }
+    }
+    out
+}
+
+// ---------- autoplaylists (autoplaylist.h:104-119) ----------
+
+/// Which of the first `n` playlists are autoplaylists (slot 4: is_client_present).
+pub fn autoplaylists(n: usize) -> Vec<bool> {
+    let m = get(&AUTOPLAYLIST_MANAGER);
+    (0..n).map(|pl| m.as_ref().is_some_and(|m| unsafe { svc!(m, 4, (usize) -> bool, pl) })).collect()
+}
+
+/// Slot 7: add_client_simple(query, sort, playlist, flags); flag 1 keeps the playlist sorted.
+/// # Safety
+/// The core THROWS a C++ exception on a query it cannot parse and on a playlist that is already locked,
+/// and an exception that reaches a Rust frame ends the process (docs/MIMARI.md R4). Call it only with a
+/// query that crate::smart::check accepted and a playlist created just before.
+pub unsafe fn autoplaylist_add(query: &str, sort: &str, pl: usize) -> bool {
+    let (Some(m), Ok(q), Ok(s)) = (get(&AUTOPLAYLIST_MANAGER), std::ffi::CString::new(query), std::ffi::CString::new(sort)) else { return false };
+    svc!(m, 7, (*const c_char, *const c_char, usize, u32) -> (), q.as_ptr(), s.as_ptr(), pl, !sort.is_empty() as u32);
+    true
 }
 
 // ---------- visualisation: spectrum ----------

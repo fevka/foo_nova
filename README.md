@@ -18,6 +18,17 @@ repaints only what changed.
 - **Playlists:** tabs, multi-select (Ctrl / Shift), drag-and-drop from Explorer, Delete, undo / redo,
   rename (F2), search, right-click menu.
 - **Library:** album wall built from the media library (or from all playlists), large grid / small grid / list.
+  Tabs browse it by **Albums / Artists / Genres / Years / Folders**: a list with album and track counts that
+  opens the group's albums (Backspace or the breadcrumb goes back). Albums sort by artist, album, year or
+  date added. Click selects, arrows / Page / Home / End move, Enter or a double-click opens; right-click an
+  album, a track or a whole group for **Play**, **Play next** (queue) and **Add to playlist**.
+- **Ratings and statistics:** with foo_playcount installed, a five-star column in the playlist and under the
+  now-playing text (hover previews, click sets, click the same star again clears) and two more Library tabs,
+  **Most played** and **Recently added** (top 100). Without it a `RATING` tag is shown read-only.
+- **Smart playlists:** playlist "+" menu > *New smart playlist…* takes a name and a foobar2000 query
+  (`%rating% GREATER 3`, `genre HAS rock AND %date% GREATER 1999 SORT BY %album%`) and creates a real
+  foobar2000 autoplaylist, marked ✦ in the playlist selector. Nova creates it only from queries it can verify
+  itself; anything else is handed to foobar2000's own search window, which has "Create autoplaylist".
 - **Visualisations:** stereo spectrum, spectrogram, peak / RMS meters, oscilloscope; spectrum style bars /
   thin / LED / peaks.
 - **Window modes:** full window, always-on-top mini player, TV mode (F11).
