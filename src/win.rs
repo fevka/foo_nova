@@ -139,6 +139,7 @@ extern "system" {
     pub fn UpdateWindow(h: HWND) -> BOOL;
     pub fn ValidateRect(h: HWND, r: *const RECT) -> BOOL;
     pub fn SetThreadDpiAwarenessContext(ctx: isize) -> isize;
+    pub fn GetThreadDpiAwarenessContext() -> isize;
 }
 pub type WinEventProc = unsafe extern "system" fn(*mut c_void, u32, HWND, i32, i32, u32, u32);
 pub const WS_EX_TOPMOST: u32 = 0x8;
@@ -152,6 +153,25 @@ pub const DPI_PER_MONITOR_V2: isize = -4;
 
 /// Creates windows as per-monitor-v2 DPI aware whatever context the host left on the thread,
 /// so DIP layout, render target and mouse coordinates all use the same real DPI.
+/// foobar2000's own DPI context for its thread, read before Nova creates any window.
+pub static HOST_DPI: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// Runs foobar2000 code that opens its own dialogs (Equalizer, Preferences, Properties...) in
+/// foobar2000's DPI context: called from Nova's per-monitor windows they would inherit
+/// per-monitor awareness they do not handle, and stay at the first monitor's size.
+pub fn with_host_dpi<R>(f: impl FnOnce() -> R) -> R {
+    let host = HOST_DPI.load(std::sync::atomic::Ordering::Relaxed);
+    if host == 0 {
+        return f();
+    }
+    let old = unsafe { SetThreadDpiAwarenessContext(host) };
+    let r = f();
+    if old != 0 {
+        unsafe { SetThreadDpiAwarenessContext(old) };
+    }
+    r
+}
+
 pub fn with_pmv2<R>(f: impl FnOnce() -> R) -> R {
     let old = unsafe { SetThreadDpiAwarenessContext(DPI_PER_MONITOR_V2) };
     let r = f();

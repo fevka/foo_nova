@@ -245,7 +245,7 @@ pub fn run_main_command(cmd: &Guid) -> bool {
         }
         // mainmenu_commands slot 10: execute(index, service_ptr_t callback by value)
         let mut cb: *mut Service = std::ptr::null_mut();
-        svc!(cmds, 10, (u32, *mut *mut Service) -> (), index, &mut cb);
+        crate::win::with_host_dpi(|| svc!(cmds, 10, (u32, *mut *mut Service) -> (), index, &mut cb));
     }
     true
 }
@@ -263,7 +263,7 @@ impl MenuGroup {
     }
     pub fn execute(&self, id: u32) -> bool {
         let mut cb: *mut Service = std::ptr::null_mut();
-        unsafe { svc!(self.0, 5, (u32, *mut *mut Service) -> bool, id, &mut cb) }
+        crate::win::with_host_dpi(|| unsafe { svc!(self.0, 5, (u32, *mut *mut Service) -> bool, id, &mut cb) })
     }
 }
 
@@ -343,7 +343,7 @@ impl ContextMenu {
         unsafe {
             let n = svc!(self.0, 6, (u32) -> *mut c_void, id); // find_by_id
             if !n.is_null() {
-                node_fn::<unsafe extern "system" fn(*mut c_void)>(n, 6)(n); // execute
+                crate::win::with_host_dpi(|| node_fn::<unsafe extern "system" fn(*mut c_void)>(n, 6)(n)); // execute
             }
         }
     }
@@ -865,7 +865,7 @@ pub fn library_items() -> Vec<Ptr> {
 
 pub fn library_preferences() {
     if let Some(lib) = get(&LIBRARY_MANAGER) {
-        unsafe { svc!(lib, 14, () -> ()) };
+        crate::win::with_host_dpi(|| unsafe { svc!(lib, 14, () -> ()) });
     }
 }
 

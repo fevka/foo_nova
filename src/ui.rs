@@ -739,6 +739,7 @@ static TITLE: [u16; 11] = wide("foobar2000");
 
 unsafe extern "system" fn ui_init(_: *mut Service, hook: usize) -> HWND {
     HOOK.store(hook, Ordering::Release);
+    crate::win::HOST_DPI.store(crate::win::GetThreadDpiAwarenessContext(), Ordering::Relaxed);
     let inst = GetModuleHandleW(std::ptr::null());
     let wc = WNDCLASSEXW {
         cbSize: size_of::<WNDCLASSEXW>() as u32,
