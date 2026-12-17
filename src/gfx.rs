@@ -387,17 +387,20 @@ impl Gfx {
         };
     }
 
-    /// Filled polygon (icons). Geometry is cheap to build for a handful of points.
-    pub fn poly(&self, pts: &[(f32, f32)], c: Color) {
+    /// Closed path geometry through `pts`.
+    fn path(&self, pts: &[(f32, f32)]) -> Option<Com> {
+        if pts.len() < 2 {
+            return None;
+        }
         unsafe {
             let mut g = null_mut();
             if vcall!(self.d2d, 10, (*mut *mut c_void) -> HRESULT, &mut g) < 0 {
-                return;
+                return None;
             }
             let g = Com(g);
             let mut s = null_mut();
             if vcall!(g, 17, (*mut *mut c_void) -> HRESULT, &mut s) < 0 {
-                return;
+                return None;
             }
             let s = Com(s);
             vcall!(s, 5, (Pt, u32) -> (), Pt { x: pts[0].0, y: pts[0].1 }, 0);
@@ -406,8 +409,21 @@ impl Gfx {
             }
             vcall!(s, 8, (u32) -> (), 1);
             vcall!(s, 9, () -> HRESULT);
+            Some(g)
+        }
+    }
+    /// Filled polygon (icons, visualizer shapes).
+    pub fn poly(&self, pts: &[(f32, f32)], c: Color) {
+        if let Some(g) = self.path(pts) {
             let b = self.brush(c);
-            vcall!(self.rt(), 23, (*mut c_void, *mut c_void, *mut c_void) -> (), g.raw(), b, null_mut());
+            unsafe { vcall!(self.rt(), 23, (*mut c_void, *mut c_void, *mut c_void) -> (), g.raw(), b, null_mut()) }; // FillGeometry
+        }
+    }
+    /// Closed outline in one draw call: much cheaper than one line() per segment.
+    pub fn poly_stroke(&self, pts: &[(f32, f32)], c: Color, w: f32) {
+        if let Some(g) = self.path(pts) {
+            let b = self.brush(c);
+            unsafe { vcall!(self.rt(), 22, (*mut c_void, *mut c_void, f32, *mut c_void) -> (), g.raw(), b, w, null_mut()) }; // DrawGeometry
         }
     }
 

@@ -10,7 +10,9 @@ use crate::lang::tr;
 pub const BANDS: usize = 64;
 const GRAM_W: usize = 240;
 const SCOPE_N: usize = 384;
-pub const MODES: [&str; 4] = ["Spectrum", "Spectrogram", "Meters", "Scope"];
+pub const MODES: [&str; 5] = ["Spectrum", "Spectrogram", "Meters", "Scope", "Nova"];
+/// Echo rings the Nova mode keeps (one every 3 frames: ~1.3 s of trail).
+const RINGS: usize = 13;
 /// Auto-gain never lifts a frame quieter than this: silence stays flat instead of filling the bars.
 pub const SILENCE_DB: f32 = -100.0;
 
@@ -48,6 +50,14 @@ pub struct Vis {
     hold_age: [u32; 2],
     gram: Vec<u8>, // GRAM_W x BANDS BGRA, newest column on the right
     scope: [Vec<f32>; 2],
+    // Nova mode: past spectra drifting outward, beat sparks, slow spin
+    rings: std::collections::VecDeque<[f32; BANDS]>,
+    sparks: Vec<[f32; 5]>, // x, y, vx, vy, life; in orb radii from the centre
+    spin: f32,
+    bass: f32,
+    bass_avg: f32,
+    seed: u32,
+    tick: u32,
 }
 
 impl Default for Vis {
@@ -62,6 +72,13 @@ impl Default for Vis {
             hold_age: [0; 2],
             gram: vec![0; GRAM_W * BANDS * 4],
             scope: [vec![0.0; SCOPE_N], vec![0.0; SCOPE_N]],
+            rings: Default::default(),
+            sparks: Vec::new(),
+            spin: 0.0,
+            bass: 0.0,
+            bass_avg: 0.0,
+            seed: 0x9E37_79B9,
+            tick: 0,
         }
     }
 }
@@ -94,6 +111,43 @@ mod tests {
 }
 
 impl Vis {
+    /// Advances the Nova mode one frame from the smoothed spectrum.
+    fn nova_step(&mut self) {
+        self.tick = self.tick.wrapping_add(1);
+        let mono: [f32; BANDS] = std::array::from_fn(|b| (self.spec[0][b] + self.spec[1][b]) * 0.5);
+        let bass = mono[..6].iter().sum::<f32>() / 6.0;
+        let level = mono.iter().sum::<f32>() / BANDS as f32;
+        self.spin += 0.003 + level * 0.018;
+        if self.tick % 3 == 0 {
+            self.rings.push_front(mono);
+            self.rings.truncate(RINGS);
+        }
+        // a kick well above the running bass level throws a burst of sparks
+        if bass > 0.45 && bass > self.bass_avg * 1.18 && self.sparks.len() < 150 {
+            for _ in 0..16 {
+                let ang = self.rand() * std::f32::consts::TAU;
+                let speed = 0.035 + self.rand() * 0.06;
+                self.sparks.push([ang.cos() * 1.05, ang.sin() * 1.05, ang.cos() * speed, ang.sin() * speed, 1.0]);
+            }
+        }
+        self.bass_avg += (bass - self.bass_avg) * 0.08;
+        self.bass += (bass - self.bass) * 0.5;
+        for s in &mut self.sparks {
+            s[0] += s[2];
+            s[1] += s[3];
+            s[2] *= 0.985;
+            s[3] *= 0.985;
+            s[4] -= 0.016;
+        }
+        self.sparks.retain(|s| s[4] > 0.0);
+    }
+    fn rand(&mut self) -> f32 {
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 17;
+        self.seed ^= self.seed << 5;
+        (self.seed >> 8) as f32 / (1u32 << 24) as f32
+    }
+
     pub fn clear(&mut self) {
         let mode = self.mode;
         *self = Vis { mode, ..Vis::default() };
@@ -116,7 +170,7 @@ impl App {
     /// One segment of the mode switch; the four sit side by side in one frame.
     pub fn vis_chip(&self, i: u32) -> Rect {
         let m = self.main();
-        Rect::xywh(m.r - 24.0 - (4 - i) as f32 * 104.0, m.t + 13.0, 104.0, 26.0)
+        Rect::xywh(m.r - 24.0 - (MODES.len() as u32 - i) as f32 * 100.0, m.t + 13.0, 100.0, 26.0)
     }
 
     pub fn update_visual(&mut self) {
@@ -127,7 +181,7 @@ impl App {
         let (bg, acc) = (self.theme.bg, self.accent);
         let v = &mut self.vis;
         match v.mode {
-            0 | 1 => {
+            0 | 1 | 4 => {
                 let Some((d, ch, sr)) = sp.raw(1024, 0.0) else { return };
                 let n = d.len() / ch;
                 let mut db = [[0.0f32; BANDS]; 2];
@@ -145,6 +199,9 @@ impl App {
                     for b in 0..BANDS {
                         v.spec[c][b] = bar_step(v.spec[c][b], bar_level(db[c][b], v.db_ref));
                     }
+                }
+                if v.mode == 4 {
+                    v.nova_step();
                 }
                 if v.mode == 1 {
                     let stride = GRAM_W * 4;
@@ -203,9 +260,9 @@ impl App {
         let m = self.main();
         if dirty.intersects(&Rect::new(m.l, m.t, m.r, m.t + 48.0)) {
             self.g.text(tr("Visualizer"), Rect::new(m.l + 24.0, m.t + 8.0, m.l + 240.0, m.t + 44.0), 18.0, crate::draw::BOLD, Align::Left, t.text);
-            let (f, l) = (self.vis_chip(0), self.vis_chip(3));
+            let (f, l) = (self.vis_chip(0), self.vis_chip(MODES.len() as u32 - 1));
             self.g.round(Rect::new(f.l - 3.0, f.t - 3.0, l.r + 3.0, l.b + 3.0), 7.0, t.panel);
-            for i in 0..4u32 {
+            for i in 0..MODES.len() as u32 {
                 let r = self.vis_chip(i);
                 let on = self.vis.mode == i;
                 if on {
@@ -272,6 +329,7 @@ impl App {
                 }
                 self.g.text(tr("dB · bar: RMS · line: peak · marker: peak hold"), Rect::new(x0, ty + 26.0, x0 + w, ty + 44.0), 11.5, crate::draw::NORMAL, Align::Left, t.faint);
             }
+            4 => self.nova_vis(r),
             _ => {
                 let half = r.h() / 2.0;
                 for c in 0..2 {
@@ -288,6 +346,57 @@ impl App {
                     self.g.text(if c == 0 { "L" } else { "R" }, Rect::xywh(r.l, cy - half / 2.0, 20.0, 18.0), 11.0, crate::draw::SEMIBOLD, Align::Left, t.faint);
                 }
             }
+        }
+    }
+
+    /// Nova: the spectrum as a mirrored ring round a pulsing orb; older rings drift outward and fade
+    /// into the second colour, kicks throw sparks. Every ring is one path: about 20 draw calls a frame.
+    fn nova_vis(&mut self, r: Rect) {
+        use std::f32::consts::{FRAC_PI_2, TAU};
+        let a = self.accent;
+        let v = &self.vis;
+        let c2 = Color { r: a.b, g: a.r, b: a.g, a: 1.0 }; // accent with its hue turned
+        let white = Color::hex(0xFFFFFF);
+        let (cx, cy) = (r.cx(), r.cy());
+        let base = r.w().min(r.h()) * 0.15;
+        let pulse = 1.0 + v.bass * 0.3;
+        // kaleidoscope: six sectors, each mirrored, 16 points a sector (every 4th band)
+        const SECT: usize = 16;
+        let ring = |bands: &[f32; BANDS], r0: f32, amp: f32, rot: f32| -> Vec<(f32, f32)> {
+            (0..SECT * 6)
+                .map(|i| {
+                    let (sec, k) = (i / SECT, i % SECT);
+                    let b = if sec % 2 == 0 { k } else { SECT - 1 - k } * (BANDS / SECT);
+                    let ang = rot + i as f32 / (SECT * 6) as f32 * TAU - FRAC_PI_2;
+                    let rr = r0 + bands[b] * amp;
+                    (cx + ang.cos() * rr, cy + ang.sin() * rr)
+                })
+                .collect()
+        };
+        for k in 0..4 {
+            self.g.circle(cx, cy, base * (2.4 - k as f32 * 0.45) * pulse, a.alpha(0.03 + k as f32 * 0.012));
+        }
+        for (age, bands) in v.rings.iter().enumerate().rev() {
+            let f = age as f32 / RINGS as f32;
+            let scale = 1.0 + f * 1.7;
+            let col = a.mix(c2, f).alpha((1.0 - f) * (1.0 - f) * 0.6);
+            let pts = ring(bands, base * scale, base * 0.8 * (1.0 - f * 0.4), v.spin - f * 0.9);
+            self.g.poly_stroke(&pts, col, 1.0 + (1.0 - f) * 1.2);
+        }
+        let now: [f32; BANDS] = std::array::from_fn(|b| (v.spec[0][b] + v.spec[1][b]) * 0.5);
+        // a second, counter-rotating ring of the upper bands in the turned colour
+        let high: [f32; BANDS] = std::array::from_fn(|b| now[(b / 2 + BANDS / 2).min(BANDS - 1)]);
+        let inner = ring(&high, base * 0.72 * pulse, base * 0.7, -v.spin * 1.6);
+        self.g.poly_stroke(&inner, c2.mix(white, 0.2).alpha(0.75), 1.4);
+        let pts = ring(&now, base * pulse, base * 1.05, v.spin);
+        self.g.poly(&pts, a.alpha(0.16));
+        self.g.poly_stroke(&pts, a.mix(white, 0.25), 2.2);
+        self.g.circle(cx, cy, base * 0.62 * pulse, c2.alpha(0.22));
+        self.g.circle(cx, cy, base * 0.44 * pulse, a.alpha(0.9));
+        self.g.circle(cx, cy, base * 0.2 * pulse, white.alpha(0.85));
+        for s in &v.sparks {
+            let life = s[4];
+            self.g.circle(cx + s[0] * base, cy + s[1] * base, 1.0 + 2.2 * life, a.mix(c2, 1.0 - life).mix(white, life * 0.3).alpha(life));
         }
     }
 }

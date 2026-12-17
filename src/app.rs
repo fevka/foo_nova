@@ -1233,7 +1233,7 @@ impl App {
             }
         }
         if self.view == View::Visual {
-            if let Some(i) = (0..4).find(|&i| self.vis_chip(i).contains(x, y)) {
+            if let Some(i) = (0..crate::vis::MODES.len() as u32).find(|&i| self.vis_chip(i).contains(x, y)) {
                 return Hit::VisMode(i);
             }
         }
@@ -1933,7 +1933,7 @@ impl App {
                     }
                 }
                 Some(("lib_mode", v)) => self.lib_mode = v.parse().unwrap_or(0).min(2),
-                Some(("vis_mode", v)) => self.vis.mode = v.parse().unwrap_or(0).min(3),
+                Some(("vis_mode", v)) => self.vis.mode = v.parse().unwrap_or(0).min(crate::vis::MODES.len() as u32 - 1),
                 Some(("web_on", v)) => self.web_on = v == "1",
                 Some(("spectrum", v)) => self.show_spectrum = v == "1",
                 Some(("theme", v)) => self.theme_name = crate::theme::canonical(v).to_string(),
