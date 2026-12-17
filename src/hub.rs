@@ -196,7 +196,11 @@ impl Hub {
     }
 
     /// Moves and sizes the window to the current animated size, centred on its monitor's top edge.
+    /// Physical pixels whatever thread calls it (foobar2000 callbacks run system-DPI aware).
     unsafe fn place(&mut self) {
+        crate::win::with_pmv2(|| self.place_pm())
+    }
+    unsafe fn place_pm(&mut self) {
         let s = self.s();
         let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         GetMonitorInfoW(MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST), &mut mi);
@@ -562,9 +566,11 @@ impl App {
                 let cls = String::from_utf16_lossy(&cls[..n]);
                 if !matches!(cls.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd") {
                     let mut r = RECT::default();
-                    GetWindowRect(fg, &mut r);
                     let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-                    GetMonitorInfoW(MonitorFromWindow(hub.hwnd, MONITOR_DEFAULTTONEAREST), &mut mi);
+                    crate::win::with_pmv2(|| {
+                        GetWindowRect(fg, &mut r);
+                        GetMonitorInfoW(MonitorFromWindow(hub.hwnd, MONITOR_DEFAULTTONEAREST), &mut mi)
+                    });
                     let m = mi.rcMonitor;
                     full = r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom;
                 }

@@ -114,25 +114,31 @@ impl Settings {
             };
             RegisterClassExW(&wc);
         }
-        let s = GetDpiForWindow(owner).max(96) as f32 / 96.0;
         let mut r = RECT::default();
         GetWindowRect(owner, &mut r);
-        let (w, h) = ((W * s) as i32, (H * s) as i32);
         let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         GetMonitorInfoW(MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST), &mut mi);
         let wa = mi.rcWork;
-        let x = ((r.left + r.right) / 2 - w / 2).clamp(wa.left, (wa.right - w).max(wa.left));
-        let y = ((r.top + r.bottom) / 2 - h / 2).clamp(wa.top, (wa.bottom - h).max(wa.top));
         let title = utf16(&format!("Nova · {}\0", tr("Settings")));
         const STYLE: u32 = 0x00C0_0000 /*WS_CAPTION*/ | 0x0008_0000 /*WS_SYSMENU*/ | 0x0002_0000 /*WS_MINIMIZEBOX*/;
-        let hwnd = CreateWindowExW(0, CLASS.as_ptr(), title.as_ptr(), STYLE, x, y, w, h, owner, null_mut(), inst, null_mut());
+        // created small on the owner's monitor, then sized by its own DPI there: the owner's DPI
+        // can differ (another monitor), and mixing the two left the content in one corner
+        let (cx, cy) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+        let hwnd = CreateWindowExW(0, CLASS.as_ptr(), title.as_ptr(), STYLE, cx, cy, 100, 100, owner, null_mut(), inst, null_mut());
         if hwnd.is_null() {
             return None;
         }
+        let s = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
+        let (w, h) = ((W * s) as i32, (H * s) as i32);
         // client area of exactly W x H DIPs
+        let mut wr = RECT::default();
         let mut cr = RECT::default();
+        GetWindowRect(hwnd, &mut wr);
         GetClientRect(hwnd, &mut cr);
-        SetWindowPos(hwnd, null_mut(), x, y, w + (w - cr.right), h + (h - cr.bottom), SWP_NOZORDER | SWP_NOACTIVATE);
+        let (w, h) = (w + (wr.right - wr.left) - cr.right, h + (wr.bottom - wr.top) - cr.bottom);
+        let x = (cx - w / 2).clamp(wa.left, (wa.right - w).max(wa.left));
+        let y = (cy - h / 2).clamp(wa.top, (wa.bottom - h).max(wa.top));
+        SetWindowPos(hwnd, null_mut(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
         let mut g = Gfx::new()?;
         g.dpi = GetDpiForWindow(hwnd).max(96) as f32;
         Some(Settings { hwnd, g, section: 0, hot: None, items: Vec::new(), themes: crate::theme::all(), langs: crate::lang::choices() })

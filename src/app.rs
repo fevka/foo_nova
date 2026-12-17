@@ -2063,7 +2063,9 @@ impl App {
             if IsIconic(self.hwnd) != 0 {
                 return String::new();
             }
-            GetWindowRect(self.hwnd, &mut r);
+            // physical pixels, as the window is created: foobar2000 also saves from its own,
+            // system-DPI thread (on exit), where Windows would hand back scaled coordinates
+            crate::win::with_pmv2(|| GetWindowRect(self.hwnd, &mut r));
             format!("window={},{},{},{},{}\n", r.left, r.top, r.right - r.left, r.bottom - r.top, (IsZoomed(self.hwnd) != 0) as u8)
         }
     }

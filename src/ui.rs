@@ -753,16 +753,21 @@ unsafe extern "system" fn ui_init(_: *mut Service, hook: usize) -> HWND {
     RegisterClassExW(&wc);
     let saved = App::saved_window();
     let (x, y, w, hh) = saved.map_or((CW_USEDEFAULT, CW_USEDEFAULT, 1280, 800), |s| (s.0, s.1, s.2, s.3));
-    let h = CreateWindowExW(
-        0, CLASS.as_ptr(), TITLE.as_ptr(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-        x, y, w, hh, std::ptr::null_mut(), std::ptr::null_mut(), inst, std::ptr::null_mut(),
-    );
+    // per-monitor DPI: foobar2000 leaves the thread system-aware, which pins the window to the
+    // primary monitor's scale and has Windows stretch it (blurred, wrong size) on any other monitor
+    let h = crate::win::with_pmv2(|| {
+        CreateWindowExW(
+            0, CLASS.as_ptr(), TITLE.as_ptr(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            x, y, w, hh, std::ptr::null_mut(), std::ptr::null_mut(), inst, std::ptr::null_mut(),
+        )
+    });
     WND.store(h, Ordering::Release);
     SetWindowPos(h, std::ptr::null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED); // apply WM_NCCALCSIZE
+    crate::win::with_pmv2(|| fit_to_monitor(h));
     if let Some(mut g) = Gfx::new() {
         g.dpi = GetDpiForWindow(h).max(96) as f32;
         let mut app = App::new(h, g);
-        app.create_edit();
+        crate::win::with_pmv2(|| app.create_edit());
         let mut rc = RECT::default();
         GetClientRect(h, &mut rc);
         app.on_resize(rc.right as u32, rc.bottom as u32);
@@ -789,6 +794,24 @@ unsafe extern "system" fn ui_init(_: *mut Service, hook: usize) -> HWND {
     fb::register_callbacks();
     ShowWindow(h, if saved.is_some_and(|s| s.4) { SW_MAXIMIZE } else { SW_SHOW });
     h
+}
+/// Keeps the window inside the work area of the monitor it is (mostly) on: the saved rect can
+/// come from a monitor that is gone, another resolution, or an older build that saved scaled
+/// coordinates.
+unsafe fn fit_to_monitor(h: HWND) {
+    let mut r = RECT::default();
+    GetWindowRect(h, &mut r);
+    let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    if GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut mi) == 0 {
+        return;
+    }
+    let wa = mi.rcWork;
+    let (w, hh) = ((r.right - r.left).min(wa.right - wa.left), (r.bottom - r.top).min(wa.bottom - wa.top));
+    let x = r.left.clamp(wa.left, wa.right - w);
+    let y = r.top.clamp(wa.top, wa.bottom - hh);
+    if (x, y, w, hh) != (r.left, r.top, r.right - r.left, r.bottom - r.top) {
+        SetWindowPos(h, std::ptr::null_mut(), x, y, w, hh, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
 }
 unsafe extern "system" fn ui_shutdown(_: *mut Service) {
     crate::web::stop();
