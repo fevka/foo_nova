@@ -403,6 +403,7 @@ pub struct App {
     pub rename: Option<(usize, HWND, String)>, // playlist being renamed, its inline edit, the name it had
     pub np_dir: String,       // folder for nowplaying.json; empty = off
     pub np_file_last: String, // last written content, to skip identical writes
+    pub svc: crate::services::Svc, // scrobbling, update check, crash notice
 }
 
 pub const SPEC_BARS: usize = 40;
@@ -502,7 +503,9 @@ impl App {
             rename: None,
             np_dir: String::new(),
             np_file_last: String::new(),
+            svc: Default::default(),
         };
+        a.svc.defaults = crate::backup::public_cfg(&a.config_text()); // nothing loaded yet: these are the defaults
         a.load_config();
         crate::lang::set(&a.lang);
         a.set_theme(&a.theme_name.clone());
@@ -717,6 +720,7 @@ impl App {
         }
         self.hub_events(flags);
         self.np_file_update();
+        self.scrobble_events(flags);
     }
 
     fn no_stream_tag(&mut self) -> bool {
@@ -2590,6 +2594,10 @@ impl App {
     }
     fn load_config(&mut self) {
         let Some(text) = Self::cfg_path().and_then(|p| std::fs::read_to_string(p).ok()) else { return };
+        self.apply_config(&text);
+    }
+    /// Applies nova.cfg text over the current values (keys it does not hold stay as they are).
+    pub fn apply_config(&mut self, text: &str) {
         for line in text.lines() {
             match line.split_once('=') {
                 Some(("dark", v)) => self.dark = v == "1",
@@ -2627,6 +2635,7 @@ impl App {
                 Some(("req_cooldown", v)) => self.req_cooldown_s = v.parse().unwrap_or(120).clamp(5, 3600),
                 Some(("np_json", v)) => self.np_dir = v.to_string(),
                 Some(("time_left", v)) => self.time_left = v == "1",
+                Some((k, v)) => self.svc.load(k, v),
                 _ => {}
             }
         }
@@ -2640,8 +2649,14 @@ impl App {
     }
     pub fn save_config(&self) {
         if let Some(p) = Self::cfg_path() {
-            let s = format!(
-                "dark={}\nview={}\nspectrum={}\ntheme={}\nweb_lan={}\nweb_key={}\nweb_port={}\nrequests={}\nsafe_mode={}\nnp_format={}\nhub={}\nhub_pop={}\nhub_fullscreen_hide={}\nhub_style={}\nhub_size={}\nhub_top={}\nhub_layer={}\nhub_mode={}\nhub_align={}\nclose_min={}\noverlay={}\nlang={}\nlib_mode={}\nvis_mode={}\nweb_on={}\nreq_cooldown={}\nnp_json={}\nlyrics_online={}\ntime_left={}\n{}",
+            let _ = crate::npfile::write_atomic(&p, self.config_text().as_bytes()); // a crash mid-write keeps the old cfg
+        }
+    }
+    /// The whole nova.cfg as text.
+    pub fn config_text(&self) -> String {
+        {
+            format!(
+                "dark={}\nview={}\nspectrum={}\ntheme={}\nweb_lan={}\nweb_key={}\nweb_port={}\nrequests={}\nsafe_mode={}\nnp_format={}\nhub={}\nhub_pop={}\nhub_fullscreen_hide={}\nhub_style={}\nhub_size={}\nhub_top={}\nhub_layer={}\nhub_mode={}\nhub_align={}\nclose_min={}\noverlay={}\nlang={}\nlib_mode={}\nvis_mode={}\nweb_on={}\nreq_cooldown={}\nnp_json={}\nlyrics_online={}\ntime_left={}\n{}{}",
                 self.dark as u8,
                 match self.view {
                     View::Library => "library",
@@ -2675,9 +2690,9 @@ impl App {
                 self.np_dir,
                 self.lyrics_online as u8,
                 self.time_left as u8,
+                self.svc.save(),
                 self.window_cfg()
-            );
-            let _ = crate::npfile::write_atomic(&p, s.as_bytes()); // a crash mid-write keeps the old cfg
+            )
         }
     }
     fn window_cfg(&self) -> String {

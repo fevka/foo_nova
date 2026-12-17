@@ -23,7 +23,7 @@ const RETRY_MS: u32 = 15;
 static REGISTERED: AtomicBool = AtomicBool::new(false);
 static CLASS: [u16; 13] = wide("NovaSettings");
 
-pub const SECTIONS: [&str; 8] = ["Appearance", "Themes", "Designer", "Hub", "Streamer kit", "Overlay", "Stream Deck", "About"];
+pub const SECTIONS: [&str; 9] = ["Appearance", "Themes", "Designer", "Hub", "Streamer kit", "Overlay", "Stream Deck", "Services", "About"];
 /// Designer colour slots, in the order of ui::id::DESIGN_COLOR0..
 pub const COLOR_SLOTS: [&str; 7] = ["Background", "Panels", "Lines", "Text", "Secondary", "Faint", "Accent"];
 
@@ -80,6 +80,8 @@ pub enum Key {
     OvTime,
     AccentCover,
     WebOn,
+    Scrobble,
+    UpdateCheck,
 }
 
 pub struct Settings {
@@ -216,6 +218,8 @@ impl App {
             Key::OvTime => self.ov.time,
             Key::AccentCover => self.theme.accent.is_none(),
             Key::WebOn => self.web_on,
+            Key::Scrobble => self.svc.lb_on,
+            Key::UpdateCheck => self.svc.update_on,
         }
     }
 
@@ -243,7 +247,7 @@ impl App {
     }
 
     fn settings_paint(&mut self) {
-        const ALL_KEYS: [Key; 16] = [Key::WebOn, Key::Spectrum, Key::LyricsOnline, Key::Hub, Key::HubPop, Key::HubCloseMin, Key::HubFullscreen, Key::Lan, Key::Requests, Key::Safe, Key::NpFile, Key::OvCover, Key::OvProgress, Key::OvAlbum, Key::OvTime, Key::AccentCover];
+        const ALL_KEYS: [Key; 18] = [Key::Scrobble, Key::UpdateCheck, Key::WebOn, Key::Spectrum, Key::LyricsOnline, Key::Hub, Key::HubPop, Key::HubCloseMin, Key::HubFullscreen, Key::Lan, Key::Requests, Key::Safe, Key::NpFile, Key::OvCover, Key::OvProgress, Key::OvAlbum, Key::OvTime, Key::AccentCover];
         const ALL_PICKS: [Pick; 17] = [Pick::DCorners, Pick::DBars, Pick::LibMode, Pick::HubStyle, Pick::HubSize, Pick::HubPos, Pick::HubLayer, Pick::HubMode, Pick::HubAlign, Pick::OvStyle, Pick::OvPos, Pick::OvHide, Pick::OvScale, Pick::DStyle, Pick::DGlow, Pick::DBg, Pick::DDim];
         let t = self.theme();
         let a = self.accent;
@@ -259,6 +263,7 @@ impl App {
         let image = self.theme_image.clone();
         let port = crate::web::port();
         let corners = self.theme.corners;
+        let (has_token, new_version, crash) = (!self.svc.lb_token.is_empty(), crate::update::available(), self.svc.crash_pending);
         let Some(st) = self.settings.as_mut() else { return };
         let lan_ip = if st.section == 6 && on(Key::Lan) { *st.lan_ip.get_or_insert_with(crate::web::lan_ip) } else { None };
         st.g.corners = corners;
@@ -598,6 +603,42 @@ impl App {
                 );
                 button!(Rect::xywh(x0, H - 52.0, 220.0, 32.0), "Open remote in browser", Act::Cmd(crate::ui::id::OPEN_REMOTE));
             }
+            7 => {
+                switch!(Key::Scrobble, "Scrobble to ListenBrainz", tr("Sends the artist, title, album and length of what you play to listenbrainz.org. Off: nothing is sent."));
+                label!("ListenBrainz token", if has_token { tr("Saved. It is never shown and is left out of backups.") } else { tr("Not set. Copy your user token from listenbrainz.org/settings, then paste it here.") });
+                next!();
+                y += 10.0;
+                button!(Rect::xywh(x0, y, 230.0, 32.0), "Paste token from clipboard", Act::Cmd(crate::services::id::LB_PASTE));
+                if has_token {
+                    button!(Rect::xywh(x0 + 240.0, y, 150.0, 32.0), "Remove token", Act::Cmd(crate::services::id::LB_CLEAR));
+                }
+                y += 42.0;
+                let up_desc = match &new_version {
+                    Some(v) => tr("Update available: {v}").replace("{v}", v),
+                    None => tr("Once a day at start-up Nova asks GitHub for the newest release. Nothing is downloaded or installed.").to_string(),
+                };
+                switch!(Key::UpdateCheck, "Check for updates", up_desc);
+                if new_version.is_some() {
+                    y += 10.0;
+                    button!(Rect::xywh(x0, y, 230.0, 32.0), "Open release page", Act::Cmd(crate::services::id::UPDATE_PAGE));
+                    y += 32.0;
+                }
+                y += 20.0;
+                group!("BACKUP");
+                let bw = (x1 - x0 - 20.0) / 3.0;
+                button!(Rect::xywh(x0, y, bw, 32.0), "Export settings…", Act::Cmd(crate::services::id::EXPORT));
+                button!(Rect::xywh(x0 + bw + 10.0, y, bw, 32.0), "Import settings…", Act::Cmd(crate::services::id::IMPORT));
+                button!(Rect::xywh(x0 + (bw + 10.0) * 2.0, y, bw, 32.0), "Reset to defaults", Act::Cmd(crate::services::id::RESET));
+                y += 52.0;
+                if crash {
+                    group!("CRASH REPORT");
+                    g.text(tr("Nova recovered from a crash"), Rect::new(x0, y, x1, y + 18.0), 12.5, SEMIBOLD, Align::Left, t.text);
+                    y += 28.0;
+                    button!(Rect::xywh(x0, y, bw, 32.0), "Open log", Act::Cmd(crate::services::id::CRASH_OPEN));
+                    button!(Rect::xywh(x0 + bw + 10.0, y, bw, 32.0), "Copy report", Act::Cmd(crate::services::id::CRASH_COPY));
+                    button!(Rect::xywh(x0 + (bw + 10.0) * 2.0, y, bw, 32.0), "Dismiss", Act::Cmd(crate::services::id::CRASH_DISMISS));
+                }
+            }
             _ => {
                 g.text(&format!("Nova {}", crate::VERSION), Rect::new(x0, y, x1, y + 24.0), 16.0, SEMIBOLD, Align::Left, t.text);
                 y += 30.0;
@@ -729,6 +770,14 @@ impl App {
                     } else {
                         crate::web::stop();
                     }
+                }
+                Key::Scrobble => {
+                    self.svc.lb_on = !self.svc.lb_on;
+                    self.scrobble_configure();
+                }
+                Key::UpdateCheck => {
+                    self.svc.update_on = !self.svc.update_on;
+                    self.update_check();
                 }
                 Key::AccentCover => {
                     self.theme.accent = if self.theme.accent.is_some() { None } else { Some(self.accent) };

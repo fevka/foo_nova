@@ -62,14 +62,14 @@ fn pick_color(slot: usize) {
 }
 
 /// Runs an open or save file dialog; returns the chosen path.
-fn file_dialog(owner: HWND, save: bool, filter: &str, dir: Option<&std::path::Path>, name: &str) -> Option<String> {
+pub(crate) fn file_dialog(owner: HWND, save: bool, filter: &str, dir: Option<&std::path::Path>, name: &str, ext: &str) -> Option<String> {
     let filter = utf16(filter);
     let mut buf = [0u16; 520];
     for (i, c) in name.encode_utf16().take(260).enumerate() {
         buf[i] = c;
     }
     let dir = dir.map(|d| utf16(&format!("{}\0", d.display())));
-    let ext = utf16("ini\0");
+    let ext = utf16(&format!("{ext}\0"));
     let mut ofn = OPENFILENAMEW {
         lStructSize: size_of::<OPENFILENAMEW>() as u32,
         hwndOwner: owner,
@@ -93,7 +93,7 @@ fn file_dialog(owner: HWND, save: bool, filter: &str, dir: Option<&std::path::Pa
 fn pick_image() {
     let Some(owner) = with_app(|a| a.settings_hwnd()) else { return };
     let filter = format!("{} (*.jpg, *.png)\0*.jpg;*.jpeg;*.png;*.bmp\0\0", tr("Pictures"));
-    let Some(path) = file_dialog(owner, false, &filter, crate::theme::user_dir().as_deref(), "") else { return };
+    let Some(path) = file_dialog(owner, false, &filter, crate::theme::user_dir().as_deref(), "", "") else { return };
     with_app(|a| {
         a.theme_image = Some(format!("file:{path}"));
         a.design_applied();
@@ -105,7 +105,7 @@ fn save() {
     let Some(dir) = crate::theme::user_dir() else { return };
     let _ = std::fs::create_dir_all(&dir);
     let filter = format!("{}\0*.ini\0\0", tr("Nova theme (*.ini)"));
-    let Some(path) = file_dialog(owner, true, &filter, Some(&dir), tr("My theme")) else { return };
+    let Some(path) = file_dialog(owner, true, &filter, Some(&dir), tr("My theme"), "ini") else { return };
     let path = std::path::PathBuf::from(path);
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let Some((theme, image)) = with_app(|a| (a.theme, a.theme_image.clone())) else { return };

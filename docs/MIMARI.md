@@ -103,55 +103,77 @@ Her satır başlıkla karşılaştırıldı ve hepsi tutuyor. `audio_chunk` (11 
 
 Durum: **var**, **kısmi** ya da **yok**.
 
+Bu tablo 2026-12-17'de, v0.1.6 koduna (ve `feat-services` dalına) göre yeniden yazıldı. Bölüm 3-5 ilk raporun (2026-12-16) planıdır; oradaki G1, G2, G4, G5, G10 ve R1, R5 bu arada yapıldı, bu tablo güncel durumu gösterir.
+
 | Yetenek | Durum | Not |
 |---|---|---|
-| Çal/duraklat/dur/ileri/geri/rastgele | var | `fb::Playback` |
-| Ses, sessiz | kısmi | Sessiz = -100 dB. Sesi açınca **0 dB'ye** sıçrar (önceki seviye kaybolur, ani yüksek ses). Çekirdekte `volume_mute_toggle` (yuva 15) var ama kullanılmıyor. |
+| Çal/duraklat/dur/ileri/geri/rastgele | var | `fb::Playback`. Farenin geri/ileri düğmeleri de önceki/sonraki parça. |
+| Ses, sessiz | kısmi | Masaüstünde sessiz önceki seviyeyi saklar (`toggle_mute`, `pre_mute`). Web API'de `isMuted:false` hâlâ 0 dB'ye sıçratır (`api.rs`). |
 | Sarma (seek) | var | Seekbar, ←/→ tuşları ±5 sn |
-| "Bu parçadan sonra dur" | yok | Yuva 9/10 (playback_control.h:54-56) |
-| Çalma sırası (repeat/shuffle) | var | Menü + API |
-| Playlist oluşturma | var | "+" sekmesi (`create`, yuva 9) |
-| Playlist **silme** | yok | `remove_playlists` yuva 8 (playlist.h:107) |
-| Playlist yeniden adlandırma | yok | Yuva 22 (playlist.h:150) |
-| Playlist sekmelerini sıralama | yok | `reorder` yuva 10 (playlist.h:116) |
-| Silinen listeyi geri alma (geri dönüşüm kutusu) | yok | playlist_manager_v3 recycler, yuva 65-70 (playlist.h:526-531, doğrulanmadı) |
+| "Bu parçadan sonra dur" | var | Çalma sırası düğmesinin açılır listesinde (`stop_after_current`, yuva 9/10) |
+| Çalma sırası (repeat/shuffle) | var | Alt çubuktaki açılır liste + API |
+| Playlist oluşturma | var | "+" sekmesi, sekme sağ tık menüsü, "+" düğmesi menüsü |
+| Playlist silme | var | Sekme sağ tık > Listeyi sil (dolu listede onay sorar), `plman.rs` |
+| Playlist yeniden adlandırma | var | F2 ya da sağ tık; sekmenin üstünde satır içi EDIT |
+| Playlist çoğaltma | var | Sekme sağ tık > Çoğalt |
+| Playlist sekmelerini sıralama | kısmi | Sağ tık > Yukarı/Aşağı taşı. Sekme sürükleme yok. |
+| Silinen listeyi geri alma (geri dönüşüm kutusu) | yok | playlist_manager_v3 recycler (doğrulanmadı) |
 | Parça silme | var | Del tuşu + sağ tık "Listeden kaldır" |
-| Parça taşıma / sürükleyerek sıralama | yok | `playlist_reorder_items` yuva 15 (playlist.h:130) |
-| Kopyala/kes/yapıştır | kısmi | Yalnızca ana menüdeki "Düzen" komutlarıyla. Nova'nın kendi kısayolları yok. |
-| Geri al / yinele | kısmi | Ana menü > Düzen ile. Kendi düğmesi/kısayolu yok. Yuva 23-27 (playlist.h:154-164). |
-| Listeyi sıralama | kısmi | Ana menü > Düzen > Sırala ile. Doğrudan `playlist_sort_by_format` (yuva 30) yok. |
-| Otomatik/akıllı listeler | yok | `autoplaylist_manager::add_client_simple` (autoplaylist.h, yuva 7). C++ istisnası atar, bkz. Risk R4. |
-| Kütüphane görünümü | kısmi | Yalnızca albüm ızgarası. Değişiklik geri çağrısı yok: liste yalnızca görünüme geçince ve öğe sayısı değişince yenilenir. Sanatçı, tür ve klasör görünümleri yok. |
-| Kuyruk (queue) görüntüleme | yok | `/api/playqueue` her zaman `[]` döner. `queue_get_contents` yuva 48. |
-| Kuyruğa ekleme | kısmi | Web ve `!sr` üzerinden var. Masaüstü arayüzünde yok. |
-| Kuyruktan çıkarma/temizleme | yok | `queue_remove_mask` yuva 44 |
-| Özellikler / etiket düzenleme | yok | foobar bağlam menüsü yok, bu yüzden "Properties" açılamıyor |
-| Bağlam menüsü (sağ tık) | kısmi | Yalnızca 3 öğelik kendi menüsü var: Oynat, Klasörü aç, Kaldır. foobar'ın `contextmenu_manager`'ı hiç kullanılmıyor. |
-| Ana menü | var | Dosya, Düzen, Görünüm, Çalma, Kütüphane, Yardım (`mainmenu_manager`) |
-| Arama | kısmi | Etkin listeyi filtreler ve albümleri filtreler. foobar'ın sorgu sözdizimi (`%genre% IS rock`) yok. `library_search_ui` kullanılmıyor. |
-| ReplayGain | kısmi | Yalnızca ana menü > Çalma üzerinden. Tarama bağlam menüsünde olduğu için yok. |
-| DSP / çıkış cihazı seçimi | yok | `output_manager_v2::listDevices`/`setCoreConfigDevice` yuva 7/6 (output.h:491-492, doğrulanmadı) |
-| Klavye kısayolları (foobar'ın) | doğrulanmadı | Nova kendi tuşlarını işliyor (Space, Del, Ctrl+A/F, F11). foobar'ın yerel kısayolları için `keyboard_shortcut_manager_v2::process_keydown_simple` (yuva 6) çağrılmıyor. Çekirdeğin hook'u bunları işliyor olabilir. |
-| Ayar penceresi | yok | Ayarlar menülerde dağınık. `np_format` ve `web_port` yalnızca nova.cfg elle düzenlenerek değişir. foobar Tercihler'e erişim de yok (`ui_control::show_preferences`, yuva 8, ui.h:119). |
-| Skin / tema | kısmi | 6 yerleşik tema + .ini renk temaları. Resim, düzen, yazı tipi, köşe yuvarlaklığı ve düğme stili yok. Tema seçimi her seferinde diskten okunuyor. |
+| Parça taşıma / sürükleyerek sıralama | var | Seçili satırlar sürüklenir (`Drag::Rows`, `move_selected`, `reorder_order`) |
+| Kopyala/kes/yapıştır | var | Ctrl+C/X/V. Çekirdekte Düzen komutu yoksa Nova kendi listesini tutar (yalnızca Nova içinde yapışır). |
+| Geri al / yinele | var | Ctrl+Z / Ctrl+Y ve sekme menüsü (`undo_backup` her değişiklikten önce) |
+| Listeyi sıralama | var | Sekme sağ tık > Sırala: 6 desen (`playlist_sort_by_format`) |
+| Otomatik/akıllı listeler | yok | `autoplaylist_manager` C++ istisnası atar, bkz. Risk R4 |
+| Kütüphane görünümü | kısmi | Albüm duvarı (büyük ızgara / küçük ızgara / liste) ve albüm sayfası. `library_callback` ile kendiliğinden yenilenir (500 ms toplu). Sanatçı, tür ve klasör görünümleri yok. |
+| Kuyruk (queue) görüntüleme | kısmi | Listede kuyruktaki satırlar sıra numarasıyla işaretlenir. Ayrı kuyruk paneli yok; `/api/playqueue` hâlâ `[]` döner. |
+| Kuyruğa ekleme | var | Q tuşu, orta tık, sağ tık > Sıraya ekle, web ve `!sr` |
+| Kuyruktan çıkarma/temizleme | kısmi | Q (aç/kapa) ve sağ tık > Sıradan çıkar. "Tümünü temizle" yok. |
+| Özellikler / etiket düzenleme | var | foobar'ın bağlam menüsü üzerinden (Properties) |
+| Bağlam menüsü (sağ tık) | var | Nova'nın öğeleri + foobar'ın `contextmenu_manager` menüsü (liste satırları, kütüphane albümleri ve parçaları) |
+| Ana menü | var | ☰: Nova alt menüsü + Dosya, Düzen, Görünüm, Çalma, Kütüphane, Yardım (`mainmenu_manager`) |
+| "+" düğmesi | var | Dosya / klasör / konum ekle, liste yükle / kaydet, yeni liste |
+| Arama | kısmi | Etkin listeyi ve albümleri filtreler; yazarak bulma (type-to-find). foobar'ın sorgu sözdizimi (`%genre% IS rock`) yok. |
+| ReplayGain | var | Bağlam menüsü (tarama) + ana menü > Çalma |
+| Çıkış cihazı seçimi | var | Alt çubuktaki düğme, açılır liste (`output_manager_v2` yuva 4/6/7) |
+| DSP / ekolayzer | kısmi | Ekolayzer düğmesi foobar'ın kendi Equalizer penceresini açar; DSP zinciri ana menü > Çalma üzerinden. |
+| Klavye kısayolları (foobar'ın) | var | `keyboard_shortcut_manager_v2::process_keydown_simple`. Liste gezinme tuşları ve Ctrl+F Nova'da kalır. |
+| İpuçları (tooltip) | var | Simge düğmelerinde, gecikmeli (`TIMER_TIP`) |
+| Ayar penceresi | var | `settings.rs`, 9 bölüm: Görünüm, Temalar, Tasarım, Hub, Yayıncı kiti, Overlay, Stream Deck, Servisler, Hakkında. `np_format` ve `web_port` hâlâ yalnızca nova.cfg'de. |
+| Skin / tema | kısmi | 9 yerleşik tema, canlı tasarımcı (renkler, düz/cam/siber stil, köşeler, ışıltı, arka plan resmi ya da bulanık kapak), .ini temalar. Düzen önayarları (kokpit vb.) ve yazı tipi seçimi yok. |
 | Mini oynatıcı | var | 440×148, hep üstte, boş yerinden sürüklenir |
 | TV modu | var | F11 |
-| **Hub (ekran üstü bar)** | yok | Kullanıcının isteği. Bkz. G5. |
-| Bildirimler (parça değişti) | yok | |
-| Çoklu monitör / DPI | var | `WM_DPICHANGED` ile monitör başına DPI. Mini oynatıcı pencerenin bulunduğu monitöre yerleşir. |
-| Erişilebilirlik | kısmi | Yüksek kontrast teması var. UI Automation/ekran okuyucu desteği yok, çünkü her şey D2D ile çiziliyor. Klavyeyle gezinme sınırlı. |
-| Koyu mod (foobar diyalogları) | yok | `user_interface_v2/v3` ve `ui_config_manager` uygulanmıyor. Tercihler ve Özellikler diyalogları açık renk kalabilir (doğrulanmadı). |
-| Explorer'dan sürükle-bırak | var | `/add` komut satırı ile |
-| Şarkı sözü | var | Yerel .lrc ve etiket. Senkron. |
-| Spektrum | var | 40 bant, yalnızca çalarken |
+| Hub (ekran kenarı şeridi) | var | `hub.rs`: Ada / Kompakt / Kontrol, alt ya da üst kenar, 4 stil, 3 boyut, katman seçimi, tam ekranda gizlenir |
+| Bildirimler (parça değişti) | kısmi | Hub parça değişince birkaç saniye açılır. Windows bildirimi yok. |
+| Çoklu monitör / DPI | var | `WM_DPICHANGED` ile monitör başına DPI; pencere kayıtlı konumda, çalışma alanına sığdırılır |
+| Erişilebilirlik | kısmi | Yüksek kontrast teması var. UI Automation/ekran okuyucu desteği yok. Klavyeyle gezinme liste ile sınırlı. |
+| Koyu mod (foobar diyalogları) | kısmi | Açılır menüler temaya uyar (`menus_follow_theme`). `user_interface_v2/v3` ve `ui_config_manager` yok: Tercihler ve Özellikler açık renk kalabilir (doğrulanmadı). |
+| Diller | var | İngilizce (kaynak) + Türkçe yerleşik, `.lang` dosyalarıyla başka diller (`lang.rs`) |
+| Explorer'dan sürükle-bırak | var | Bırakılan satırın önüne ekler (`fb::add_locations`); eski çekirdekte `/add` komut satırı |
+| Şarkı sözü | var | Yerel .lrc, etiket, `profile\lyrics`; eksikler LRCLIB'den indirilir (anahtarı var, `lyrics.rs`). Senkron. |
+| Görselleştirme | var | Alt çubukta spektrum (4 stil) + Görsel sekmesi: spektrum, spektrogram, tepe/RMS, osiloskop (`vis.rs`). Yalnızca çalarken. |
 | Kapak | kısmi | Yalnızca FLAC, ID3v2 ve MP4 gömülü kapakları ile klasör resimleri. APE/WavPack/Ogg/Opus gömülü kapakları ve akış kapakları çekirdek API'si kullanılmadığı için yok. |
-| Çökme güvenliği | kısmi | `panic=abort` + `nova-panic.log`. Bkz. R1-R4. |
-| Yayıncı: OBS overlay | var | `/overlay?style=card\|bar\|minimal\|vinyl`, SSE |
+| Çökme güvenliği | kısmi | `panic=abort` + `nova-panic.log`; nova.cfg geçici dosya + yeniden adlandırma ile yazılır. Bkz. R2-R4. |
+| Çökme bildirimi | var | Açılışta `nova-panic.log` son onaylanandan yeniyse: üst çubukta bir satır, ☰ > Nova menüsünde ve Ayarlar > Servisler'de "Günlüğü aç / Raporu kopyala / Yoksay". Otomatik gönderim yok (`services.rs`). |
+| Scrobbling (ListenBrainz) | var | Varsayılan kapalı. Parça başında `playing_now`, süresinin yarısı ya da 4 dk dinlenince (parça ≥ 30 sn) parça bitince `single`. Gönderilemeyenler `profile\nova\scrobble-queue.txt` içinde bekler (en çok 200), sonraki parçada ve açılışta yeniden denenir (`scrobble.rs`). |
+| Scrobbling (Last.fm) | yok | API anahtarı + gizli anahtar, MD5 imzası ve tarayıcıda yetkilendirme akışı ister. Paylaşılan gizli anahtar DLL'e gömülemez; kullanıcının kendi anahtarıyla yapılabilir ama hesap olmadan sınanamadığı için eklenmedi. |
+| Ayar yedeği / geri yükleme / sıfırlama | var | Ayarlar > Servisler > Yedek. Tek dosya (`.novabackup`, biçimi `backup.rs` başında): nova.cfg + temalar + dil dosyaları. Web anahtarı, ListenBrainz anahtarı ve pencere konumu dışarı çıkmaz. |
+| Güncelleme denetimi | var | Varsayılan kapalı. Günde en çok bir kez, açılışta, arka planda GitHub `releases/latest`. Yeni sürüm varsa ☰ > Nova menüsünde ve Servisler sayfasında bir satır; hiçbir şey indirilmez (`update.rs`). |
+| Yayıncı: OBS overlay | var | `/overlay`, 5 stil (kart, bant, minimal, vinil, cam), ayarlardan canlı değişir, SSE |
 | Yayıncı: nowplaying.txt + cover.jpg | var | `profile\nova\stream` |
-| Yayıncı: `nowplaying.json` (F:\NowPlaying biçimi) | yok | Bkz. G8 |
-| Yayıncı: !song / !sr | var | Bekleme süresi 120 sn, kuyruk sınırı 20 |
+| Yayıncı: `nowplaying.json` (F:\NowPlaying biçimi) | var | Anahtarı var; arka plan iş parçacığında, atomik yazım (`npfile.rs`) |
+| Yayıncı: !song / !sr | var | Bekleme süresi ayarlanır (30 sn - 5 dk), kuyruk sınırı 20 |
 | Yayın güvenli mod | var | NOSTREAM etiketli parçaları atlar |
 | Telefon kumandası | var | `/remote`, PWA manifest, LAN anahtarı |
+| Stream Deck (Beefweb API) | var | Web sunucusu varsayılan kapalı; açılınca Beefweb uyumlu uçlar (aşağıdaki tablo) |
+
+### Servisler (ağ ve yedek): mimari notu
+
+- `net.rs`: tek bir `request(method, host, path, headers, body)` fonksiyonu (WinHTTP, sistem proxy'si ve sertifikaları). Bloklar; yalnızca arka plan iş parçacıklarından çağrılır. `lyrics.rs` de bunu kullanır.
+- `scrobble.rs`: "nova-scrobble" iş parçacığı ilk işte başlar, kanal üzerinde uyur (zamanlayıcı yok). Dinleme süresi olaylardan (yeni parça, duraklat, dur) duvar saatiyle hesaplanır; pencere simge durumundayken de doğrudur. Kapanışta bekleyen dinleme kuyruk dosyasına ana iş parçacığında yazılır.
+- `update.rs`: "nova-update" iş parçacığı günde en çok bir kez, tek istek. Sonuç bir `Mutex<String>` içinde durur; menü açılırken okunur, pencereye mesaj gönderilmez.
+- `backup.rs`: kendi arşiv biçimi; geri yüklemede adlar beyaz listeden geçer (`nova.cfg`, `nova/themes/*`, `nova/lang/*.lang`). Geri yükleme ve sıfırlama `App::apply_config(varsayılanlar)` + `apply_config(yedek)` ile yeniden başlatmadan uygulanır; varsayılan metin `App::new` içinde, ayar dosyası okunmadan önce `config_text()` ile alınır.
+- `services.rs`: nova.cfg anahtarları (`scrobble_lb`, `lb_token`, `update_check`, `update_day`, `update_new`, `crash_ack`), komut kimlikleri (900-911), ☰ menüsü satırları ve çökme bildirimi.
+- Her ağ servisi varsayılan kapalıdır ve Ayarlar'da anahtarı vardır: LRCLIB sözleri (tek istisna: varsayılan açık), ListenBrainz, GitHub güncelleme denetimi.
 
 ### Beefweb uçları: Stream Deck eklentilerinin çağırdıkları
 

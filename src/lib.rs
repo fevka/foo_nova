@@ -31,9 +31,14 @@ impl Guid {
 }
 
 mod api;
+mod backup;
 mod designer;
 mod lang;
 mod lyrics;
+mod net;
+mod scrobble;
+mod services;
+mod update;
 mod hub;
 mod plman;
 mod npfile;

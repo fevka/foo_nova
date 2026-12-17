@@ -32,6 +32,8 @@ repaints only what changed.
   - Chat bot song requests (`!sr`) with cooldown, stream-safe mode (skips tracks tagged `NOSTREAM`),
     optional `nowplaying.json` for file-based overlays.
 - **Languages:** English (source) and Turkish built in; add more with a `.lang` file.
+- **Services** (each off until you switch it on): scrobbling to ListenBrainz, a daily update check,
+  settings backup / restore / reset, and a notice with the log after a crash.
 
 ## Screenshots
 
@@ -104,6 +106,7 @@ Uninstall: remove Nova on the Components page and choose another interface modul
 - **Streamer kit:** network access, song requests, stream-safe mode, `nowplaying.json`, copy buttons.
 - **Overlay:** style, corner, shown fields, auto-hide, size.
 - **Stream Deck:** web server on/off and connection status.
+- **Services:** ListenBrainz scrobbling and token, update check, settings backup, crash report.
 
 Each visual option is picked from a small drawing of what it changes:
 
@@ -138,6 +141,41 @@ Beefweb-compatible: `/api/player`, `/api/player/play|pause|pause/toggle|stop|nex
 `/nova/search`, `/overlay`, `/remote`.
 
 By default only this computer can connect. Requests from other web pages are refused; network access needs the key.
+
+## Services and privacy
+
+Nova talks to the internet only for the services below. Each has a switch, runs on a background thread and
+sends nothing beyond what is listed. Everything else (web server, overlay, remote) stays on your computer
+or your own network.
+
+| Service | Default | Switch | What is sent, and where |
+|---|---|---|---|
+| Lyrics download | on | Settings > Appearance > Download lyrics | Artist and title of a track that has no lyrics, to `lrclib.net`. |
+| Scrobbling | off | Settings > Services > Scrobble to ListenBrainz | Artist, title, album and length of the track, the time it started and your token, to `api.listenbrainz.org`. |
+| Update check | off | Settings > Services > Check for updates | One request a day at start-up to `api.github.com` for Nova's newest release tag. No data about you or your music. |
+
+**Scrobbling (ListenBrainz).** Copy your user token from <https://listenbrainz.org/settings/>, then
+**Settings > Services > Paste token from clipboard** and switch scrobbling on. The token is kept in `nova.cfg` and never shown.
+Nova sends *now playing* when a track starts and one listen when it ends, if you heard half of it or
+4 minutes (tracks under 30 seconds and radio streams never count). Listens that could not be sent wait in
+`profile\nova\scrobble-queue.txt` (at most 200) and go out with the next track or the next start.
+Last.fm is not supported: it needs an API key with a shared secret, which cannot be kept safe inside a
+component, and a browser sign-in flow.
+
+**Update check.** When a newer release exists, the ☰ > Nova menu and the Services page show
+*Update available: vX*; clicking it opens the release page. Nova never downloads or installs anything.
+
+**Backup.** *Export settings…* writes one `.novabackup` file with `nova.cfg`, your themes (with their
+pictures) and your language files. *Import settings…* restores it after a confirmation, without a restart;
+themes and languages with the same name are overwritten. *Reset to defaults* returns every setting to
+its default and keeps your theme and language files. The web access key, the ListenBrainz token and the
+window position are never exported, and importing or resetting keeps the ones you have.
+The file is plain: a line `NOVA-BACKUP 1`, then for each file a line `file <bytes> <name>` followed by
+exactly that many bytes and a line break, then `end`.
+
+**Crash report.** If Nova crashed, foobar2000's profile holds `nova-panic.log`. On the next start Nova says
+so in the top bar; **☰ > Nova > Nova recovered from a crash** (also on the Services page) offers *Open log*,
+*Copy report* and *Dismiss*. Nothing is uploaded: you decide whether to send the report.
 
 ## Themes
 
@@ -178,6 +216,8 @@ pick it in **Settings > Appearance > Language**.
 | `nova\themes\` | your themes (Ember is created as an example) |
 | `nova\lang\_template.lang` | translation template |
 | `nova\stream\` | stream files, only when that option is on |
+| `nova\scrobble-queue.txt` | listens not yet sent to ListenBrainz, only while scrobbling is on |
+| `nova-panic.log` | the reason of the last crash, if there was one |
 
 ## Building
 
@@ -191,7 +231,7 @@ powershell -File package.ps1   # builds and writes dist\foo_nova.fb2k-component
 Source map: `lib.rs` (component entry), `fb.rs` (foobar2000 services, hand-written vtables), `ui.rs`
 (user_interface, window procedure), `app.rs` (state and input), `draw.rs` / `gfx.rs` (Direct2D drawing),
 `vis.rs` (visualisations), `hub.rs`, `settings.rs`, `designer.rs`, `theme.rs`, `lang.rs`, `web.rs` / `api.rs`
-(HTTP server and API), `npfile.rs`. The architecture notes are in [docs/MIMARI.md](docs/MIMARI.md) (Turkish).
+(HTTP server and API), `npfile.rs`, `net.rs` (HTTPS), `scrobble.rs`, `update.rs`, `backup.rs`, `services.rs`. The architecture notes are in [docs/MIMARI.md](docs/MIMARI.md) (Turkish).
 
 The foobar2000 SDK was used only as a reference for the binary interface; none of it is part of this code.
 

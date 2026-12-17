@@ -32,6 +32,8 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
   - Sohbet botu şarkı istekleri (`!sr`) ve bekleme süresi, yayın güvenli mod (`NOSTREAM` etiketli parçaları
     atlar), dosya okuyan overlay'ler için isteğe bağlı `nowplaying.json`.
 - **Diller:** İngilizce (asıl dil) ve Türkçe içinde; başka diller `.lang` dosyasıyla eklenir.
+- **Servisler** (her biri sen açana kadar kapalı): ListenBrainz'e scrobble, günlük güncelleme denetimi,
+  ayar yedeği / geri yükleme / sıfırlama ve çökmeden sonra günlüğü gösteren bildirim.
 
 ## Ekran görüntüleri
 
@@ -105,6 +107,7 @@ Kaldırma: Components sayfasında Nova'yı kaldır ve başka bir arayüz modül�
 - **Yayıncı kiti:** ağdan erişim, şarkı istekleri, yayın güvenli mod, `nowplaying.json`, kopyalama düğmeleri.
 - **Overlay:** stil, köşe, gösterilen bilgiler, otomatik gizleme, boyut.
 - **Stream Deck:** web sunucusunu açma/kapama ve bağlantı durumu.
+- **Servisler:** ListenBrainz scrobble ve anahtarı, güncelleme denetimi, ayar yedeği, çökme raporu.
 
 Görsel ayarların her biri, neyi değiştirdiğini gösteren küçük bir çizimden seçilir (görüntülerdeki arayüz İngilizce):
 
@@ -140,6 +143,40 @@ Beefweb uyumlu: `/api/player`, `/api/player/play|pause|pause/toggle|stop|next|pr
 
 Varsayılan olarak yalnızca bu bilgisayar bağlanabilir. Başka web sayfalarından gelen istekler reddedilir;
 ağdan erişim anahtar ister.
+
+## Servisler ve gizlilik
+
+Nova internete yalnızca aşağıdaki servisler için çıkar. Her birinin anahtarı vardır, arka plan iş
+parçacığında çalışır ve listelenenden başka hiçbir şey göndermez. Geri kalan her şey (web sunucusu, overlay,
+kumanda) bilgisayarında ya da kendi ağında kalır.
+
+| Servis | Varsayılan | Anahtar | Ne, nereye gönderilir |
+|---|---|---|---|
+| Şarkı sözü indirme | açık | Ayarlar > Görünüm > Şarkı sözlerini indir | Sözü olmayan parçanın sanatçısı ve adı, `lrclib.net` adresine. |
+| Scrobble | kapalı | Ayarlar > Servisler > ListenBrainz'e scrobble et | Parçanın sanatçısı, adı, albümü, süresi, başladığı an ve anahtarın, `api.listenbrainz.org` adresine. |
+| Güncelleme denetimi | kapalı | Ayarlar > Servisler > Güncellemeleri denetle | Günde bir kez, açılışta `api.github.com` adresine Nova'nın en yeni sürüm etiketi sorulur. Sen ya da müziğin hakkında veri gitmez. |
+
+**Scrobble (ListenBrainz).** Kullanıcı anahtarını (token) <https://listenbrainz.org/settings/> sayfasından
+kopyala, **Ayarlar > Servisler > Anahtarı panodan yapıştır** de ve scrobble'ı aç. Anahtar `nova.cfg` içinde durur ve hiç gösterilmez.
+Nova parça başlayınca *şimdi çalıyor* bilgisini, parça bitince de (yarısını ya da 4 dakikasını dinlediysen)
+tek bir dinleme kaydı gönderir; 30 saniyeden kısa parçalar ve radyo yayınları sayılmaz. Gönderilemeyen
+kayıtlar `profile\nova\scrobble-queue.txt` dosyasında bekler (en çok 200) ve sonraki parçada ya da sonraki
+açılışta gider. Last.fm desteklenmiyor: paylaşılan bir gizli anahtarla API anahtarı ister (bu, bir bileşenin
+içinde güvenle saklanamaz) ve tarayıcıda oturum açma akışı gerektirir.
+
+**Güncelleme denetimi.** Daha yeni bir sürüm varsa ☰ > Nova menüsünde ve Servisler sayfasında
+*Güncelleme var: vX* görünür; tıklayınca sürüm sayfası açılır. Nova hiçbir şeyi kendiliğinden indirmez ya da kurmaz.
+
+**Yedek.** *Ayarları dışa aktar…* tek bir `.novabackup` dosyası yazar: `nova.cfg`, temaların (resimleriyle)
+ve dil dosyaların. *Ayarları içe aktar…* onay aldıktan sonra yeniden başlatmadan geri yükler; aynı adlı
+temaların ve dillerin üzerine yazılır. *Varsayılanlara dön* her ayarı varsayılanına çevirir, tema ve dil
+dosyalarına dokunmaz. Web erişim anahtarı, ListenBrainz anahtarı ve pencere konumu dışa aktarılmaz; içe
+aktarma ve sıfırlama sendekileri korur. Dosya biçimi basittir: `NOVA-BACKUP 1` satırı, her dosya için
+`file <bayt> <ad>` satırı ve ardından tam o kadar bayt ile bir satır sonu, en sonda `end`.
+
+**Çökme raporu.** Nova çökerse foobar2000 profilinde `nova-panic.log` kalır. Sonraki açılışta Nova bunu üst
+çubukta söyler; **☰ > Nova > Nova bir çökmeden sonra yeniden açıldı** (Servisler sayfasında da var)
+*Günlüğü aç*, *Raporu kopyala* ve *Yoksay* seçeneklerini sunar. Hiçbir şey kendiliğinden gönderilmez.
 
 ## Temalar
 
@@ -180,6 +217,8 @@ ve **Ayarlar > Görünüm > Dil**'den seç.
 | `nova\themes\` | temaların (örnek olarak Ember oluşturulur) |
 | `nova\lang\_template.lang` | çeviri şablonu |
 | `nova\stream\` | yayın dosyaları, yalnızca o seçenek açıksa |
+| `nova\scrobble-queue.txt` | ListenBrainz'e henüz gönderilmemiş dinlemeler, yalnızca scrobble açıkken |
+| `nova-panic.log` | varsa son çökmenin nedeni |
 
 ## Derleme
 
@@ -193,7 +232,7 @@ powershell -File package.ps1   # derler ve dist\foo_nova.fb2k-component dosyası
 Kaynak haritası: `lib.rs` (bileşen girişi), `fb.rs` (foobar2000 servisleri, elle yazılmış vtable'lar), `ui.rs`
 (user_interface, pencere işlemcisi), `app.rs` (durum ve girdi), `draw.rs` / `gfx.rs` (Direct2D çizimi),
 `vis.rs` (görselleştirmeler), `hub.rs`, `settings.rs`, `designer.rs`, `theme.rs`, `lang.rs`, `web.rs` / `api.rs`
-(HTTP sunucusu ve API), `npfile.rs`. Mimari notları: [docs/MIMARI.md](docs/MIMARI.md).
+(HTTP sunucusu ve API), `npfile.rs`, `net.rs` (HTTPS), `scrobble.rs`, `update.rs`, `backup.rs`, `services.rs`. Mimari notları: [docs/MIMARI.md](docs/MIMARI.md).
 
 foobar2000 SDK'sı yalnızca ikili arayüz için başvuru olarak kullanıldı; hiçbir parçası bu kodda yok.
 
