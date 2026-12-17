@@ -76,7 +76,10 @@ impl App {
                 self.g.line(x - 4.0, y, x - 1.0, y + 3.5, a, 1.8);
                 self.g.line(x - 1.0, y + 3.5, x + 5.0, y - 3.5, a, 1.8);
             }
-            self.g.text(label, Rect::new(r.l + 30.0, r.t, r.r - 10.0, r.b), 12.5, if on { SEMIBOLD } else { NORMAL }, Align::Left, if on { t.text } else { t.dim });
+            // "name\tcount": the count goes right, faint
+            let (main, side) = label.split_once('\t').unwrap_or((label.as_str(), ""));
+            self.g.text(main, Rect::new(r.l + 30.0, r.t, r.r - 60.0, r.b), 12.5, if on { SEMIBOLD } else { NORMAL }, Align::Left, if on { t.text } else { t.dim });
+            self.g.text(side, Rect::new(r.r - 60.0, r.t, r.r - 10.0, r.b), 11.5, NORMAL, Align::Right, t.faint);
         }
     }
 
@@ -492,34 +495,25 @@ impl App {
         let t = self.theme();
         let m = self.main();
         let a = self.accent;
-        let mut x = m.l + 16.0;
-        let names: Vec<String> = self.pl.tabs.iter().map(|(n, _)| n.clone()).collect();
+        // one selector with the current playlist's full name; the others are in its drop-down list
         self.pl.tabs.iter_mut().for_each(|t| t.1 = Rect::default());
-        // fit: shrink tabs to share the width; if even 84 DIP each is too much, show a window around the active one
-        let avail = (m.r - 230.0) - x - 36.0;
-        let widths: Vec<f32> = names.iter().map(|n| (self.g.measure(n, 13.0, SEMIBOLD, 400.0, false).0 + 28.0).min(220.0)).collect();
-        let total: f32 = widths.iter().map(|w| w + 6.0).sum();
-        let (cap, first, count) = if total <= avail {
-            (f32::MAX, 0, names.len())
-        } else {
-            let fit = ((avail / 90.0).floor() as usize).max(1).min(names.len());
-            let first = self.pl.playlist.saturating_sub(fit / 2).min(names.len() - fit);
-            (avail / fit as f32 - 6.0, first, fit)
-        };
-        for i in first..first + count {
-            let name = &names[i];
-            let w = widths[i].min(cap);
-            let r = Rect::xywh(x, m.t + 10.0, w, 30.0);
-            self.pl.tabs[i].1 = r;
-            let on = i == self.pl.playlist;
-            if on {
-                self.g.round(r, 9.0, a.alpha(0.2));
-            } else if self.hover == Hit::PlTab(i) {
-                self.g.round(r, 9.0, t.panel);
-            }
-            self.g.text(name, r.inset(12.0, 0.0), 13.0, if on { SEMIBOLD } else { NORMAL }, Align::Center, if on { t.text } else { t.dim });
-            x += w + 6.0;
+        let cur = self.pl.playlist;
+        let Some(name) = self.pl.tabs.get(cur).map(|t| t.0.clone()) else { return };
+        let max_w = (m.r - 280.0 - m.l - 16.0).max(160.0);
+        let w = (self.g.measure(&name, 14.0, SEMIBOLD, 2000.0, false).0 + 62.0).clamp(160.0, max_w);
+        let r = Rect::xywh(m.l + 16.0, m.t + 9.0, w, 32.0);
+        self.pl.tabs[cur].1 = r;
+        let open = self.pop.as_ref().is_some_and(|p| p.kind == crate::app::PopKind::Playlists);
+        self.g.round(r, 7.0, if open { a.alpha(0.2) } else if self.hover == Hit::PlTab(cur) { t.panel.mix(t.text, 0.06) } else { t.panel });
+        for k in 0..3 {
+            let y = r.cy() - 5.0 + k as f32 * 5.0;
+            self.g.line(r.l + 12.0, y, r.l + 24.0, y, if open { a } else { t.dim }, 1.5);
         }
+        self.g.text(&name, Rect::new(r.l + 34.0, r.t, r.r - 26.0, r.b), 14.0, SEMIBOLD, Align::Left, t.text);
+        let (vx, vy) = (r.r - 16.0, r.cy() + if open { 2.0 } else { -2.0 });
+        let d = if open { -4.0 } else { 4.0 };
+        self.g.line(vx - 5.0, vy, vx, vy + d, t.dim, 1.5);
+        self.g.line(vx, vy + d, vx + 5.0, vy, t.dim, 1.5);
         let nr = self.new_tab_rect();
         if self.hover == Hit::NewPl {
             self.g.round(nr, 9.0, t.panel);

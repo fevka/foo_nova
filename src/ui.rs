@@ -387,8 +387,8 @@ unsafe fn show_popup(h: HWND, p: Popup, scale: f32) {
                 (2, "Rename\tF2", true),
                 (3, "Duplicate", true),
                 (0, "", true),
-                (4, "Move left", i > 0),
-                (5, "Move right", i + 1 < n),
+                (4, "Move up", i > 0),
+                (5, "Move down", i + 1 < n),
                 (9, "Sort", count > 1),
                 (6, "Undo\tCtrl+Z", true),
                 (7, "Redo\tCtrl+Y", true),
@@ -429,6 +429,45 @@ unsafe fn show_popup(h: HWND, p: Popup, scale: f32) {
                 }
                 _ => {}
             });
+        }
+        Popup::LibMenu(x, y, ai, track) => {
+            let handles: Vec<fb::Ptr> = with_app(|a| {
+                a.lib.albums.get(ai).map_or(Vec::new(), |al| match track {
+                    Some(i) => al.tracks.get(i).map(|t| vec![t.1.clone()]).unwrap_or_default(),
+                    None => al.tracks.iter().map(|t| t.1.clone()).collect(),
+                })
+            })
+            .unwrap_or_default();
+            if handles.is_empty() {
+                return;
+            }
+            let m = CreatePopupMenu();
+            AppendMenuW(m, MF_STRING, 1, utf16(&format!("{}\0", crate::lang::tr("Play"))).as_ptr());
+            if track.is_none() {
+                AppendMenuW(m, MF_STRING, 2, utf16(&format!("{}\0", crate::lang::tr("Open album"))).as_ptr());
+            }
+            // foobar2000's track menu: Properties, Convert, File Operations (delete, move, rename)...
+            let ctx = fb::ContextMenu::for_tracks(&handles);
+            if let Some(c) = &ctx {
+                AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
+                c.fill(m, 1000);
+            }
+            let id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, 0, h, std::ptr::null());
+            DestroyMenu(m);
+            match id {
+                1 => {
+                    with_app(|a| a.play_album(ai, track.unwrap_or(0)));
+                }
+                2 => {
+                    with_app(|a| a.open_album(ai));
+                }
+                n if n >= 1000 => {
+                    if let Some(c) = &ctx {
+                        c.execute(n as u32 - 1000);
+                    }
+                }
+                _ => {}
+            }
         }
         Popup::RowMenu(x, y) => {
             let m = CreatePopupMenu();

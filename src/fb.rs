@@ -306,6 +306,35 @@ impl ContextMenu {
         unsafe { svc!(m, 4, (u32) -> (), 1 /*show shortcuts*/) }; // init_context_playlist
         Some(ContextMenu(m))
     }
+    /// The same menu for the given tracks (library albums, album page rows).
+    pub fn for_tracks(handles: &[Ptr]) -> Option<ContextMenu> {
+        // pfc::list_base_const_t<metadb_handle_ptr>: vtable [get_count, get_item_ex], no destructor slot
+        #[repr(C)]
+        struct List {
+            vtbl: *const ListVt,
+            items: *const Ptr,
+            n: usize,
+        }
+        #[repr(C)]
+        struct ListVt {
+            count: unsafe extern "system" fn(*const List) -> usize,
+            item: unsafe extern "system" fn(*const List, *mut *mut Service, usize),
+        }
+        unsafe extern "system" fn count(l: *const List) -> usize {
+            (*l).n
+        }
+        unsafe extern "system" fn item(l: *const List, out: *mut *mut Service, i: usize) {
+            let new = (*(*l).items.add(i)).clone(); // service_ptr_t assignment: add_ref the new, release the old
+            let old = std::ptr::replace(out, new.0);
+            std::mem::forget(new);
+            drop(Ptr(old));
+        }
+        static VT: ListVt = ListVt { count, item };
+        let m = get(&CONTEXTMENU_MANAGER)?;
+        let list = List { vtbl: &VT, items: handles.as_ptr(), n: handles.len() };
+        unsafe { svc!(m, 3, (*const List, u32) -> (), &list, 1) }; // init_context(data, show shortcuts)
+        Some(ContextMenu(m))
+    }
     /// Appends the items to `hmenu`; command ids are `base` + the node's id.
     pub fn fill(&self, hmenu: *mut c_void, base: u32) {
         unsafe { build_context(hmenu, svc!(self.0, 5, () -> *mut c_void), base) } // get_root

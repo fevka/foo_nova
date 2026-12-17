@@ -77,6 +77,7 @@ pub const POP_SEP: f32 = 9.0;
 pub enum PopKind {
     Order,
     Device,
+    Playlists,
 }
 
 pub struct Pop {
@@ -102,6 +103,8 @@ pub enum Popup {
     RowMenu(i32, i32),
     ThemeMenu(i32, i32),
     TabMenu(i32, i32, usize),
+    /// Library right-click: album index, and the track on the album page.
+    LibMenu(i32, i32, usize, Option<usize>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -981,7 +984,7 @@ impl App {
         Rect::xywh(l.l + 16.0, l.t + ALBUM_HEAD + i as f32 * ALBUM_ROW - self.lib.scroll, l.w() - 40.0, ALBUM_ROW - 2.0)
     }
     /// Double-click on an album opens its page: cover, details, Play and the track list.
-    fn open_album(&mut self, ai: usize) {
+    pub fn open_album(&mut self, ai: usize) {
         let Some(a) = self.lib.albums.get(ai) else { return };
         let tf = Script::compile("[%tracknumber%]\t%title%\t[%length%]");
         let mut s = PfcStr::new();
@@ -1079,7 +1082,7 @@ impl App {
             .collect();
         self.clamp_scroll();
     }
-    fn play_album(&mut self, i: usize, start: usize) {
+    pub fn play_album(&mut self, i: usize, start: usize) {
         let Some(pls) = &self.pls else { return };
         let Some(a) = self.lib.albums.get(i) else { return };
         let handles: Vec<Ptr> = a.tracks.iter().map(|(_, h)| h.clone()).collect();
@@ -1287,7 +1290,7 @@ impl App {
     }
     pub fn new_tab_rect(&self) -> Rect {
         // tabs that did not fit keep an empty rect
-        let x = self.pl.tabs.iter().rev().find(|(_, r)| r.w() > 0.0).map_or(self.main().l + 16.0, |(_, r)| r.r + 6.0);
+        let x = self.pl.tabs.iter().find(|(_, r)| r.w() > 0.0).map_or(self.main().l + 16.0, |(_, r)| r.r + 6.0);
         Rect::xywh(x, self.main().t + 10.0, 30.0, 30.0)
     }
     pub fn lib_setup_rect(&self) -> Rect {
@@ -1339,6 +1342,15 @@ impl App {
                 let sac = self.pb.as_ref().is_some_and(|p| p.stop_after_current());
                 items.push((crate::lang::tr("Stop after current").to_string(), sac));
             }
+            PopKind::Playlists => {
+                if let Some(p) = &self.pls {
+                    for i in 0..p.count() {
+                        items.push((format!("{}\t{}", p.name(i), p.item_count(i)), i == self.pl.playlist));
+                    }
+                }
+                items.push((String::new(), false));
+                items.push((format!("+  {}", crate::lang::tr("New playlist")), false));
+            }
             PopKind::Device => {
                 let (list, cur) = fb::output_devices();
                 for (i, (name, o, d)) in list.into_iter().enumerate() {
@@ -1350,11 +1362,18 @@ impl App {
         if items.is_empty() {
             return;
         }
-        let b = self.btn(if kind == PopKind::Order { Hit::Order } else { Hit::Device });
-        let w = if kind == PopKind::Order { 230.0 } else { 420.0 };
         let h = items.iter().map(|(s, _)| if s.is_empty() { POP_SEP } else { POP_ROW }).sum::<f32>() + 12.0;
-        let l = if kind == PopKind::Order { b.l } else { b.r - w }.clamp(8.0, (self.w - w - 8.0).max(8.0));
-        let rect = Rect::new(l, (b.t - 8.0 - h).max(TOP), l + w, b.t - 8.0);
+        let rect = if kind == PopKind::Playlists {
+            // drops down from the selector; shortcut: no scrolling, a very long list is cut at the bottom bar
+            let b = self.pl.tabs.get(self.pl.playlist).map_or(Rect::xywh(self.main().l + 16.0, self.main().t + 10.0, 200.0, 30.0), |t| t.1);
+            let w = 380.0f32.max(b.w());
+            Rect::new(b.l, b.b + 6.0, b.l + w, (b.b + 6.0 + h).min(self.h - BOTTOM - 6.0))
+        } else {
+            let b = self.btn(if kind == PopKind::Order { Hit::Order } else { Hit::Device });
+            let w = if kind == PopKind::Order { 230.0 } else { 420.0 };
+            let l = if kind == PopKind::Order { b.l } else { b.r - w }.clamp(8.0, (self.w - w - 8.0).max(8.0));
+            Rect::new(l, (b.t - 8.0 - h).max(TOP), l + w, b.t - 8.0)
+        };
         self.pop = Some(Pop { kind, items, devs, rect });
         self.invalidate(rect.inset(-2.0, -2.0));
         self.invalidate(self.bottom());
@@ -1384,6 +1403,18 @@ impl App {
                 if let Some((o, d)) = p.devs.get(i).copied() {
                     fb::set_output_device(&o, &d);
                 }
+            }
+            PopKind::Playlists => {
+                let n = p.items.len().saturating_sub(2);
+                self.close_pop();
+                if i < n {
+                    if let Some(pls) = &self.pls {
+                        pls.set_active(i);
+                    }
+                } else {
+                    self.pl_new();
+                }
+                return;
             }
         }
         self.close_pop();
@@ -1425,7 +1456,7 @@ impl App {
         if self.pop.is_some() && !matches!(h, Hit::PopItem(_)) {
             let was = self.pop.as_ref().map(|p| p.kind);
             self.close_pop();
-            if matches!((h, was), (Hit::Order, Some(PopKind::Order)) | (Hit::Device, Some(PopKind::Device))) || !h.clickable() {
+            if matches!((h, was), (Hit::Order, Some(PopKind::Order)) | (Hit::Device, Some(PopKind::Device)) | (Hit::PlTab(_), Some(PopKind::Playlists))) || !h.clickable() {
                 return None;
             }
         }
@@ -1466,11 +1497,7 @@ impl App {
                 self.invalidate(self.main());
             }
             Hit::PlTab(i) if dbl => self.pl_start_rename(i),
-            Hit::PlTab(i) => {
-                if let Some(p) = &self.pls {
-                    p.set_active(i);
-                }
-            }
+            Hit::PlTab(_) => self.open_pop(PopKind::Playlists),
             Hit::NewPl => self.pl_new(),
             Hit::Prev => pb.map_or((), |p| p.start(fb::CMD_PREV)),
             Hit::Next => pb.map_or((), |p| p.start(fb::CMD_NEXT)),
@@ -1636,10 +1663,29 @@ impl App {
     }
 
     pub fn on_right_up(&mut self, x: f32, y: f32) -> Option<Popup> {
-        if let Hit::PlTab(i) = self.hit(x, y) {
-            let mut p = POINT::default();
-            unsafe { GetCursorPos(&mut p) };
-            return Some(Popup::TabMenu(p.x, p.y, i));
+        let mut p = POINT::default();
+        unsafe { GetCursorPos(&mut p) };
+        // right-click on a playlist in the list: its menu (rename, duplicate, sort, delete...)
+        if let (Hit::PlTab(i), _) | (Hit::PopItem(i), Some(PopKind::Playlists)) = (self.hit(x, y), self.pop.as_ref().map(|p| p.kind)) {
+            let n = self.pls.as_ref().map_or(0, |p| p.count());
+            self.close_pop();
+            if i < n {
+                return Some(Popup::TabMenu(p.x, p.y, i));
+            }
+            return None;
+        }
+        match self.hit(x, y) {
+            Hit::Album(vi) => {
+                if let Some(&ai) = self.lib.visible.get(vi) {
+                    return Some(Popup::LibMenu(p.x, p.y, ai, None));
+                }
+            }
+            Hit::AlbumTrack(i) => {
+                if let Some(ai) = self.lib.open {
+                    return Some(Popup::LibMenu(p.x, p.y, ai, Some(i)));
+                }
+            }
+            _ => {}
         }
         if let Hit::Line(i) = self.hit(x, y) {
             if let LineKind::Row(r) = self.pl.lines[i].kind {
