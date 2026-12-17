@@ -104,7 +104,8 @@ fn save() {
     let Some(owner) = with_app(|a| a.settings_hwnd()) else { return };
     let Some(dir) = crate::theme::user_dir() else { return };
     let _ = std::fs::create_dir_all(&dir);
-    let Some(path) = file_dialog(owner, true, "Nova theme (*.ini)\0*.ini\0\0", Some(&dir), "My theme") else { return };
+    let filter = format!("{}\0*.ini\0\0", tr("Nova theme (*.ini)"));
+    let Some(path) = file_dialog(owner, true, &filter, Some(&dir), tr("My theme")) else { return };
     let path = std::path::PathBuf::from(path);
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let Some((theme, image)) = with_app(|a| (a.theme, a.theme_image.clone())) else { return };

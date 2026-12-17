@@ -240,6 +240,8 @@ pub struct Gfx {
     rt: Option<Com>,
     brush: Option<Com>,
     fonts: Vec<(FontKey, Com)>,
+    bevel: Option<Com>, // stroke style with bevel joins for polyline()
+    gen: u32,           // counts lost devices: bitmaps kept across frames belong to one generation
     pub dpi: f32,
     pub corners: f32, // theme's corner radius multiplier for round()/round_stroke()
 }
@@ -258,8 +260,19 @@ impl Gfx {
             {
                 return None;
             }
-            Some(Gfx { d2d: Com(d2d), dw: Com(dw), rt: None, brush: None, fonts: Vec::new(), dpi: 96.0, corners: 1.0 })
+            let d2d = Com(d2d);
+            // D2D1_STROKE_STYLE_PROPERTIES: flat caps, lineJoin 1 = bevel (a miter would spike on sharp waveform peaks)
+            // as seven 32-bit fields: caps, lineJoin, miterLimit (f32), dashStyle, dashOffset (f32)
+            let props: [u32; 7] = [0, 0, 0, 1, 10f32.to_bits(), 0, 0];
+            let mut ss = null_mut();
+            vcall!(d2d, 11, (*const u32, *const f32, u32, *mut *mut c_void) -> HRESULT, props.as_ptr(), std::ptr::null(), 0, &mut ss);
+            Some(Gfx { d2d, dw: Com(dw), rt: None, brush: None, fonts: Vec::new(), bevel: Com::from(ss), gen: 0, dpi: 96.0, corners: 1.0 })
         }
+    }
+
+    /// Changes when the device was lost; compare it before reusing a bitmap kept from an earlier frame.
+    pub fn generation(&self) -> u32 {
+        self.gen
     }
 
     /// DIP scale factor (1.0 at 96 DPI).
@@ -303,6 +316,7 @@ impl Gfx {
     pub fn discard(&mut self) {
         self.brush = None;
         self.rt = None;
+        self.gen = self.gen.wrapping_add(1);
     }
 
     pub fn resize(&mut self, w: u32, h: u32) {
@@ -387,8 +401,8 @@ impl Gfx {
         };
     }
 
-    /// Closed path geometry through `pts`.
-    fn path(&self, pts: &[(f32, f32)]) -> Option<Com> {
+    /// Path geometry through `pts`, closed or left open.
+    fn path(&self, pts: &[(f32, f32)], closed: bool) -> Option<Com> {
         if pts.len() < 2 {
             return None;
         }
@@ -404,24 +418,37 @@ impl Gfx {
             }
             let s = Com(s);
             vcall!(s, 5, (Pt, u32) -> (), Pt { x: pts[0].0, y: pts[0].1 }, 0);
-            for &(x, y) in &pts[1..] {
-                vcall!(s, 10, (Pt) -> (), Pt { x, y });
+            // AddLines takes D2D1_POINT_2F[]: tuples have no fixed layout, so copy through a stack buffer
+            for part in pts[1..].chunks(64) {
+                let mut buf = [Pt { x: 0.0, y: 0.0 }; 64];
+                for (o, &(x, y)) in buf.iter_mut().zip(part) {
+                    *o = Pt { x, y };
+                }
+                vcall!(s, 6, (*const Pt, u32) -> (), buf.as_ptr(), part.len() as u32);
             }
-            vcall!(s, 8, (u32) -> (), 1);
+            vcall!(s, 8, (u32) -> (), closed as u32);
             vcall!(s, 9, () -> HRESULT);
             Some(g)
         }
     }
+    /// Open line through `pts` in one draw call (oscilloscope).
+    pub fn polyline(&self, pts: &[(f32, f32)], c: Color, w: f32) {
+        if let Some(g) = self.path(pts, false) {
+            let b = self.brush(c);
+            let ss = self.bevel.as_ref().map_or(null_mut(), |s| s.raw());
+            unsafe { vcall!(self.rt(), 22, (*mut c_void, *mut c_void, f32, *mut c_void) -> (), g.raw(), b, w, ss) };
+        }
+    }
     /// Filled polygon (icons, visualizer shapes).
     pub fn poly(&self, pts: &[(f32, f32)], c: Color) {
-        if let Some(g) = self.path(pts) {
+        if let Some(g) = self.path(pts, true) {
             let b = self.brush(c);
             unsafe { vcall!(self.rt(), 23, (*mut c_void, *mut c_void, *mut c_void) -> (), g.raw(), b, null_mut()) }; // FillGeometry
         }
     }
     /// Closed outline in one draw call: much cheaper than one line() per segment.
     pub fn poly_stroke(&self, pts: &[(f32, f32)], c: Color, w: f32) {
-        if let Some(g) = self.path(pts) {
+        if let Some(g) = self.path(pts, true) {
             let b = self.brush(c);
             unsafe { vcall!(self.rt(), 22, (*mut c_void, *mut c_void, f32, *mut c_void) -> (), g.raw(), b, w, null_mut()) }; // DrawGeometry
         }
@@ -457,17 +484,26 @@ impl Gfx {
         }
     }
 
+    /// Cached text format, null when DirectWrite refuses the size (zero, negative, NaN): callers skip the text.
+    /// The pointer is only good until the next font() call, which may empty the cache.
     fn font(&mut self, size: f32, weight: u32, align: Align, wrap: bool) -> *mut c_void {
+        let size = (size * 2.0).round() / 2.0; // 0.5 DIP steps: animated sizes share formats
         let key = FontKey { size, weight, align, wrap };
         if let Some((_, f)) = self.fonts.iter().find(|(k, _)| *k == key) {
             return f.raw();
+        }
+        if self.fonts.len() >= 64 {
+            self.fonts.clear(); // shortcut: full flush instead of LRU, the UI uses ~25 formats; upgrade if a view needs more than 64
         }
         unsafe {
             let face = utf16("Segoe UI Variable Text\0");
             let loc = utf16("\0");
             let mut f = null_mut();
-            vcall!(self.dw, 15, (*const u16, *mut c_void, u32, u32, u32, f32, *const u16, *mut *mut c_void) -> HRESULT,
+            let hr = vcall!(self.dw, 15, (*const u16, *mut c_void, u32, u32, u32, f32, *const u16, *mut *mut c_void) -> HRESULT,
                 face.as_ptr(), null_mut(), weight, 0, 5, size, loc.as_ptr(), &mut f);
+            if hr < 0 || f.is_null() {
+                return null_mut();
+            }
             let f = Com(f);
             vcall!(f, 3, (u32) -> HRESULT, match align { Align::Left => 0, Align::Right => 1, Align::Center => 2 });
             vcall!(f, 4, (u32) -> HRESULT, if wrap { 0 } else { 2 }); // near for wrapped text, else centred
@@ -504,6 +540,9 @@ impl Gfx {
         self.draw_text(s, r, f, c);
     }
     fn draw_text(&self, s: &str, r: Rect, f: *mut c_void, c: Color) {
+        if f.is_null() {
+            return;
+        }
         let w = utf16(s);
         let b = self.brush(c);
         // D2D1_DRAW_TEXT_OPTIONS_CLIP = 2
@@ -516,11 +555,14 @@ impl Gfx {
     /// Width and height of a text in DIPs.
     pub fn measure(&mut self, s: &str, size: f32, weight: u32, max_w: f32, wrap: bool) -> (f32, f32) {
         let f = self.font(size, weight, Align::Left, wrap);
+        if f.is_null() {
+            return (0.0, 0.0);
+        }
         let w = utf16(s);
         unsafe {
             let mut l = null_mut();
             if vcall!(self.dw, 18, (*const u16, u32, *mut c_void, f32, f32, *mut *mut c_void) -> HRESULT,
-                w.as_ptr(), w.len() as u32, f, max_w, 10000.0, &mut l) < 0 {
+                w.as_ptr(), w.len() as u32, f, max_w, 10000.0, &mut l) < 0 || l.is_null() {
                 return (0.0, 0.0);
             }
             let l = Com(l);
@@ -544,6 +586,11 @@ impl Gfx {
                 SizeU { w, h }, px.as_ptr(), w * 4, &props, &mut out);
             Com::from(out)
         }
+    }
+    /// Overwrites all pixels of a `w` px wide bitmap made by bitmap() (ID2D1Bitmap::CopyFromMemory, slot 10);
+    /// false when the device refused, then the caller makes a new bitmap.
+    pub fn bitmap_update(&self, bmp: &Com, w: u32, px: &[u8]) -> bool {
+        unsafe { vcall!(bmp, 10, (*const c_void, *const u8, u32) -> HRESULT, std::ptr::null(), px.as_ptr(), w * 4) >= 0 }
     }
     /// Pixel size of a bitmap (ID2D1Bitmap::GetPixelSize; MSVC returns the struct through a hidden pointer).
     pub fn bitmap_size(&self, bmp: &Com) -> (u32, u32) {

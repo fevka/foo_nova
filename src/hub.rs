@@ -20,13 +20,41 @@ const T_ANIM: usize = 1;
 const T_EVENT: usize = 2;
 const T_LEAVE: usize = 3;
 const T_TICK: usize = 4;
+// one-shot retries (15 ms) for a paint, a foreground check or a mouse leave that found the app busy
+const T_REPAINT: usize = 5;
+const T_FG: usize = 6;
+const T_UNHOVER: usize = 7;
+const RETRY_MS: u32 = 15;
 const EVENT_MS: u32 = 4500;
 const LEAVE_MS: u32 = 450;
 /// Cover cache key prefix: the hub decodes its own copy because bitmaps belong to one render target.
 pub const COVER_KEY: &str = "\u{1}hub:";
 pub const COVER_PX: u32 = 192;
 const WM_HUB_FG: u32 = 0x8000 + 20;
-const WM_HUB_REPAINT: u32 = 0x8000 + 21;
+const WM_HUB_BAR: u32 = 0x8000 + 21; // appbar notifications from the shell
+
+/// Shell appbar registration, used only for its ABN_FULLSCREENAPP notification (F11 in a window that
+/// already is the foreground one raises no foreground event). Without ABM_SETPOS no screen space is reserved.
+#[repr(C)]
+struct APPBARDATA {
+    cb: u32,
+    hwnd: HWND,
+    msg: u32,
+    edge: u32,
+    rc: RECT,
+    lparam: LPARAM,
+}
+const ABM_NEW: u32 = 0;
+const ABM_REMOVE: u32 = 1;
+const ABN_FULLSCREENAPP: WPARAM = 2;
+#[link(name = "shell32")]
+extern "system" {
+    fn SHAppBarMessage(msg: u32, data: *mut APPBARDATA) -> usize;
+}
+unsafe fn appbar(h: HWND, msg: u32) {
+    let mut d = APPBARDATA { cb: size_of::<APPBARDATA>() as u32, hwnd: h, msg: WM_HUB_BAR, edge: 0, rc: RECT::default(), lparam: 0 };
+    SHAppBarMessage(msg, &mut d);
+}
 const SEMIBOLD: u32 = 600;
 const BOLD: u32 = 700;
 
@@ -92,6 +120,9 @@ pub struct Hub {
     cover: Option<Com>,
     hook: *mut c_void,
     fs_hidden: bool,
+    /// Title and artist the line was last measured for, and their width: most events change neither.
+    line_text: (String, String),
+    line_w: f32,
 }
 
 /// Hit targets of the open card, in DIPs (window coordinates).
@@ -156,7 +187,7 @@ impl Hub {
         let h = CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | if HUB_LAYER.load(Ordering::Relaxed) == 0 { WS_EX_TOPMOST } else { 0 },
             CLASS.as_ptr(), title.as_ptr(), WS_POPUP,
-            m.left + (m.right - m.left) / 2 - 100, m.top - 40, 200, 40,
+            m.left + (m.right - m.left) / 2 - 100, m.top, 200, 40, // inside the monitor, so its DPI is this monitor's
             null_mut(), null_mut(), inst, null_mut(),
         );
         if h.is_null() {
@@ -166,9 +197,14 @@ impl Hub {
         DwmSetWindowAttribute(h, 33, &round as *const u32 as *const _, 4);
         let none: u32 = 0xFFFF_FFFE; // DWMWA_COLOR_NONE: no 1 px frame
         DwmSetWindowAttribute(h, 34, &none as *const u32 as *const _, 4);
-        let mut g = Gfx::new()?;
+        let Some(mut g) = Gfx::new() else {
+            DestroyWindow(h);
+            return None;
+        };
         g.dpi = GetDpiForWindow(h).max(96) as f32 * k();
         HUB_WND.store(h, Ordering::Release);
+        // shortcut: an Explorer restart drops the registration (foreground changes still work); re-register on "TaskbarCreated" if that matters
+        appbar(h, ABM_NEW);
         let hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, null_mut(), on_foreground, 0, 0, 0);
         Some(Hub {
             hwnd: h,
@@ -188,6 +224,8 @@ impl Hub {
             cover: None,
             hook,
             fs_hidden: false,
+            line_text: Default::default(),
+            line_w: 0.0,
         })
     }
 
@@ -260,6 +298,7 @@ impl Drop for Hub {
                 UnhookWinEvent(self.hook);
             }
             HUB_WND.store(null_mut(), Ordering::Release);
+            appbar(self.hwnd, ABM_REMOVE);
             DestroyWindow(self.hwnd);
         }
     }
@@ -364,29 +403,36 @@ impl App {
         true
     }
 
-    /// Target size for the current state; the line width follows the text.
-    fn hub_retarget(&mut self) {
-        let (title, artist) = (self.np.title.clone(), self.np.artist.clone());
-        let Some(hub) = self.hub.as_mut() else { return };
+    /// Target size for the current state; the line width follows the text. Returns whether title or
+    /// artist changed. Dynamic-info events arrive every second on some streams, so nothing is measured,
+    /// animated or repainted here unless the text or the target really changed: callers invalidate.
+    fn hub_retarget(&mut self) -> bool {
+        let Some(hub) = self.hub.as_mut() else { return false };
+        let title = if self.np.valid { self.np.title.as_str() } else { "Nova" };
+        let artist = self.np.artist.as_str();
+        let changed = hub.line_text.0 != title || hub.line_text.1 != artist;
+        if changed {
+            let w1 = hub.g.measure(title, 12.5, SEMIBOLD, 2000.0, false).0;
+            let w2 = if artist.is_empty() { 0.0 } else { hub.g.measure(artist, 12.0, 400, 2000.0, false).0 + 10.0 };
+            hub.line_w = w1 + w2;
+            hub.line_text = (title.to_string(), artist.to_string());
+        }
         let (tw, th) = match hub.state {
             State::Line if mode() == 1 => (64.0, LINE_H),
             State::Line => {
-                let t = if self.np.valid { title.as_str() } else { "Nova" };
-                let w1 = hub.g.measure(t, 12.5, SEMIBOLD, 2000.0, false).0;
-                let w2 = if artist.is_empty() { 0.0 } else { hub.g.measure(&artist, 12.0, 400, 2000.0, false).0 + 10.0 };
                 let extra = if mode() == 2 { 110.0 } else { 40.0 };
-                ((44.0 + w1 + w2 + extra).clamp(LINE_MIN, LINE_MAX + extra - 40.0), LINE_H)
+                ((44.0 + hub.line_w + extra).clamp(LINE_MIN, LINE_MAX + extra - 40.0), LINE_H)
             }
             State::Event => EVENT_SIZE,
             State::Open => OPEN_SIZE,
         };
         hub.tw = tw;
         hub.th = th;
-        if !hub.anim {
+        if !hub.anim && (hub.w != tw || hub.h != th) {
             hub.anim = true;
             unsafe { hub.timer(T_ANIM, 15, true) };
         }
-        unsafe { InvalidateRect(hub.hwnd, std::ptr::null(), 0) };
+        changed
     }
 
     fn hub_state(&mut self, s: State) {
@@ -395,6 +441,7 @@ impl App {
             return;
         }
         hub.state = s;
+        unsafe { InvalidateRect(hub.hwnd, std::ptr::null(), 0) };
         self.hub_tick_sync();
         self.hub_retarget();
     }
@@ -415,14 +462,19 @@ impl App {
                 }
             }
         }
+        let mut paint = flags & (STOP | PAUSE | NEW_TRACK | EDITED) != 0;
         if flags & (NEW_TRACK | EDITED | DYN) != 0 {
-            self.hub_retarget();
+            paint |= self.hub_retarget(); // dynamic info alone repaints only when the text changed
         }
         if flags & (STOP | PAUSE | NEW_TRACK) != 0 {
             self.hub_tick_sync();
         }
-        if flags & (STOP | PAUSE | SEEK | VOLUME | NEW_TRACK | EDITED | DYN) != 0 {
-            if let Some(hub) = self.hub.as_ref() {
+        if let Some(hub) = self.hub.as_ref() {
+            // volume shows on the open card only, position there and on the Kontrol line
+            let open = hub.state == State::Open;
+            paint |= flags & VOLUME != 0 && open;
+            paint |= flags & SEEK != 0 && (open || (hub.state == State::Line && mode() == 2));
+            if paint {
                 unsafe { InvalidateRect(hub.hwnd, std::ptr::null(), 0) };
             }
         }
@@ -445,11 +497,13 @@ impl App {
                     hub.anim = false;
                     unsafe { hub.timer(T_ANIM, 0, false) };
                 }
-                unsafe { hub.place() };
-                self.hub_paint();
-                if let Some(hub) = self.hub.as_ref() {
-                    unsafe { ValidateRect(hub.hwnd, std::ptr::null()) }; // painted already, drop the resize's WM_PAINT
+                unsafe {
+                    hub.place();
+                    // painted right below, so drop the resize's WM_PAINT; before the paint, because a lost
+                    // device invalidates there and that repaint must survive
+                    ValidateRect(hub.hwnd, std::ptr::null());
                 }
+                self.hub_paint();
             }
             T_EVENT => {
                 unsafe { hub.timer(T_EVENT, 0, false) };
@@ -463,10 +517,7 @@ impl App {
                     self.hub_state(State::Line);
                 }
             }
-            T_TICK => unsafe {
-                InvalidateRect(hub.hwnd, std::ptr::null(), 0);
-            },
-            _ => {}
+            _ => {} // T_TICK and the retry timers never get here: the window proc handles them without the app
         }
     }
 
@@ -554,7 +605,7 @@ impl App {
     }
 
     /// Hides the hub while another window covers the whole monitor (games, videos, Nova's own TV mode).
-    fn hub_foreground(&mut self) {
+    pub fn hub_foreground(&mut self) {
         let hide_ok = self.hub_fullscreen_hide;
         let Some(hub) = self.hub.as_mut() else { return };
         unsafe {
@@ -572,7 +623,11 @@ impl App {
                         GetMonitorInfoW(MonitorFromWindow(hub.hwnd, MONITOR_DEFAULTTONEAREST), &mut mi)
                     });
                     let m = mi.rcMonitor;
-                    full = r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom;
+                    // a maximized window also covers the monitor (its frame hangs over the edges) but keeps
+                    // its caption; full screen means no caption, or exactly the monitor's rectangle
+                    let caption = GetWindowLongPtrW(fg, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION;
+                    let exact = (r.left, r.top, r.right, r.bottom) == (m.left, m.top, m.right, m.bottom);
+                    full = r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom && (!caption || exact);
                 }
             }
             let full = full && hide_ok;
@@ -741,6 +796,7 @@ impl App {
         }
         if !hub.g.end() {
             hub.cover = None;
+            unsafe { InvalidateRect(hub.hwnd, std::ptr::null(), 0) }; // device lost: an idle hub would stay blank
         }
     }
 }
@@ -786,27 +842,53 @@ unsafe extern "system" fn hub_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let done = with_app(|a| a.hub_paint());
             EndPaint(h, &ps);
             if done.is_none() {
-                PostMessageW(h, WM_HUB_REPAINT, 0, 0);
+                // busy app: retry through a timer; a posted message would spin the nested message loop
+                SetTimer(h, T_REPAINT, RETRY_MS, std::ptr::null());
             }
             0
         }
-        WM_HUB_REPAINT => {
-            InvalidateRect(h, std::ptr::null(), 0);
-            0
-        }
         WM_TIMER => {
-            if with_app(|a| a.hub_timer(wp)).is_none() && wp != T_ANIM {
-                PostMessageW(h, WM_TIMER, wp, 0); // countdowns must not be lost to a busy app
+            match wp {
+                T_TICK => {
+                    InvalidateRect(h, std::ptr::null(), 0);
+                }
+                T_REPAINT => {
+                    KillTimer(h, T_REPAINT);
+                    InvalidateRect(h, std::ptr::null(), 0);
+                }
+                // these two stay armed (15 ms) until the app is free
+                T_FG => {
+                    if with_app(|a| a.hub_foreground()).is_some() {
+                        KillTimer(h, T_FG);
+                    }
+                }
+                T_UNHOVER => {
+                    if with_app(|a| a.hub_leave()).is_some() {
+                        KillTimer(h, T_UNHOVER);
+                    }
+                }
+                T_ANIM => {
+                    with_app(|a| a.hub_timer(wp)); // repeats every 15 ms anyway
+                }
+                T_EVENT | T_LEAVE => {
+                    if with_app(|a| a.hub_timer(wp)).is_none() {
+                        SetTimer(h, wp, RETRY_MS, std::ptr::null()); // countdowns must not be lost to a busy app
+                    }
+                }
+                _ => {}
             }
             0
         }
         WM_MOUSEMOVE => {
             let (x, y) = xy(lp, s());
+            KillTimer(h, T_UNHOVER); // the mouse is back: a pending leave is stale
             with_app(|a| a.hub_move(x, y));
             0
         }
         WM_MOUSELEAVE => {
-            with_app(|a| a.hub_leave());
+            if with_app(|a| a.hub_leave()).is_none() {
+                SetTimer(h, T_UNHOVER, RETRY_MS, std::ptr::null()); // or hover would stay set and the card open
+            }
             0
         }
         WM_LBUTTONDOWN => {
@@ -832,10 +914,15 @@ unsafe extern "system" fn hub_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 }
                 a.hub_retarget();
             });
+            InvalidateRect(h, std::ptr::null(), 0);
             0
         }
-        WM_HUB_FG => {
-            with_app(|a| a.hub_foreground());
+        // foreground changed, or the shell saw a window enter or leave full screen: look again ourselves
+        // (the shell's own verdict in lParam is not used, the check stays in one place)
+        WM_HUB_FG | WM_HUB_BAR => {
+            if (msg == WM_HUB_FG || wp == ABN_FULLSCREENAPP) && with_app(|a| a.hub_foreground()).is_none() {
+                SetTimer(h, T_FG, RETRY_MS, std::ptr::null());
+            }
             0
         }
         _ => DefWindowProcW(h, msg, wp, lp),

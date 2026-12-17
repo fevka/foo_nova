@@ -196,6 +196,11 @@ fn color(v: &str) -> Option<Color> {
     }
 }
 
+/// A number 0..`max` from a theme file; anything else ("nan", "inf", text) keeps `old`.
+fn amount(v: &str, old: f32, max: f32) -> f32 {
+    v.parse::<f32>().ok().filter(|o| o.is_finite()).map_or(old, |o| o.clamp(0.0, max))
+}
+
 pub fn parse(text: &str, known: &[(String, Theme)]) -> Theme {
     let kv: Vec<(&str, &str)> = text
         .lines()
@@ -215,7 +220,7 @@ pub fn parse(text: &str, known: &[(String, Theme)]) -> Theme {
             "faint" => t.faint = color(v).unwrap_or(t.faint),
             "accent" => t.accent = if v.eq_ignore_ascii_case("cover") { None } else { color(v).or(t.accent) },
             "cover_bg" => t.cover_bg = v == "1",
-            "overlay" => t.overlay = v.parse::<f32>().map_or(t.overlay, |o| o.clamp(0.0, 1.0)),
+            "overlay" => t.overlay = amount(v, t.overlay, 1.0),
             "style" => {
                 t.style = match v.to_ascii_lowercase().as_str() {
                     "glass" | "cam" => Style::Glass,
@@ -223,9 +228,9 @@ pub fn parse(text: &str, known: &[(String, Theme)]) -> Theme {
                     _ => Style::Flat,
                 }
             }
-            "glow" => t.glow = v.parse::<f32>().map_or(t.glow, |o| o.clamp(0.0, 1.0)),
-            "image_dim" => t.image_dim = v.parse::<f32>().map_or(t.image_dim, |o| o.clamp(0.0, 1.0)),
-            "corners" => t.corners = v.parse::<f32>().map_or(t.corners, |o| o.clamp(0.0, 2.5)),
+            "glow" => t.glow = amount(v, t.glow, 1.0),
+            "image_dim" => t.image_dim = amount(v, t.image_dim, 1.0),
+            "corners" => t.corners = amount(v, t.corners, 2.5),
             "bars" => t.bars = BARS.iter().position(|b| b.eq_ignore_ascii_case(v)).map_or(t.bars, |i| i as u8),
             _ => {}
         }
@@ -255,5 +260,7 @@ mod tests {
         assert!((back.panel.a - c0().panel.a).abs() < 0.01);
         let c = parse("base = Cyber\nstyle = cam\nglow = 2", &known);
         assert!(c.style == Style::Glass && c.glow == 1.0 && c.dark);
+        let n = parse("glow = nan\noverlay = inf\ncorners = -inf\nimage_dim = NaN", &known);
+        assert!(n.glow == 0.0 && n.overlay == 0.80 && n.corners == 0.35 && n.image_dim == 0.55);
     }
 }
