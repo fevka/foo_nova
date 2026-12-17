@@ -216,6 +216,9 @@ const PLAYLIST_MANAGER: Guid = Guid::new(0xd8d51855, 0xd79d, 0x49b8, [0x97, 0xa8
 const LIBRARY_MANAGER: Guid = Guid::new(0xfebd85b5, 0xc12d, 0x45b5, [0xb5, 0x5d, 0x0d, 0x3f, 0x43, 0x2b, 0x0c, 0x6b]);
 const MAINMENU_MANAGER: Guid = Guid::new(0x350b3ea8, 0x6b3e, 0x4346, [0xb6, 0xd2, 0x79, 0x9e, 0x98, 0xef, 0xc9, 0x20]);
 const MENU_ITEM_RESOLVER: Guid = Guid::new(0xac70ecdc, 0x0e1d, 0x4db2, [0x9c, 0xd0, 0xc9, 0xb8, 0xa9, 0xcd, 0x28, 0xfa]);
+const CONTEXTMENU_MANAGER: Guid = Guid::new(0xd3bd5f53, 0xa6d6, 0x4346, [0x99, 0x1f, 0xcf, 0x14, 0xdf, 0xad, 0x2b, 0x3a]);
+const OUTPUT_MANAGER: Guid = Guid::new(0x6cc5827e, 0x2c89, 0x42ff, [0x83, 0x51, 0x76, 0xa9, 0x2e, 0x2f, 0x34, 0x50]);
+const OUTPUT_MANAGER_V2: Guid = Guid::new(0xcc8aa352, 0x7af1, 0x41d2, [0x94, 0x7e, 0xa2, 0x65, 0x17, 0x5b, 0x68, 0x96]);
 const VISUALISATION_MANAGER: Guid = Guid::new(0x98b00b13, 0x8c0e, 0x49ff, [0xb1, 0x7c, 0x5e, 0x53, 0x7d, 0x3a, 0xe4, 0xb7]);
 
 pub const CMD_MAIN_EXIT: Guid = Guid::new(0x6d38c73a, 0x15d8, 0x472c, [0x8e, 0x68, 0x6f, 0x94, 0x6b, 0x82, 0xec, 0xb4]);
@@ -261,6 +264,135 @@ impl MenuGroup {
     pub fn execute(&self, id: u32) -> bool {
         let mut cb: *mut Service = std::ptr::null_mut();
         unsafe { svc!(self.0, 5, (u32, *mut *mut Service) -> bool, id, &mut cb) }
+    }
+}
+
+/// Runs a main menu item found by its labels, e.g. ["View", "DSP", "Equalizer"] (foobar's menus are English only).
+pub fn run_menu_path(path: &[&str]) -> bool {
+    use crate::win::*;
+    let Some((_, guid)) = MENU_GROUPS.iter().find(|(n, _)| *n == path[0]) else { return false };
+    let Some(g) = MenuGroup::new(guid) else { return false };
+    let mut id = 0u32;
+    unsafe {
+        let root = CreatePopupMenu();
+        g.fill(root, 1, 999);
+        let mut m = root;
+        for (k, want) in path[1..].iter().enumerate() {
+            let found = (0..GetMenuItemCount(m)).find(|&i| {
+                let mut buf = [0u16; 128];
+                let n = GetMenuStringW(m, i as u32, buf.as_mut_ptr(), 128, 0x400 /*MF_BYPOSITION*/);
+                String::from_utf16_lossy(&buf[..n.max(0) as usize]).split('\t').next() == Some(*want)
+            });
+            let Some(i) = found else { break };
+            if k + 2 == path.len() {
+                id = GetMenuItemID(m, i);
+            } else {
+                m = GetSubMenu(m, i);
+                if m.is_null() {
+                    break;
+                }
+            }
+        }
+        DestroyMenu(root);
+    }
+    id != 0 && id != u32::MAX && g.execute(id - 1) // execute takes the id relative to fill's base
+}
+
+/// foobar2000's own track menu (Properties, Convert, ReplayGain, Tagging...) for the active playlist's selection.
+pub struct ContextMenu(Ptr);
+impl ContextMenu {
+    pub fn playlist_selection() -> Option<ContextMenu> {
+        let m = get(&CONTEXTMENU_MANAGER)?;
+        unsafe { svc!(m, 4, (u32) -> (), 1 /*show shortcuts*/) }; // init_context_playlist
+        Some(ContextMenu(m))
+    }
+    /// Appends the items to `hmenu`; command ids are `base` + the node's id.
+    pub fn fill(&self, hmenu: *mut c_void, base: u32) {
+        unsafe { build_context(hmenu, svc!(self.0, 5, () -> *mut c_void), base) } // get_root
+    }
+    pub fn execute(&self, id: u32) {
+        unsafe {
+            let n = svc!(self.0, 6, (u32) -> *mut c_void, id); // find_by_id
+            if !n.is_null() {
+                node_fn::<unsafe extern "system" fn(*mut c_void)>(n, 6)(n); // execute
+            }
+        }
+    }
+}
+
+/// contextmenu_node is a plain C++ object (not a service): vtable slot `slot` of node `n`.
+unsafe fn node_fn<F: Copy>(n: *mut c_void, slot: usize) -> F {
+    let table = *(n as *const *const usize);
+    std::mem::transmute_copy(&*table.add(slot))
+}
+
+/// SDK contextmenu_manager::win32_build_menu: 0 popup, 1 command, 2 separator.
+unsafe fn build_context(m: *mut c_void, parent: *mut c_void, base: u32) {
+    use crate::win::*;
+    type U32 = unsafe extern "system" fn(*mut c_void) -> u32;
+    if parent.is_null() || node_fn::<U32>(parent, 0)(parent) != 0 {
+        return;
+    }
+    let count = node_fn::<unsafe extern "system" fn(*mut c_void) -> usize>(parent, 2)(parent);
+    for i in 0..count {
+        let c = node_fn::<unsafe extern "system" fn(*mut c_void, usize) -> *mut c_void>(parent, 3)(parent, i);
+        if c.is_null() {
+            continue;
+        }
+        let name = cstr(node_fn::<unsafe extern "system" fn(*mut c_void) -> *const c_char>(c, 1)(c)).replace('&', "&&");
+        let flags = node_fn::<U32>(c, 4)(c);
+        let w = if flags & 1 != 0 { MF_CHECKED } else { 0 } | if flags & 6 != 0 { MF_GRAYED } else { 0 };
+        let label = crate::gfx::utf16(&format!("{name}\0"));
+        match node_fn::<U32>(c, 0)(c) {
+            0 => {
+                let sub = CreatePopupMenu();
+                AppendMenuW(m, MF_POPUP | w, sub as usize, label.as_ptr());
+                build_context(sub, c, base);
+            }
+            2 => {
+                AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
+            }
+            _ => {
+                AppendMenuW(m, MF_STRING | w, (base + node_fn::<U32>(c, 5)(c)) as usize, label.as_ptr());
+            }
+        }
+    }
+}
+
+/// output_manager_v2 (core, foobar2000 1.4+): the output devices and the one in use.
+fn output_v2() -> Option<Ptr> {
+    let m = get(&OUTPUT_MANAGER)?;
+    let mut v2 = Ptr::null();
+    let ok = unsafe { svc!(m, 2, (*mut *mut Service, *const Guid) -> bool, &mut v2.0, &OUTPUT_MANAGER_V2) }; // service_query
+    (ok && !v2.is_null()).then_some(v2)
+}
+
+/// (name, output, device) for every device, and the index of the device in use.
+pub fn output_devices() -> (Vec<(String, Guid, Guid)>, Option<usize>) {
+    #[repr(C)]
+    struct Cb {
+        vtbl: *const unsafe extern "system" fn(*mut Cb, *const c_char, *const Guid, *const Guid),
+        list: Vec<(String, Guid, Guid)>,
+    }
+    unsafe extern "system" fn on_device(cb: *mut Cb, name: *const c_char, o: *const Guid, d: *const Guid) {
+        (*cb).list.push((cstr(name), *o, *d));
+    }
+    static VT: [unsafe extern "system" fn(*mut Cb, *const c_char, *const Guid, *const Guid); 1] = [on_device];
+    let Some(m) = output_v2() else { return (Vec::new(), None) };
+    let mut cb = Cb { vtbl: VT.as_ptr(), list: Vec::new() };
+    let mut cfg = [0u8; 48]; // outputCoreConfig_t: output GUID, device GUID, buffer, flags, bit depth
+    unsafe {
+        svc!(m, 7, (*mut Cb) -> (), &mut cb); // listDevices
+        svc!(m, 4, (*mut u8, usize) -> (), cfg.as_mut_ptr(), cfg.len()); // getCoreConfig
+        let (o, d) = (std::ptr::read_unaligned(cfg.as_ptr() as *const Guid), std::ptr::read_unaligned(cfg.as_ptr().add(16) as *const Guid));
+        let cur = cb.list.iter().position(|(_, lo, ld)| *lo == o && *ld == d);
+        (cb.list, cur)
+    }
+}
+
+pub fn set_output_device(o: &Guid, d: &Guid) {
+    if let Some(m) = output_v2() {
+        unsafe { svc!(m, 6, (*const Guid, *const Guid) -> (), o, d) } // setCoreConfigDevice
     }
 }
 
@@ -313,6 +445,12 @@ pub const CMD_RAND: u32 = 5;
 impl Playback {
     pub fn get() -> Option<Playback> {
         get(&PLAYBACK_CONTROL).map(Playback)
+    }
+    pub fn stop_after_current(&self) -> bool {
+        unsafe { svc!(self.0, 9, () -> bool) }
+    }
+    pub fn set_stop_after_current(&self, on: bool) {
+        unsafe { svc!(self.0, 10, (bool) -> (), on) }
     }
     pub fn now_playing(&self) -> Option<Ptr> {
         let mut out = Ptr::null();

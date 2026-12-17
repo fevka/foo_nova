@@ -113,9 +113,10 @@ fn heat(v: f32, bg: Color, acc: Color) -> [u8; 4] {
 }
 
 impl App {
+    /// One segment of the mode switch; the four sit side by side in one frame.
     pub fn vis_chip(&self, i: u32) -> Rect {
         let m = self.main();
-        Rect::xywh(m.r - 20.0 - (4 - i) as f32 * 118.0, m.t + 10.0, 110.0, 28.0)
+        Rect::xywh(m.r - 24.0 - (4 - i) as f32 * 104.0, m.t + 13.0, 104.0, 26.0)
     }
 
     pub fn update_visual(&mut self) {
@@ -202,11 +203,16 @@ impl App {
         let m = self.main();
         if dirty.intersects(&Rect::new(m.l, m.t, m.r, m.t + 48.0)) {
             self.g.text(tr("Visualizer"), Rect::new(m.l + 24.0, m.t + 8.0, m.l + 240.0, m.t + 44.0), 18.0, crate::draw::BOLD, Align::Left, t.text);
+            let (f, l) = (self.vis_chip(0), self.vis_chip(3));
+            self.g.round(Rect::new(f.l - 3.0, f.t - 3.0, l.r + 3.0, l.b + 3.0), 7.0, t.panel);
             for i in 0..4u32 {
                 let r = self.vis_chip(i);
                 let on = self.vis.mode == i;
-                let hot = self.hover == crate::app::Hit::VisMode(i);
-                self.g.round(r, 14.0, if on { a.alpha(0.22) } else if hot { t.panel.mix(t.text, 0.06) } else { t.panel });
+                if on {
+                    self.g.round(r, 5.0, a.alpha(0.22));
+                } else if self.hover == crate::app::Hit::VisMode(i) {
+                    self.g.round(r, 5.0, t.text.alpha(0.05));
+                }
                 self.g.text(tr(MODES[i as usize]), r, 12.5, if on { crate::draw::SEMIBOLD } else { crate::draw::NORMAL }, Align::Center, if on { t.text } else { t.dim });
             }
         }

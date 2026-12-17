@@ -113,6 +113,10 @@ extern "system" {
     pub fn AppendMenuW(m: *mut c_void, flags: u32, id: usize, text: *const u16) -> BOOL;
     pub fn TrackPopupMenu(m: *mut c_void, flags: u32, x: i32, y: i32, r: i32, h: HWND, rc: *const RECT) -> i32;
     pub fn DestroyMenu(m: *mut c_void) -> BOOL;
+    pub fn GetMenuItemCount(m: *mut c_void) -> i32;
+    pub fn GetMenuItemID(m: *mut c_void, pos: i32) -> u32;
+    pub fn GetSubMenu(m: *mut c_void, pos: i32) -> *mut c_void;
+    pub fn GetMenuStringW(m: *mut c_void, item: u32, s: *mut u16, n: i32, flags: u32) -> i32;
     pub fn GetCursorPos(p: *mut POINT) -> BOOL;
     pub fn SendMessageW(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT;
     pub fn GetWindowTextW(h: HWND, s: *mut u16, n: i32) -> i32;
@@ -175,6 +179,29 @@ extern "system" {
     pub fn MultiByteToWideChar(cp: u32, flags: u32, s: *const u8, n: i32, out: *mut u16, cap: i32) -> i32;
     pub fn GetTickCount64() -> u64;
     pub fn GetUserDefaultUILanguage() -> u16;
+    pub fn LoadLibraryW(name: *const u16) -> *mut c_void;
+    pub fn GetProcAddress(m: *mut c_void, name: *const u8) -> *mut c_void;
+}
+
+/// Win32 popup menus follow the theme: uxtheme's unnamed SetPreferredAppMode (135) and FlushMenuThemes (136),
+/// Windows 10 1903+; older systems keep light menus.
+pub fn menus_follow_theme(dark: bool) {
+    unsafe {
+        let ux = LoadLibraryW(crate::gfx::utf16("uxtheme.dll\0").as_ptr());
+        if ux.is_null() {
+            return;
+        }
+        let set = GetProcAddress(ux, 135 as *const u8);
+        let flush = GetProcAddress(ux, 136 as *const u8);
+        if !set.is_null() {
+            let f: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(set);
+            f(if dark { 2 } else { 3 }); // ForceDark / ForceLight
+        }
+        if !flush.is_null() {
+            let f: unsafe extern "system" fn() = std::mem::transmute(flush);
+            f();
+        }
+    }
 }
 
 #[repr(C)]

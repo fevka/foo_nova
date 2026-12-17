@@ -219,7 +219,7 @@ impl App {
             Pick::LibMode => self.lib_mode,
             Pick::DStyle => th.style as u32,
             Pick::DGlow => nearest(th.glow, &[0, 30, 60, 100]),
-            Pick::DCorners => nearest(th.corners, &[25, 100, 180]),
+            Pick::DCorners => nearest(th.corners, &[0, 35, 100]),
             Pick::DBars => th.bars as u32,
             Pick::DBg => if self.theme_image.is_some() { 2 } else { th.cover_bg as u32 },
             Pick::DDim => nearest(if self.theme_image.is_some() { th.image_dim } else { th.overlay }, &[30, 50, 70, 85, 100]),
@@ -243,7 +243,9 @@ impl App {
         let image = self.theme_image.clone();
         let port = crate::web::port();
         let lan_ip = crate::web::lan_ip();
+        let corners = self.theme.corners;
         let Some(st) = self.settings.as_mut() else { return };
+        st.g.corners = corners;
         if !st.g.begin(st.hwnd) {
             return;
         }
@@ -449,7 +451,7 @@ impl App {
                 switch!(Key::AccentCover, "Accent from cover", tr("The accent colour follows the album art."));
                 y += 14.0;
                 pics!(x0, "STYLE", Mini::Style, 84.0, pk(Pick::DStyle, &[(0, "Flat"), (1, "Glass"), (2, "Cyber")]));
-                pics!(col2, "CORNERS", Mini::Corners, 84.0, pk(Pick::DCorners, &[(25, "Sharp"), (100, "Soft"), (180, "Round")]));
+                pics!(col2, "CORNERS", Mini::Corners, 84.0, pk(Pick::DCorners, &[(0, "Sharp"), (35, "Soft"), (100, "Round")]));
                 y += 104.0;
                 pics!(x0, "SPECTRUM", Mini::Bars, 62.0, pk(Pick::DBars, &[(0, "Bars"), (1, "Thin"), (2, "LED"), (3, "Peaks")]));
                 pics!(col2, "GLOW", Mini::Glow, 62.0, pk(Pick::DGlow, &[(0, "Off"), (30, "Soft"), (60, "Medium"), (100, "Strong")]));
@@ -899,7 +901,7 @@ fn mini(g: &mut Gfx, kind: Mini, v: u32, r: Rect, t: &Theme, a: Color) {
             g.circle(i.cx(), i.cy() + 1.0, 6.0, a);
         }
         Mini::Corners => {
-            let k = v as f32 / 100.0;
+            let k = v as f32 / 100.0 / g.corners.max(0.01); // undo the window's own multiplier: show the option's
             let p = Rect::new(i.l + 2.0, i.t, i.r - 2.0, i.b);
             g.round(p, 8.0 * k, card);
             g.round_stroke(p, 8.0 * k, ink, 1.0);

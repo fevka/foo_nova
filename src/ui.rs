@@ -374,21 +374,6 @@ unsafe fn show_popup(h: HWND, p: Popup, scale: f32) {
                 nova_command(id, &nova.1);
             }
         }
-        Popup::OrderMenu(x, y) => {
-            let Some(pls) = fb::Playlists::get() else { return };
-            let m = CreatePopupMenu();
-            let cur = pls.order();
-            for i in 0..pls.order_count() {
-                let label = utf16(&format!("{}\0", crate::draw::order_label_pub(&pls.order_name(i))));
-                AppendMenuW(m, MF_STRING | if i == cur { MF_CHECKED } else { 0 }, i + 1, label.as_ptr());
-            }
-            let pt = to_screen(x, y);
-            let id = TrackPopupMenu(m, TPM_RETURNCMD | 0x0020 /*TPM_BOTTOMALIGN*/, pt.x, pt.y, 0, h, std::ptr::null());
-            DestroyMenu(m);
-            if id > 0 {
-                pls.set_order(id as usize - 1);
-            }
-        }
         Popup::TabMenu(x, y, i) => {
             let Some((name, count)) = with_app(|a| a.pl_name(i)) else { return };
             let m = CreatePopupMenu();
@@ -447,19 +432,30 @@ unsafe fn show_popup(h: HWND, p: Popup, scale: f32) {
         }
         Popup::RowMenu(x, y) => {
             let m = CreatePopupMenu();
-            for (id, label) in [(1usize, "Play"), (2, "Open folder"), (0, ""), (3, "Remove from playlist")] {
+            for (id, label) in [(1usize, "Play"), (3, "Remove from playlist")] {
                 if id == 0 {
                     AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
                 } else {
-                    let l = utf16(&format!("{label}\0"));
+                    let l = utf16(&format!("{}\0", crate::lang::tr(label)));
                     AppendMenuW(m, MF_STRING, id, l.as_ptr());
                 }
             }
+            // then foobar2000's own track menu: Properties, Convert, ReplayGain, Tagging, File operations...
+            let ctx = fb::ContextMenu::playlist_selection();
+            if let Some(c) = &ctx {
+                AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
+                c.fill(m, 1000);
+            }
             let id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, 0, h, std::ptr::null());
             DestroyMenu(m);
+            if id >= 1000 {
+                if let Some(c) = &ctx {
+                    c.execute(id as u32 - 1000);
+                }
+                return;
+            }
             with_app(|a| match id {
                 1 => a.play_focused(),
-                2 => a.open_folder_of_selected(),
                 3 => a.remove_selected(),
                 _ => {}
             });

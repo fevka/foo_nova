@@ -19,7 +19,7 @@ pub struct Theme {
     pub style: Style,
     pub glow: f32,      // 0..1: light halo around the play button and progress
     pub image_dim: f32, // 0..1: how much the theme colour covers a background picture
-    pub corners: f32,   // corner radius multiplier: 0.25 sharp, 1 soft, 1.8 round
+    pub corners: f32,   // corner radius multiplier: 0 sharp, 0.35 soft (default), 1 round
     pub bars: u8,       // spectrum look: 0 bars, 1 thin, 2 LED, 3 peaks
 }
 
@@ -46,7 +46,7 @@ const fn dark(bg: u32, tint: u32, panel_a: f32, line_a: f32, text: u32, dim: u32
         style: Style::Flat,
         glow: 0.0,
         image_dim: 0.55,
-        corners: 1.0,
+        corners: 0.35,
         bars: 0,
     }
 }

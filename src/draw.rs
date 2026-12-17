@@ -48,6 +48,36 @@ impl App {
         if dirty.intersects(&self.bottom()) {
             self.bottom_bar();
         }
+        if self.pop.as_ref().is_some_and(|p| dirty.intersects(&p.rect.inset(-2.0, -2.0))) {
+            self.popover();
+        }
+    }
+
+    /// The list popover: a raised panel, the current item in the accent colour with a check.
+    fn popover(&mut self) {
+        let t = self.theme();
+        let a = self.accent;
+        let Some(p) = self.pop.as_ref() else { return };
+        let panel = t.bg.mix(t.text, if t.dark { 0.07 } else { 0.02 });
+        self.g.round(p.rect.inset(-1.0, -1.0), 9.0, t.text.alpha(0.10));
+        self.g.round(p.rect, 8.0, panel);
+        for i in 0..p.items.len() {
+            let r = p.row(i);
+            let (label, on) = (&p.items[i].0, p.items[i].1);
+            if label.is_empty() {
+                self.g.line(r.l + 8.0, r.cy(), r.r - 8.0, r.cy(), t.line.mix(t.text, 0.08), 1.0);
+                continue;
+            }
+            if self.hover == Hit::PopItem(i) {
+                self.g.round(r, 5.0, t.text.alpha(0.10));
+            }
+            if on {
+                let (x, y) = (r.l + 14.0, r.cy());
+                self.g.line(x - 4.0, y, x - 1.0, y + 3.5, a, 1.8);
+                self.g.line(x - 1.0, y + 3.5, x + 5.0, y - 3.5, a, 1.8);
+            }
+            self.g.text(label, Rect::new(r.l + 30.0, r.t, r.r - 10.0, r.b), 12.5, if on { SEMIBOLD } else { NORMAL }, Align::Left, if on { t.text } else { t.dim });
+        }
     }
 
     /// Small always-on-top player: cover, title, three buttons, a thin seekbar.
@@ -748,6 +778,23 @@ impl App {
         self.g.round(or, 9.0, if self.hover == Hit::Order { t.panel.mix(t.text, 0.08) } else { t.panel });
         let name = self.order_name.clone();
         self.g.text(&order_label(&name), or.inset(10.0, 0.0), 12.0, SEMIBOLD, Align::Center, if name == "Default" { t.dim } else { a });
+        // equalizer (three sliders) and output device (speaker)
+        for h in [Hit::Eq, Hit::Device] {
+            let r = self.btn(h);
+            let open = self.pop.as_ref().is_some_and(|p| h == Hit::Device && p.kind == crate::app::PopKind::Device);
+            let c = if open { a } else if self.hover == h { t.text } else { t.dim };
+            let (cx, cy) = (r.cx(), r.cy());
+            if h == Hit::Eq {
+                for (k, knob) in [(-6.0f32, 3.0f32), (0.0, -4.0), (6.0, 1.0)] {
+                    self.g.line(cx + k, cy - 7.0, cx + k, cy + 7.0, c.alpha(0.55), 1.4);
+                    self.g.round(Rect::new(cx + k - 2.5, cy + knob - 1.6, cx + k + 2.5, cy + knob + 1.6), 1.0, c);
+                }
+            } else {
+                self.g.round_stroke(Rect::new(cx - 6.0, cy - 8.0, cx + 6.0, cy + 8.0), 2.0, c, 1.4);
+                self.g.circle(cx, cy + 2.5, 2.8, c);
+                self.g.circle(cx, cy - 4.5, 1.2, c);
+            }
+        }
         // volume
         let mr = self.btn(Hit::Mute);
         let muted = self.vol_db <= -99.0;

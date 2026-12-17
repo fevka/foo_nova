@@ -57,6 +57,9 @@ pub enum Hit {
     ModeFull,
     LibMode(u32),
     VisMode(u32),
+    Eq,
+    Device,
+    PopItem(usize),
 }
 impl Hit {
     pub fn clickable(self) -> bool {
@@ -64,10 +67,36 @@ impl Hit {
     }
 }
 
+pub const POP_ROW: f32 = 30.0;
+pub const POP_SEP: f32 = 9.0;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum PopKind {
+    Order,
+    Device,
+}
+
+pub struct Pop {
+    pub kind: PopKind,
+    /// (label, checked); an empty label is a separator
+    pub items: Vec<(String, bool)>,
+    pub devs: Vec<(crate::Guid, crate::Guid)>,
+    pub rect: Rect,
+}
+impl Pop {
+    /// Row rect of item `i`.
+    pub fn row(&self, i: usize) -> Rect {
+        let y = self.rect.t + 6.0 + self.items[..i].iter().map(|(s, _)| if s.is_empty() { POP_SEP } else { POP_ROW }).sum::<f32>();
+        Rect::new(self.rect.l + 6.0, y, self.rect.r - 6.0, y + if self.items[i].0.is_empty() { POP_SEP } else { POP_ROW })
+    }
+    pub fn item_at(&self, y: f32) -> Option<usize> {
+        (0..self.items.len()).find(|&i| !self.items[i].0.is_empty() && { let r = self.row(i); y >= r.t && y < r.b })
+    }
+}
+
 pub enum Popup {
     MainMenu(i32, i32),
     RowMenu(i32, i32),
-    OrderMenu(i32, i32),
     ThemeMenu(i32, i32),
     TabMenu(i32, i32, usize),
 }
@@ -284,6 +313,8 @@ pub struct App {
     pub edit_brush: HGDIOBJ,
     pub status: String,
     pub order_name: String,
+    /// Nova-drawn list popover above a bottom-bar button (playback order, output device).
+    pub pop: Option<Pop>,
     pub full_redraw: bool,
     last_click: (u64, Hit),
     pub theme: Theme,
@@ -373,6 +404,7 @@ impl App {
             edit_brush: std::ptr::null_mut(),
             status: String::new(),
             order_name: String::new(),
+            pop: None,
             full_redraw: true,
             last_click: (0, Hit::None),
             theme: crate::theme::builtins()[0].1,
@@ -507,6 +539,8 @@ impl App {
             Hit::Stop => Rect::xywh(cx + 88.0, cy - 15.0, 30.0, 30.0),
             Hit::Order => Rect::xywh((cx - 214.0).max(self.side_w() + 12.0), cy - 14.0, 104.0, 28.0),
             Hit::Mute => Rect::xywh(self.w - 196.0, cy - 14.0, 28.0, 28.0),
+            Hit::Device => Rect::xywh(self.w - 236.0, cy - 14.0, 28.0, 28.0),
+            Hit::Eq => Rect::xywh(self.w - 270.0, cy - 14.0, 28.0, 28.0),
             Hit::Volume => Rect::new(self.w - 164.0, cy - 10.0, self.w - 28.0, cy + 10.0),
             Hit::Menu => Rect::xywh(14.0, 12.0, 34.0, 34.0),
             Hit::Theme => Rect::xywh(self.w - 50.0 - CAPTION_W, 12.0, 34.0, 34.0),
@@ -1110,7 +1144,12 @@ impl App {
             }
             return Hit::None;
         }
-        for h in [Hit::Menu, Hit::Theme, Hit::WinMin, Hit::WinMax, Hit::WinClose, Hit::ViewTab(View::Playlist), Hit::ViewTab(View::Library), Hit::ViewTab(View::Visual), Hit::Prev, Hit::Play, Hit::Next, Hit::Stop, Hit::Order, Hit::Mute] {
+        if let Some(p) = &self.pop {
+            if p.rect.contains(x, y) {
+                return p.item_at(y).map_or(Hit::None, Hit::PopItem);
+            }
+        }
+        for h in [Hit::Menu, Hit::Theme, Hit::WinMin, Hit::WinMax, Hit::WinClose, Hit::ViewTab(View::Playlist), Hit::ViewTab(View::Library), Hit::ViewTab(View::Visual), Hit::Prev, Hit::Play, Hit::Next, Hit::Stop, Hit::Order, Hit::Eq, Hit::Device, Hit::Mute] {
             if self.btn(h).contains(x, y) {
                 return h;
             }
@@ -1219,11 +1258,78 @@ impl App {
             self.invalidate_hit(h);
         }
     }
+    fn open_pop(&mut self, kind: PopKind) {
+        let mut items: Vec<(String, bool)> = Vec::new();
+        let mut devs = Vec::new();
+        match kind {
+            PopKind::Order => {
+                if let Some(p) = &self.pls {
+                    let cur = p.order();
+                    items = (0..p.order_count()).map(|i| (crate::draw::order_label_pub(&p.order_name(i)), i == cur)).collect();
+                }
+                items.push((String::new(), false)); // separator
+                let sac = self.pb.as_ref().is_some_and(|p| p.stop_after_current());
+                items.push((crate::lang::tr("Stop after current").to_string(), sac));
+            }
+            PopKind::Device => {
+                let (list, cur) = fb::output_devices();
+                for (i, (name, o, d)) in list.into_iter().enumerate() {
+                    items.push((name, Some(i) == cur));
+                    devs.push((o, d));
+                }
+            }
+        }
+        if items.is_empty() {
+            return;
+        }
+        let b = self.btn(if kind == PopKind::Order { Hit::Order } else { Hit::Device });
+        let w = if kind == PopKind::Order { 230.0 } else { 420.0 };
+        let h = items.iter().map(|(s, _)| if s.is_empty() { POP_SEP } else { POP_ROW }).sum::<f32>() + 12.0;
+        let l = if kind == PopKind::Order { b.l } else { b.r - w }.clamp(8.0, (self.w - w - 8.0).max(8.0));
+        let rect = Rect::new(l, (b.t - 8.0 - h).max(TOP), l + w, b.t - 8.0);
+        self.pop = Some(Pop { kind, items, devs, rect });
+        self.invalidate(rect.inset(-2.0, -2.0));
+        self.invalidate(self.bottom());
+    }
+    pub fn close_pop(&mut self) {
+        if let Some(p) = self.pop.take() {
+            self.invalidate(p.rect.inset(-2.0, -2.0));
+            self.invalidate(self.bottom());
+        }
+    }
+    fn pop_pick(&mut self, i: usize) {
+        let Some(p) = self.pop.as_ref() else { return };
+        let (kind, n_orders) = (p.kind, p.items.len().saturating_sub(2));
+        match kind {
+            PopKind::Order if i < n_orders => {
+                if let Some(pls) = &self.pls {
+                    pls.set_order(i);
+                    self.order_name = pls.order_name(i);
+                }
+            }
+            PopKind::Order => {
+                if let Some(pb) = &self.pb {
+                    pb.set_stop_after_current(!pb.stop_after_current());
+                }
+            }
+            PopKind::Device => {
+                if let Some((o, d)) = p.devs.get(i).copied() {
+                    fb::set_output_device(&o, &d);
+                }
+            }
+        }
+        self.close_pop();
+    }
     fn invalidate_hit(&self, h: Hit) {
         match h {
             Hit::Line(_) | Hit::Album(_) | Hit::Scrollbar | Hit::PlTab(_) | Hit::NewPl | Hit::LibSetup => self.invalidate(self.main()),
             Hit::None | Hit::Cover => {}
             Hit::Seek | Hit::Volume | Hit::Spectrum => self.invalidate(self.bottom()),
+            Hit::PopItem(_) => {
+                if let Some(p) = &self.pop {
+                    self.invalidate(p.rect);
+                }
+            }
             other => self.invalidate(self.btn(other).inset(-6.0, -6.0)),
         }
     }
@@ -1247,6 +1353,14 @@ impl App {
     /// Mouse down. Returns a popup to show outside of the app borrow.
     pub fn on_down(&mut self, x: f32, y: f32, ctrl: bool, shift: bool) -> Option<Popup> {
         let h = self.hit(x, y);
+        // a click outside an open popover only closes it
+        if self.pop.is_some() && !matches!(h, Hit::PopItem(_)) {
+            let was = self.pop.as_ref().map(|p| p.kind);
+            self.close_pop();
+            if matches!((h, was), (Hit::Order, Some(PopKind::Order)) | (Hit::Device, Some(PopKind::Device))) || !h.clickable() {
+                return None;
+            }
+        }
         let now = unsafe { GetTickCount64() };
         let dbl = self.last_click.1 == h && now - self.last_click.0 < unsafe { GetDoubleClickTime() } as u64;
         self.last_click = (now, h);
@@ -1294,10 +1408,12 @@ impl App {
             Hit::Next => pb.map_or((), |p| p.start(fb::CMD_NEXT)),
             Hit::Stop => pb.map_or((), |p| p.stop()),
             Hit::Play => self.play_pause(),
-            Hit::Order => {
-                let r = self.btn(Hit::Order);
-                return Some(Popup::OrderMenu(r.l as i32, r.t as i32));
+            Hit::Order => self.open_pop(PopKind::Order),
+            Hit::Device => self.open_pop(PopKind::Device),
+            Hit::Eq => {
+                fb::run_menu_path(&["View", "DSP", "Equalizer"]);
             }
+            Hit::PopItem(i) => self.pop_pick(i),
             Hit::Mute => {
                 let db = if self.vol_db <= -99.0 { 0.0 } else { -100.0 };
                 if let Some(p) = pb {
@@ -1545,6 +1661,7 @@ impl App {
         let ctrl = unsafe { GetKeyState(VK_CONTROL) } < 0;
         let shift = unsafe { GetKeyState(VK_SHIFT) } < 0;
         match vk {
+            VK_ESCAPE if self.pop.is_some() => self.close_pop(),
             VK_ESCAPE if self.mode != Mode::Full => self.set_mode(Mode::Full),
             VK_F11 => self.set_mode(if self.mode == Mode::Tv { Mode::Full } else { Mode::Tv }),
             0x71 if self.mode == Mode::Full && self.view == View::Playlist => self.pl_start_rename(self.pl.playlist), // F2
@@ -1618,13 +1735,6 @@ impl App {
             if let Some(pls) = &self.pls {
                 pls.play(self.pl.playlist, r.index);
             }
-        }
-    }
-    pub fn open_folder_of_selected(&self) {
-        if let Some(r) = self.pl.rows.iter().find(|r| r.selected) {
-            let arg = crate::gfx::utf16(&format!("/select,\"{}\"\0", r.path));
-            let exe = crate::gfx::utf16("explorer.exe\0");
-            unsafe { ShellExecuteW(self.hwnd, std::ptr::null(), exe.as_ptr(), arg.as_ptr(), std::ptr::null(), SW_SHOWNORMAL) };
         }
     }
 
@@ -1716,6 +1826,7 @@ impl App {
             self.edit_brush = CreateSolidBrush(colorref(bg));
             let v: u32 = self.dark as u32;
             DwmSetWindowAttribute(self.hwnd, 20, &v as *const u32 as *const _, 4); // immersive dark title bar
+            crate::win::menus_follow_theme(self.dark);
             InvalidateRect(self.edit, std::ptr::null(), 1);
         }
         self.invalidate_all();

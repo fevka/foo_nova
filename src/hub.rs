@@ -603,7 +603,9 @@ impl App {
         let pos = if self.playing { self.pb.as_ref().map_or(0.0, |p| p.position()) } else { 0.0 };
         let vol = self.vol_db;
         let main_up = unsafe { IsWindowVisible(self.hwnd) != 0 && IsIconic(self.hwnd) == 0 };
+        let corners = self.theme.corners;
         let Some(hub) = self.hub.as_mut() else { return };
+        hub.g.corners = corners;
         if !hub.g.begin(hub.hwnd) {
             return;
         }

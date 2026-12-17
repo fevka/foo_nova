@@ -247,6 +247,7 @@ pub static TR: &[(&str, &str)] = &[
     ("GLOW", "IŞILTI"),
     ("Off", "Kapalı"),
     ("Soft", "Hafif"),
+    ("Stop after current", "Bu parçadan sonra dur"),
     ("Medium", "Orta"),
     ("Strong", "Güçlü"),
     ("BACKGROUND", "ARKA PLAN"),
