@@ -20,6 +20,12 @@ pub const TILE: f32 = 176.0;
 pub const TILE_TEXT: f32 = 48.0;
 pub const TILE_GAP: f32 = 22.0;
 pub const TIMER_ID: usize = 1;
+/// One-shot: the hint of the hovered button appears after a short rest.
+pub const TIMER_TIP: usize = 2;
+/// One-shot: the Media Library changed; rebuild the album grid once the burst of notifications is over.
+pub const TIMER_LIB: usize = 3;
+/// Posted by the search box: wParam 1 = Enter (play the first match), 0 = Esc (clear and leave).
+pub const WM_SEARCH_KEY: u32 = 0x8000 + 10;
 pub const LYRIC_H: f32 = 30.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -63,6 +69,7 @@ pub enum Hit {
     Eq,
     Device,
     PopItem(usize),
+    Time,
 }
 impl Hit {
     pub fn clickable(self) -> bool {
@@ -86,11 +93,17 @@ pub struct Pop {
     pub items: Vec<(String, bool)>,
     pub devs: Vec<(crate::Guid, crate::Guid)>,
     pub rect: Rect,
+    /// A list taller than the window scrolls with the wheel.
+    pub scroll: f32,
+    pub content: f32,
 }
 impl Pop {
+    pub fn max_scroll(&self) -> f32 {
+        (self.content - self.rect.h()).max(0.0)
+    }
     /// Row rect of item `i`.
     pub fn row(&self, i: usize) -> Rect {
-        let y = self.rect.t + 6.0 + self.items[..i].iter().map(|(s, _)| if s.is_empty() { POP_SEP } else { POP_ROW }).sum::<f32>();
+        let y = self.rect.t + 6.0 - self.scroll + self.items[..i].iter().map(|(s, _)| if s.is_empty() { POP_SEP } else { POP_ROW }).sum::<f32>();
         Rect::new(self.rect.l + 6.0, y, self.rect.r - 6.0, y + if self.items[i].0.is_empty() { POP_SEP } else { POP_ROW })
     }
     pub fn item_at(&self, y: f32) -> Option<usize> {
@@ -103,6 +116,8 @@ pub enum Popup {
     RowMenu(i32, i32),
     ThemeMenu(i32, i32),
     TabMenu(i32, i32, usize),
+    /// The "+" next to the playlist selector: add files, folders, playlists.
+    AddMenu(i32, i32),
     /// Library right-click: album index, and the track on the album page.
     LibMenu(i32, i32, usize, Option<usize>),
 }
@@ -113,6 +128,9 @@ enum Drag {
     Seek,
     Volume,
     Scroll(f32),
+    /// Pressed on a playlist row at y0: becomes a reorder drag once the mouse has moved. `click`: the row
+    /// was already selected, so the click that would reduce the selection to it waits for mouse-up.
+    Rows { y0: f32, line: usize, click: bool, active: bool },
 }
 
 /// Window layouts: the full player, a small always-on-top player, and a full-screen "10-foot" view.
@@ -244,6 +262,12 @@ pub struct PlView {
     pub focus: usize,
     pub tabs: Vec<(String, Rect)>,
     pub playing_row: Option<usize>,
+    /// Item count of the playlist when the rows were built.
+    pub total: usize,
+    /// Length of the playback queue: rows only ask the core for their queue position when it is not empty.
+    pub queue_n: usize,
+    /// Reorder drag: the dragged rows go before this row.
+    pub drop_row: Option<usize>,
 }
 
 pub struct Album {
@@ -276,12 +300,20 @@ pub struct Lyrics {
     pub synced: bool,
     pub lines: Vec<(f64, String)>,
     pub current: Option<usize>,
+    /// Unsynced lyrics as one paragraph, and its measured (width, height): measured once per track and width.
+    pub text: String,
+    pub height: Option<(f32, f32)>,
+    /// Unsynced lyrics scrolled by hand: the offset stays until the next track.
+    pub manual: Option<f32>,
 }
 
 struct CoverSlot {
     bmp: Option<Com>,
     pending: bool,
     used: u64,
+    accent: Option<[f32; 3]>,
+    /// Decodes that could not become a bitmap (no render target yet); retried from the next paint.
+    retry: u8,
 }
 
 pub struct App {
@@ -316,7 +348,15 @@ pub struct App {
     pub bars: Vec<f32>,
     pub show_spectrum: bool,
     spec_ref: f32,
-    timer: bool,
+    timer: u32, // interval in ms, 0 = off
+    pre_mute: f32,
+    nova_pl: Option<usize>, // the "Nova" playlist play_album made
+    edit_font_scale: f32,
+    typed: String, // type-to-find text
+    typed_at: u64,
+    clip: Vec<Ptr>, // own cut/copy list, used when the core has no clipboard commands
+    pub tip: Option<Hit>,
+    pub time_left: bool, // right of the seekbar: remaining time (else the track length)
     pub hover: Hit,
     drag: Drag,
     pub seek_preview: Option<f64>,
@@ -360,7 +400,7 @@ pub struct App {
     pub req_cooldown_s: u64,
     pub settings: Option<Box<crate::settings::Settings>>,
     pub theme_image: Option<String>, // "file:<path>" of the theme's background picture
-    pub rename: Option<(usize, HWND)>, // playlist being renamed + its inline edit
+    pub rename: Option<(usize, HWND, String)>, // playlist being renamed, its inline edit, the name it had
     pub np_dir: String,       // folder for nowplaying.json; empty = off
     pub np_file_last: String, // last written content, to skip identical writes
 }
@@ -408,7 +448,15 @@ impl App {
             bars: vec![0.0; SPEC_BARS],
             show_spectrum: true,
             spec_ref: -200.0,
-            timer: false,
+            timer: 0,
+            pre_mute: 0.0,
+            nova_pl: None,
+            edit_font_scale: 0.0,
+            typed: String::new(),
+            typed_at: 0,
+            clip: Vec::new(),
+            tip: None,
+            time_left: true,
             hover: Hit::None,
             drag: Drag::None,
             seek_preview: None,
@@ -580,6 +628,11 @@ impl App {
         let s = self.side_w();
         Rect::new(s + 64.0, self.h - 26.0, self.w - 84.0, self.h - 14.0)
     }
+    /// The time right of the seekbar; a click switches between remaining time and track length.
+    pub fn time_rect(&self) -> Rect {
+        let s = self.seek_rect();
+        Rect::new(s.r + 10.0, s.t - 6.0, s.r + 70.0, s.b + 6.0)
+    }
     pub fn spectrum_rect(&self) -> Rect {
         Rect::new(20.0, self.h - BOTTOM + 16.0, self.side_w() - 20.0, self.h - 16.0)
     }
@@ -608,12 +661,16 @@ impl App {
     // ---------- foobar events ----------
     pub fn on_events(&mut self, flags: u32) {
         use crate::ui::ev::*;
+        if flags & PLAYLIST != 0 {
+            self.pl.dirty = true; // first: the handlers below then work on fresh rows
+            self.invalidate(self.main());
+        }
         if flags & (NEW_TRACK | EDITED | DYN) != 0 {
             self.refresh_now_playing();
         }
         if flags & (NEW_TRACK | STOP | PAUSE) != 0 {
             self.refresh_state();
-            self.pl.dirty = true; // playing marker moved
+            self.update_playing_row(flags & NEW_TRACK != 0);
         }
         if flags & SEEK != 0 {
             self.pos = self.pb.as_ref().map_or(0.0, |p| p.position());
@@ -624,14 +681,31 @@ impl App {
             self.vol_db = self.pb.as_ref().map_or(0.0, |p| p.volume());
             self.invalidate(self.bottom());
         }
-        if flags & PLAYLIST != 0 {
-            self.pl.dirty = true;
+        if flags & (PLAYLIST | ORDER) != 0 {
             let o = self.pls.as_ref().map(|p| p.order_name(p.order())).unwrap_or_default();
             if o != self.order_name {
                 self.order_name = o;
                 self.invalidate(self.bottom());
             }
-            self.invalidate(self.main());
+        }
+        if flags & SELECTION != 0 && !self.pl.dirty {
+            self.refresh_selection();
+        }
+        if flags & ENSURE != 0 {
+            self.sync_playlist();
+            self.show_index(crate::ui::ensure_item());
+        }
+        if flags & QUEUE != 0 {
+            self.pl.queue_n = self.pls.as_ref().map_or(0, |p| p.queue_count());
+            self.invalidate(self.list());
+        }
+        if flags & LIBRARY != 0 {
+            self.lib.built = false;
+            if self.view == View::Library {
+                // a library scan reports in many small batches: rebuild once, after they stop
+                // shortcut: any change re-formats the whole library; patch single albums if large libraries lag
+                unsafe { SetTimer(self.hwnd, TIMER_LIB, 500, std::ptr::null()) };
+            }
         }
         if flags & NEW_TRACK != 0 && self.safe_mode && self.no_stream_tag() {
             if let Some(pb) = &self.pb {
@@ -675,16 +749,83 @@ impl App {
     }
 
     pub fn update_timer(&mut self) {
-        let want = self.playing && !self.paused && !unsafe { IsIconic(self.hwnd) != 0 };
+        let run = self.playing && !self.paused && !unsafe { IsIconic(self.hwnd) != 0 };
+        // 30 fps only while bars are on screen; position, seekbar and lyrics are fine at 4 per second
+        let fast = self.mode == Mode::Full && (self.show_spectrum || self.view == View::Visual);
+        let want = if !run { 0 } else if fast { 33 } else { 250 };
         if want != self.timer {
             self.timer = want;
             unsafe {
-                if want {
-                    SetTimer(self.hwnd, TIMER_ID, 33, std::ptr::null());
+                if want > 0 {
+                    SetTimer(self.hwnd, TIMER_ID, want, std::ptr::null());
                 } else {
                     KillTimer(self.hwnd, TIMER_ID);
                 }
             }
+        }
+    }
+
+    pub fn on_timer_id(&mut self, id: usize) {
+        match id {
+            TIMER_ID => self.on_timer(),
+            TIMER_TIP => {
+                unsafe { KillTimer(self.hwnd, TIMER_TIP) };
+                if self.mode == Mode::Full && self.tip_text(self.hover).is_some() {
+                    self.tip = Some(self.hover);
+                    self.invalidate(self.tip_rect(self.hover));
+                }
+            }
+            TIMER_LIB => {
+                unsafe { KillTimer(self.hwnd, TIMER_LIB) };
+                if self.view == View::Library && !self.lib.built {
+                    self.reload_library();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // ---------- button hints ----------
+    /// English hint of a button (translated when drawn); None for everything that explains itself.
+    pub fn tip_text(&self, h: Hit) -> Option<&'static str> {
+        Some(match h {
+            Hit::Menu => "Menu",
+            Hit::Theme => "Theme",
+            Hit::WinMin => "Minimize",
+            Hit::WinMax => "Maximize / restore",
+            Hit::WinClose => "Close",
+            Hit::Prev => "Previous",
+            Hit::Play => "Play / pause",
+            Hit::Next => "Next",
+            Hit::Stop => "Stop",
+            Hit::Order => "Playback order",
+            Hit::Eq => "Equalizer",
+            Hit::Device => "Output device",
+            Hit::Mute => "Mute",
+            Hit::NewPl => "Add files, folders, playlists",
+            Hit::LibMode(0) => "Large grid",
+            Hit::LibMode(1) => "Small grid",
+            Hit::LibMode(_) => "List",
+            Hit::Time => "Remaining time / track length",
+            _ => return None,
+        })
+    }
+    /// Where the hint of `h` is drawn: under buttons of the top half, above those of the bottom half.
+    pub fn tip_rect(&self, h: Hit) -> Rect {
+        let b = match h {
+            Hit::NewPl => self.new_tab_rect(),
+            Hit::Time => self.time_rect(),
+            _ => self.btn(h),
+        };
+        const W: f32 = 240.0;
+        let l = (b.cx() - W / 2.0).clamp(4.0, (self.w - W - 4.0).max(4.0));
+        let t = if b.cy() > self.h / 2.0 { b.t - 32.0 } else { b.b + 8.0 };
+        Rect::xywh(l, t, W, 24.0)
+    }
+    fn hide_tip(&mut self) {
+        unsafe { KillTimer(self.hwnd, TIMER_TIP) };
+        if let Some(t) = self.tip.take() {
+            self.invalidate(self.tip_rect(t));
         }
     }
 
@@ -737,7 +878,7 @@ impl App {
         let path = self.np.path.clone();
         let px = self.cover_px(self.cover_rect().w());
         self.request_cover(&path, &path, px, true);
-        self.request_cover(&path, &path, 8, false);
+        self.request_cover(&path, &path, 8, true);
         self.invalidate_all();
     }
 
@@ -755,21 +896,36 @@ impl App {
             return;
         }
         let k = (key.to_string(), size);
-        if self.covers.contains_key(&k) {
+        if let Some(s) = self.covers.get(&k) {
+            // a cover that is still cached brings its colour back with it
+            if let (true, Some(a)) = (accent, s.accent) {
+                self.set_cover_accent(a);
+            }
             return;
         }
-        self.covers.insert(k, CoverSlot { bmp: None, pending: true, used: self.tick });
+        self.covers.insert(k, CoverSlot { bmp: None, pending: true, used: self.tick, accent: None, retry: 0 });
         let _ = self.jobs.send(img::Job { key: key.to_string(), path: path.to_string(), size, accent });
+    }
+    fn set_cover_accent(&mut self, a: [f32; 3]) {
+        self.cover_accent = Color { r: a[0], g: a[1], b: a[2], a: 1.0 };
+        self.accent = self.theme.accent.unwrap_or(self.cover_accent);
     }
     /// Cached cover bitmap; schedules a decode if missing.
     pub fn cover(&mut self, key: &str, path: &str, size: u32) -> Option<Com> {
         self.tick += 1;
         let k = (key.to_string(), size);
+        let accent = key == self.np.path; // the playing track's cover always carries its colour
         if let Some(s) = self.covers.get_mut(&k) {
             s.used = self.tick;
-            return s.bmp.clone();
+            if s.pending || s.retry == 0 || s.retry > 2 {
+                return s.bmp.clone();
+            }
+            // decoded while there was no render target: we are painting now, so there is one
+            s.pending = true;
+            let _ = self.jobs.send(img::Job { key: key.to_string(), path: path.to_string(), size, accent });
+            return None;
         }
-        self.request_cover(key, path, size, false);
+        self.request_cover(key, path, size, accent);
         None
     }
     pub fn on_covers_ready(&mut self) {
@@ -782,16 +938,19 @@ impl App {
             }
             any = true;
             let bmp = d.img.as_ref().and_then(|i| self.g.bitmap(i.w, i.h, &i.px));
-            if let Some(a) = d.img.as_ref().and_then(|i| i.accent) {
+            let accent = d.img.as_ref().and_then(|i| i.accent);
+            if let Some(a) = accent {
                 if d.key == self.np.path {
-                    self.cover_accent = Color { r: a[0], g: a[1], b: a[2], a: 1.0 };
-                    self.accent = self.theme.accent.unwrap_or(self.cover_accent);
+                    self.set_cover_accent(a);
                     self.publish_web(); // overlays follow the cover colour
                 }
             }
+            let lost = d.img.is_some() && bmp.is_none();
             if let Some(s) = self.covers.get_mut(&(d.key, d.size)) {
                 s.bmp = bmp;
                 s.pending = false;
+                s.accent = accent.or(s.accent);
+                s.retry = if lost { s.retry + 1 } else { 0 };
             }
         }
         if any {
@@ -833,6 +992,7 @@ impl App {
         let mut s = PfcStr::new();
         let needle = self.search.to_lowercase();
         let mut rows = Vec::with_capacity(items.len());
+        let index_count = items.len();
         for (index, it) in items.into_iter().enumerate() {
             if let Some(tf) = &self.row_tf {
                 tf.format(&it.handle, &mut s);
@@ -863,7 +1023,11 @@ impl App {
             }
             rows.push(row);
         }
-        self.pl.playing_row = playing.and_then(|i| rows.iter().position(|r| r.index == i));
+        self.pl.playing_row = playing.and_then(|i| rows.binary_search_by_key(&i, |r| r.index).ok());
+        self.pl.total = index_count;
+        self.pl.queue_n = pls.queue_count();
+        self.pl.anchor = self.pl.anchor.filter(|&a| a < rows.len()); // a stale anchor would index past the rows
+        self.pl.drop_row = None;
         // groups and lines
         let mut groups: Vec<Group> = Vec::new();
         for (i, r) in rows.iter().enumerate() {
@@ -930,8 +1094,86 @@ impl App {
         lines.get(i).filter(|l| y >= l.y).map(|_| i)
     }
 
+    /// Rebuilds the rows when they no longer describe the active playlist. Input handlers call this first:
+    /// rows are otherwise rebuilt only when painting, and a click must never index with stale rows.
+    fn sync_playlist(&mut self) {
+        let stale = self.pls.as_ref().is_some_and(|p| {
+            let a = p.active();
+            a != self.pl.playlist || p.item_count(a) != self.pl.total
+        });
+        if self.pl.dirty || stale {
+            self.rebuild_playlist();
+        }
+    }
+
+    /// Selection or focus changed in the core: update the flags, keep the formatted rows.
+    fn refresh_selection(&mut self) {
+        let Some(pls) = &self.pls else { return };
+        let pl = self.pl.playlist;
+        let sel = pls.selection(pl);
+        if pls.active() != pl || sel.len() != self.pl.total {
+            self.pl.dirty = true;
+        } else {
+            for r in &mut self.pl.rows {
+                r.selected = sel.get(r.index).copied().unwrap_or(false);
+            }
+            self.pl.focus = pls.focus(pl);
+        }
+        self.invalidate(self.list());
+    }
+
+    /// Play state changed: only the playing marker moves. On a new track the list follows it,
+    /// unless the user is dragging something.
+    fn update_playing_row(&mut self, follow: bool) {
+        let follow = follow && self.view == View::Playlist && self.mode == Mode::Full && self.drag == Drag::None;
+        if self.pl.dirty {
+            if !follow {
+                return; // the next paint rebuilds everything anyway
+            }
+            self.rebuild_playlist();
+        } else if let Some(pls) = &self.pls {
+            let pl = self.pl.playlist;
+            let playing = pls.playing_location().filter(|(p, _)| *p == pl).map(|(_, i)| i);
+            self.pl.playing_row = playing.and_then(|i| self.pl.rows.binary_search_by_key(&i, |r| r.index).ok());
+        }
+        if let (true, Some(r)) = (follow, self.pl.playing_row) {
+            self.ensure_row_visible(r);
+        }
+        self.invalidate(self.main());
+    }
+
+    /// Scrolls to playlist item `index` if the search filter shows it.
+    fn show_index(&mut self, index: usize) {
+        if let Ok(r) = self.pl.rows.binary_search_by_key(&index, |r| r.index) {
+            self.ensure_row_visible(r);
+            self.invalidate(self.main());
+        }
+    }
+
+    /// Activates the playlist that is playing and scrolls to the playing track.
+    pub fn jump_to_playing(&mut self) {
+        let Some((pl, i)) = self.pls.as_ref().and_then(|p| p.playing_location()) else { return };
+        self.set_view(View::Playlist);
+        if let Some(p) = &self.pls {
+            p.set_active(pl);
+        }
+        self.rebuild_playlist();
+        self.show_index(i);
+        self.invalidate(self.main());
+    }
+
+    /// Index in `lines` of row `row` (lines are headers and rows in row order).
+    pub fn line_of_row(&self, row: usize) -> Option<usize> {
+        let groups = &self.pl.groups;
+        let i = self.pl.lines.partition_point(|l| match l.kind {
+            LineKind::Row(r) => r < row,
+            LineKind::Header(g) => groups.get(g).is_some_and(|g| g.first <= row),
+        });
+        self.pl.lines.get(i).filter(|l| matches!(l.kind, LineKind::Row(r) if r == row)).map(|_| i)
+    }
+
     pub fn ensure_row_visible(&mut self, row: usize) {
-        if let Some(l) = self.pl.lines.iter().find(|l| matches!(l.kind, LineKind::Row(r) if r == row)) {
+        if let Some(l) = self.line_of_row(row).map(|i| &self.pl.lines[i]) {
             let h = self.list().h();
             if l.y < self.pl.scroll {
                 self.pl.scroll = (l.y - HEADER_H).max(0.0);
@@ -1073,6 +1315,20 @@ impl App {
         self.lib.albums = albums;
         self.filter_library();
     }
+    /// The Media Library changed: rebuild the albums, keep the scroll position and the open album.
+    fn reload_library(&mut self) {
+        let open = self.lib.open.and_then(|i| self.lib.albums.get(i)).map(|a| (a.artist.clone(), a.title.clone()));
+        let (scroll, back) = (self.lib.scroll, self.lib.back_scroll);
+        self.lib.built = false;
+        self.build_library();
+        if let Some(i) = open.and_then(|(artist, title)| self.lib.albums.iter().position(|a| a.artist == artist && a.title == title)) {
+            self.open_album(i);
+            self.lib.back_scroll = back;
+        }
+        self.lib.scroll = scroll;
+        self.clamp_scroll();
+        self.invalidate(self.main());
+    }
     fn filter_library(&mut self) {
         self.lib.open = None; // a new search shows the matching albums
         let n = self.search.to_lowercase();
@@ -1088,7 +1344,10 @@ impl App {
         let Some(pls) = &self.pls else { return };
         let Some(a) = self.lib.albums.get(i) else { return };
         let handles: Vec<Ptr> = a.tracks.iter().map(|(_, h)| h.clone()).collect();
-        let pl = pls.find_or_create("Nova");
+        // the playlist Nova made itself wins over another one that happens to be called "Nova"
+        let pl = self.nova_pl.filter(|&i| i < pls.count() && pls.name(i) == "Nova").unwrap_or_else(|| pls.find_or_create("Nova"));
+        self.nova_pl = Some(pl);
+        pls.undo_backup(pl); // Ctrl+Z brings back what the playlist held
         pls.remove(pl, &Bits::new(BitsKind::All(true)));
         pls.insert(pl, 0, &handles);
         pls.set_active(pl);
@@ -1103,6 +1362,9 @@ impl App {
         if let Some(t) = text {
             let (synced, lines) = parse_lrc(&t);
             self.lyrics.synced = synced;
+            if !synced {
+                self.lyrics.text = lines.iter().map(|l| l.1.as_str()).collect::<Vec<_>>().join("\n");
+            }
             self.lyrics.lines = lines;
         } else if self.lyrics_online && !self.np.path.is_empty() {
             if let Some(prof) = fb::profile_path() {
@@ -1141,7 +1403,11 @@ impl App {
             let sec = self.pos as i64;
             if force || (!self.lyrics.lines.is_empty() && self.lyrics.current != Some(sec as usize)) {
                 self.lyrics.current = Some(sec.max(0) as usize); // unsynced: holds the last painted second
-                self.invalidate(self.lyrics_rect());
+                // the text only moves by itself when it is taller than its box and was not scrolled by hand
+                let still = self.lyrics.manual.is_some() || self.lyrics.height.is_some_and(|(_, th)| th <= self.lyrics_rect().h() - 20.0);
+                if force || !still {
+                    self.invalidate(self.lyrics_rect());
+                }
             }
             return;
         }
@@ -1153,8 +1419,20 @@ impl App {
         }
     }
 
+    /// Scroll offset of unsynced lyrics of height `th` in a box `inner_h` high: set by hand, else it
+    /// follows the song position.
+    pub fn lyrics_offset(&self, th: f32, inner_h: f32) -> f32 {
+        let max = (th - inner_h).max(0.0);
+        match self.lyrics.manual {
+            Some(m) => m.min(max),
+            None if self.np.length > 0.0 => max * (self.pos / self.np.length).clamp(0.0, 1.0) as f32,
+            None => 0.0,
+        }
+    }
+
     // ---------- timer: position, lyrics, spectrum ----------
     pub fn on_timer(&mut self) {
+        self.update_timer(); // the spectrum may have been switched from the settings window
         let Some(pb) = &self.pb else { return };
         let old = self.pos;
         self.pos = pb.position();
@@ -1238,6 +1516,9 @@ impl App {
         }
         if self.seek_rect().inset(0.0, -8.0).contains(x, y) {
             return Hit::Seek;
+        }
+        if self.time_rect().contains(x, y) {
+            return Hit::Time;
         }
         if self.spectrum_rect().contains(x, y) {
             return Hit::Spectrum;
@@ -1338,6 +1619,23 @@ impl App {
                 self.invalidate(self.main());
                 return;
             }
+            Drag::Rows { y0, line, click, active } => {
+                // shortcut: no reordering in a filtered list, hidden rows have no place in the visible order
+                if (!active && (y - y0).abs() < 5.0) || !self.search.is_empty() {
+                    return;
+                }
+                self.drag = Drag::Rows { y0, line, click, active: true };
+                // shortcut: dragging past an edge scrolls only while the mouse moves; a timer would make it continuous
+                let l = self.list();
+                if y < l.t + 12.0 {
+                    self.set_scroll(self.pl.scroll - ROW_H);
+                } else if y > l.b - 12.0 {
+                    self.set_scroll(self.pl.scroll + ROW_H);
+                }
+                self.pl.drop_row = Some(self.drop_row_at(y));
+                self.invalidate(self.main());
+                return;
+            }
             Drag::None => {}
         }
         let h = self.hit(x, y);
@@ -1346,7 +1644,48 @@ impl App {
             self.hover = h;
             self.invalidate_hit(old);
             self.invalidate_hit(h);
+            if self.tip.is_some() || self.tip_text(old).is_some() {
+                self.hide_tip(); // not for every row the mouse crosses
+            }
+            if self.mode == Mode::Full && self.tip_text(h).is_some() {
+                unsafe { SetTimer(self.hwnd, TIMER_TIP, 500, std::ptr::null()) };
+            }
         }
+    }
+    /// Row before which a drop at window y lands (rows.len(): after the last one).
+    fn drop_row_at(&self, y: f32) -> usize {
+        let ly = y - self.list().t + self.pl.scroll;
+        let i = self.pl.lines.partition_point(|l| l.y + l.h * 0.5 <= ly);
+        self.pl.lines[i..].iter().find_map(|l| if let LineKind::Row(r) = l.kind { Some(r) } else { None }).unwrap_or(self.pl.rows.len())
+    }
+    /// Moves the selected rows before row `at`, as one undoable step.
+    fn move_selected(&mut self, at: usize) {
+        let Some(pls) = &self.pls else { return };
+        let pl = self.pl.playlist;
+        if !self.search.is_empty() || self.pl.rows.len() != pls.item_count(pl) {
+            return;
+        }
+        let sel: Vec<bool> = self.pl.rows.iter().map(|r| r.selected).collect();
+        let order = reorder_order(&sel, at);
+        if order.iter().enumerate().any(|(i, &o)| i != o) {
+            pls.undo_backup(pl);
+            pls.reorder_items(pl, &order);
+            self.pl.dirty = true;
+        }
+    }
+    /// Where files dropped at (x, y) go: the active playlist, before the row under the mouse or at the end.
+    pub fn drop_target(&mut self, x: f32, y: f32) -> (usize, usize) {
+        self.sync_playlist();
+        let at = match self.hit(x, y) {
+            Hit::Line(i) if self.mode == Mode::Full => match self.pl.lines.get(i).map(|l| l.kind) {
+                Some(LineKind::Row(r)) => self.pl.rows.get(r),
+                Some(LineKind::Header(g)) => self.pl.groups.get(g).and_then(|g| self.pl.rows.get(g.first)),
+                None => None,
+            }
+            .map(|r| r.index),
+            _ => None,
+        };
+        (self.pl.playlist, at.unwrap_or(usize::MAX))
     }
     fn open_pop(&mut self, kind: PopKind) {
         let mut items: Vec<(String, bool)> = Vec::new();
@@ -1383,7 +1722,7 @@ impl App {
         }
         let h = items.iter().map(|(s, _)| if s.is_empty() { POP_SEP } else { POP_ROW }).sum::<f32>() + 12.0;
         let rect = if kind == PopKind::Playlists {
-            // drops down from the selector; shortcut: no scrolling, a very long list is cut at the bottom bar
+            // drops down from the selector; a list longer than the window scrolls with the wheel
             let b = self.pl.tabs.get(self.pl.playlist).map_or(Rect::xywh(self.main().l + 16.0, self.main().t + 10.0, 200.0, 30.0), |t| t.1);
             let w = 380.0f32.max(b.w());
             Rect::new(b.l, b.b + 6.0, b.l + w, (b.b + 6.0 + h).min(self.h - BOTTOM - 6.0))
@@ -1393,7 +1732,11 @@ impl App {
             let l = if kind == PopKind::Order { b.l } else { b.r - w }.clamp(8.0, (self.w - w - 8.0).max(8.0));
             Rect::new(l, (b.t - 8.0 - h).max(TOP), l + w, b.t - 8.0)
         };
-        self.pop = Some(Pop { kind, items, devs, rect });
+        let mut pop = Pop { kind, items, devs, rect, scroll: 0.0, content: h };
+        if let Some(cur) = pop.items.iter().position(|i| i.1) {
+            pop.scroll = (pop.row(cur).cy() - rect.cy()).clamp(0.0, pop.max_scroll()); // open on the current item
+        }
+        self.pop = Some(pop);
         self.invalidate(rect.inset(-2.0, -2.0));
         self.invalidate(self.bottom());
     }
@@ -1440,9 +1783,20 @@ impl App {
     }
     fn invalidate_hit(&self, h: Hit) {
         match h {
-            Hit::Line(_) | Hit::Album(_) | Hit::Scrollbar | Hit::PlTab(_) | Hit::NewPl | Hit::LibSetup | Hit::LibBack | Hit::AlbumPlay | Hit::AlbumTrack(_) => self.invalidate(self.main()),
+            Hit::Line(i) => {
+                // only this row: moving over the list repaints two rows, not the whole list
+                if let Some(ln) = self.pl.lines.get(i) {
+                    let l = self.list();
+                    let y = l.t + ln.y - self.pl.scroll;
+                    let r = Rect::new(l.l - 4.0, y.max(l.t), l.r, (y + ln.h).min(l.b));
+                    if r.b > r.t {
+                        self.invalidate(r);
+                    }
+                }
+            }
+            Hit::Album(_) | Hit::Scrollbar | Hit::PlTab(_) | Hit::NewPl | Hit::LibSetup | Hit::LibBack | Hit::AlbumPlay | Hit::AlbumTrack(_) => self.invalidate(self.main()),
             Hit::None | Hit::Cover => {}
-            Hit::Seek | Hit::Volume | Hit::Spectrum => self.invalidate(self.bottom()),
+            Hit::Seek | Hit::Volume | Hit::Spectrum | Hit::Time => self.invalidate(self.bottom()),
             Hit::PopItem(_) => {
                 if let Some(p) = &self.pop {
                     self.invalidate(p.rect);
@@ -1468,20 +1822,55 @@ impl App {
         self.invalidate(self.bottom());
     }
 
+    /// Volume up or down by `d` dB; under -60 dB it is off.
+    pub fn nudge_volume(&mut self, d: f32) {
+        let from = if self.vol_db <= -99.0 && d > 0.0 { -60.0 } else { self.vol_db };
+        let db = (from + d).min(0.0);
+        let db = if db < -60.0 { -100.0 } else { db };
+        if let Some(pb) = &self.pb {
+            pb.set_volume(db);
+        }
+        self.vol_db = db; // key repeat adds up without waiting for the core's callback
+        self.invalidate(self.bottom());
+    }
+    /// Mute remembers the volume and gives it back.
+    pub fn toggle_mute(&mut self) {
+        let Some(pb) = &self.pb else { return };
+        if self.vol_db <= -99.0 {
+            pb.set_volume(self.pre_mute);
+        } else {
+            self.pre_mute = self.vol_db;
+            pb.set_volume(-100.0);
+        }
+    }
+    pub fn seek_by(&mut self, secs: f64) {
+        let Some(pb) = &self.pb else { return };
+        if pb.is_playing() && pb.can_seek() {
+            let t = (pb.position() + secs).max(0.0);
+            pb.seek(if self.np.length > 0.0 { t.min(self.np.length) } else { t });
+        }
+    }
+
     /// Mouse down. Returns a popup to show outside of the app borrow.
     pub fn on_down(&mut self, x: f32, y: f32, ctrl: bool, shift: bool) -> Option<Popup> {
+        self.sync_playlist();
+        self.hide_tip();
         let h = self.hit(x, y);
+        let now = unsafe { GetTickCount64() };
+        let dbl = self.last_click.1 == h && now - self.last_click.0 < unsafe { GetDoubleClickTime() } as u64;
+        self.last_click = (now, h);
         // a click outside an open popover only closes it
         if self.pop.is_some() && !matches!(h, Hit::PopItem(_)) {
             let was = self.pop.as_ref().map(|p| p.kind);
             self.close_pop();
+            if let (Hit::PlTab(i), true) = (h, dbl) {
+                self.pl_start_rename(i); // the first click of the double-click opened the list
+                return None;
+            }
             if matches!((h, was), (Hit::Order, Some(PopKind::Order)) | (Hit::Device, Some(PopKind::Device)) | (Hit::PlTab(_), Some(PopKind::Playlists))) || !h.clickable() {
                 return None;
             }
         }
-        let now = unsafe { GetTickCount64() };
-        let dbl = self.last_click.1 == h && now - self.last_click.0 < unsafe { GetDoubleClickTime() } as u64;
-        self.last_click = (now, h);
         let pb = self.pb.as_ref();
         match h {
             Hit::Menu => {
@@ -1517,7 +1906,15 @@ impl App {
             }
             Hit::PlTab(i) if dbl => self.pl_start_rename(i),
             Hit::PlTab(_) => self.open_pop(PopKind::Playlists),
-            Hit::NewPl => self.pl_new(),
+            Hit::NewPl => {
+                let r = self.new_tab_rect();
+                return Some(Popup::AddMenu(r.l as i32, r.b as i32));
+            }
+            Hit::Time => {
+                self.time_left = !self.time_left;
+                self.save_config();
+                self.invalidate(self.bottom());
+            }
             Hit::Prev => pb.map_or((), |p| p.start(fb::CMD_PREV)),
             Hit::Next => pb.map_or((), |p| p.start(fb::CMD_NEXT)),
             Hit::Stop => pb.map_or((), |p| p.stop()),
@@ -1528,12 +1925,7 @@ impl App {
                 fb::run_menu_path(&["View", "DSP", "Equalizer"]);
             }
             Hit::PopItem(i) => self.pop_pick(i),
-            Hit::Mute => {
-                let db = if self.vol_db <= -99.0 { 0.0 } else { -100.0 };
-                if let Some(p) = pb {
-                    p.set_volume(db)
-                }
-            }
+            Hit::Mute => self.toggle_mute(),
             Hit::Volume => {
                 self.drag = Drag::Volume;
                 unsafe { SetCapture(self.hwnd) };
@@ -1549,23 +1941,11 @@ impl App {
             Hit::Spectrum => {
                 self.show_spectrum = !self.show_spectrum;
                 self.bars.iter_mut().for_each(|b| *b = 0.0);
+                self.update_timer();
                 self.save_config();
                 self.invalidate(self.bottom());
             }
-            Hit::Cover => {
-                // jump to the playing track in the playlist
-                if let Some((pl, i)) = self.pls.as_ref().and_then(|p| p.playing_location()) {
-                    self.set_view(View::Playlist);
-                    if let Some(p) = &self.pls {
-                        p.set_active(pl);
-                    }
-                    self.rebuild_playlist();
-                    if let Some(r) = self.pl.rows.iter().position(|r| r.index == i) {
-                        self.ensure_row_visible(r);
-                    }
-                    self.invalidate(self.main());
-                }
-            }
+            Hit::Cover => self.jump_to_playing(),
             Hit::Scrollbar => {
                 let (thumb_h, track) = self.thumb_metrics();
                 let max = (self.content_h() - self.list().h()).max(1.0);
@@ -1575,7 +1955,23 @@ impl App {
                 unsafe { SetCapture(self.hwnd) };
                 self.on_move(x, y);
             }
-            Hit::Line(i) => self.click_line(i, ctrl, shift, dbl),
+            Hit::Line(i) => {
+                let selected = match self.pl.lines.get(i).map(|l| l.kind) {
+                    Some(LineKind::Row(r)) => self.pl.rows.get(r).map(|r| r.selected),
+                    _ => None,
+                };
+                match selected {
+                    // a plain press on a row may become a reorder drag
+                    Some(was) if !ctrl && !shift && !dbl => {
+                        if !was {
+                            self.click_line(i, false, false, false);
+                        }
+                        self.drag = Drag::Rows { y0: y, line: i, click: was, active: false };
+                        unsafe { SetCapture(self.hwnd) };
+                    }
+                    _ => self.click_line(i, ctrl, shift, dbl),
+                }
+            }
             Hit::Album(vi) => {
                 if dbl {
                     if let Some(&ai) = self.lib.visible.get(vi) {
@@ -1658,11 +2054,23 @@ impl App {
             }
         }
         self.bars.iter_mut().for_each(|b| *b = 0.0);
+        self.update_timer();
         self.full_redraw = true;
         self.invalidate_all();
     }
 
     pub fn on_up(&mut self) {
+        if let Drag::Rows { line, click, active, .. } = self.drag {
+            self.drag = Drag::None;
+            unsafe { ReleaseCapture() };
+            match self.pl.drop_row.take() {
+                Some(at) if active => self.move_selected(at),
+                _ if click && !active => self.click_line(line, false, false, false),
+                _ => {}
+            }
+            self.invalidate(self.main());
+            return;
+        }
         if self.drag == Drag::Seek {
             if let (Some(pb), Some(t)) = (&self.pb, self.seek_preview) {
                 pb.seek(t);
@@ -1677,11 +2085,71 @@ impl App {
         }
     }
     pub fn on_capture_lost(&mut self) {
+        if self.drag != Drag::None || self.seek_preview.is_some() {
+            // the seek preview, the scrollbar thumb and the drop line were drawn for a drag that is gone
+            self.invalidate(self.bottom());
+            self.invalidate(self.main());
+        }
         self.drag = Drag::None;
         self.seek_preview = None;
+        self.pl.drop_row = None;
+    }
+
+    /// Middle click on a row: add it to the playback queue.
+    pub fn on_middle(&mut self, x: f32, y: f32) {
+        self.sync_playlist();
+        let Hit::Line(i) = self.hit(x, y) else { return };
+        let Some(LineKind::Row(r)) = self.pl.lines.get(i).map(|l| l.kind) else { return };
+        if let (Some(row), Some(pls)) = (self.pl.rows.get(r), &self.pls) {
+            pls.queue_add(self.pl.playlist, row.index);
+        }
+    }
+
+    /// Queue the selected rows (Some(true)), take them out (Some(false)), or toggle: out when all are queued.
+    pub fn queue_selected(&mut self, add: Option<bool>) {
+        let Some(pls) = &self.pls else { return };
+        let pl = self.pl.playlist;
+        let found: Vec<(usize, Option<usize>)> =
+            self.pl.rows.iter().filter(|r| r.selected).map(|r| (r.index, pls.queue_find(&r.handle, pl, r.index))).collect();
+        if found.is_empty() {
+            return;
+        }
+        if add.unwrap_or_else(|| found.iter().any(|f| f.1.is_none())) {
+            for (index, _) in found.iter().filter(|f| f.1.is_none()) {
+                pls.queue_add(pl, *index);
+            }
+        } else {
+            let mut mask = vec![false; pls.queue_count()];
+            for q in found.iter().filter_map(|f| f.1) {
+                if let Some(m) = mask.get_mut(q) {
+                    *m = true;
+                }
+            }
+            pls.queue_remove(&Bits::new(BitsKind::Set(mask)));
+        }
+        self.pl.queue_n = pls.queue_count();
+        self.invalidate(self.list());
+    }
+
+    /// With a search active, rows the filter hides can still be selected in foobar2000: drop them, so
+    /// commands that act on "the selection" only touch tracks the user sees.
+    pub fn commit_visible_selection(&mut self) {
+        let Some(pls) = &self.pls else { return };
+        if self.search.is_empty() {
+            return;
+        }
+        let mut sel = vec![false; self.pl.total];
+        for r in self.pl.rows.iter().filter(|r| r.selected) {
+            if let Some(s) = sel.get_mut(r.index) {
+                *s = true;
+            }
+        }
+        pls.set_selection(self.pl.playlist, &Bits::new(BitsKind::All(true)), &Bits::new(BitsKind::Set(sel)));
     }
 
     pub fn on_right_up(&mut self, x: f32, y: f32) -> Option<Popup> {
+        self.sync_playlist();
+        self.hide_tip();
         let mut p = POINT::default();
         unsafe { GetCursorPos(&mut p) };
         // right-click on a playlist in the list: its menu (rename, duplicate, sort, delete...)
@@ -1707,12 +2175,11 @@ impl App {
             _ => {}
         }
         if let Hit::Line(i) = self.hit(x, y) {
-            if let LineKind::Row(r) = self.pl.lines[i].kind {
-                if !self.pl.rows[r].selected {
+            if let Some(LineKind::Row(r)) = self.pl.lines.get(i).map(|l| l.kind) {
+                if !self.pl.rows.get(r).is_some_and(|r| r.selected) {
                     self.click_line(i, false, false, false);
                 }
-                let mut p = POINT::default();
-                unsafe { GetCursorPos(&mut p) };
+                self.commit_visible_selection(); // foobar2000's menu acts on the whole selection
                 return Some(Popup::RowMenu(p.x, p.y));
             }
         }
@@ -1723,45 +2190,114 @@ impl App {
         let Some(pls) = &self.pls else { return };
         let pl = self.pl.playlist;
         let n = pls.item_count(pl);
-        let rows: Vec<usize> = match self.pl.lines[i].kind {
-            LineKind::Header(g) => {
-                let g = &self.pl.groups[g];
-                (g.first..g.first + g.count).collect()
-            }
-            LineKind::Row(r) => vec![r],
+        // every index below goes through get(): the rows can be one playlist change behind
+        let rows = match self.pl.lines.get(i).map(|l| l.kind) {
+            Some(LineKind::Header(g)) => match self.pl.groups.get(g) {
+                Some(g) => g.first..g.first + g.count,
+                None => return,
+            },
+            Some(LineKind::Row(r)) => r..r + 1,
+            None => return,
         };
-        let first = rows[0];
+        let (first, last) = (rows.start, rows.end.saturating_sub(1));
+        let Some((first_index, first_selected)) = self.pl.rows.get(first).map(|r| (r.index, r.selected)) else { return };
         if dbl {
-            pls.play(pl, self.pl.rows[first].index);
+            pls.play(pl, first_index);
             return;
         }
-        let mut sel: Vec<bool> = self.pl.rows.iter().fold(vec![false; n], |mut v, r| {
-            if r.index < n && (ctrl || shift) {
-                v[r.index] = r.selected;
+        let mut sel = vec![false; n];
+        if ctrl && !shift {
+            for r in &self.pl.rows {
+                if let Some(s) = sel.get_mut(r.index) {
+                    *s = r.selected;
+                }
             }
-            v
-        });
-        if shift {
-            let a = self.pl.anchor.unwrap_or(first);
-            let (lo, hi) = (a.min(first), a.max(*rows.last().unwrap()));
-            sel.iter_mut().for_each(|s| *s = false);
-            for r in lo..=hi {
-                sel[self.pl.rows[r].index] = true;
-            }
-        } else if ctrl {
-            let on = !self.pl.rows[first].selected;
-            for &r in &rows {
-                sel[self.pl.rows[r].index] = on;
-            }
-            self.pl.anchor = Some(first);
-        } else {
-            for &r in &rows {
-                sel[self.pl.rows[r].index] = true;
-            }
-            self.pl.anchor = Some(first);
         }
+        let (range, on) = if shift {
+            let a = self.pl.anchor.unwrap_or(first);
+            (a.min(first)..(a.max(last) + 1).min(self.pl.rows.len()), true)
+        } else {
+            self.pl.anchor = Some(first);
+            (rows, !(ctrl && first_selected))
+        };
+        for r in range {
+            if let Some(s) = self.pl.rows.get(r).and_then(|r| sel.get_mut(r.index)) {
+                *s = on;
+            }
+        }
+        // focus and selection are shown at once: key repeat must not wait for the core's callback
+        for r in &mut self.pl.rows {
+            r.selected = sel.get(r.index).copied().unwrap_or(false);
+        }
+        self.pl.focus = first_index;
         pls.set_selection(pl, &Bits::new(BitsKind::All(true)), &Bits::new(BitsKind::Set(sel)));
-        pls.set_focus(pl, self.pl.rows[first].index);
+        pls.set_focus(pl, first_index);
+        self.invalidate(self.list());
+    }
+
+    /// Focuses and selects row `r` (Shift: extends from the anchor) and scrolls it into view.
+    fn select_row(&mut self, r: usize, shift: bool) {
+        if let Some(li) = self.line_of_row(r) {
+            self.click_line(li, false, shift, false);
+            self.ensure_row_visible(r);
+            self.invalidate(self.main());
+        }
+    }
+
+    /// Type-to-find: jumps to the first row whose title or artist starts with the letters typed within a second.
+    pub fn on_char(&mut self, c: char) {
+        if self.view != View::Playlist || self.mode != Mode::Full || c.is_control() {
+            return;
+        }
+        let now = unsafe { GetTickCount64() };
+        if now.saturating_sub(self.typed_at) > 1000 {
+            self.typed.clear();
+        }
+        if self.typed.is_empty() && c == ' ' {
+            return;
+        }
+        self.typed_at = now;
+        self.typed.extend(c.to_lowercase());
+        self.sync_playlist();
+        let t = &self.typed;
+        if let Some(r) = self.pl.rows.iter().position(|r| starts_with_ci(&r.title, t) || starts_with_ci(&r.artist, t)) {
+            self.select_row(r, false);
+        }
+    }
+    fn typing(&self) -> bool {
+        !self.typed.is_empty() && unsafe { GetTickCount64() }.saturating_sub(self.typed_at) <= 1000
+    }
+
+    /// Ctrl+C / Ctrl+X / Ctrl+V on the playlist: foobar2000's own Edit menu commands (its clipboard also
+    /// works with Explorer and other playlists).
+    fn clipboard(&mut self, vk: u32) {
+        self.commit_visible_selection();
+        let name = match vk {
+            0x43 => "Copy",
+            0x58 => "Cut",
+            _ => "Paste",
+        };
+        if fb::run_menu_path(&["Edit", name]) {
+            self.clip.clear();
+            return;
+        }
+        // shortcut: this foobar2000 has no such Edit command: Nova keeps the tracks itself, so they only
+        // paste inside Nova; use ole_interaction if sharing with other programs matters
+        let Some(pls) = &self.pls else { return };
+        let pl = self.pl.playlist;
+        if vk == 0x56 {
+            if !self.clip.is_empty() {
+                let n = pls.item_count(pl);
+                let at = if self.pl.focus < n { self.pl.focus + 1 } else { n };
+                pls.undo_backup(pl);
+                pls.insert(pl, at, &self.clip);
+            }
+            return;
+        }
+        self.clip = self.pl.rows.iter().filter(|r| r.selected).map(|r| r.handle.clone()).collect();
+        if vk == 0x58 {
+            self.remove_selected();
+        }
     }
 
     pub fn play_pause(&mut self) {
@@ -1781,10 +2317,33 @@ impl App {
     }
 
     pub fn on_wheel(&mut self, x: f32, y: f32, delta: i16) {
+        let notches = delta as f32 / 120.0;
+        if let Some(p) = self.pop.as_mut().filter(|p| p.rect.contains(x, y)) {
+            p.scroll = (p.scroll - notches * POP_ROW * 2.0).clamp(0.0, p.max_scroll());
+            let r = p.rect;
+            self.invalidate(r);
+            self.on_move(x, y);
+            return;
+        }
+        if self.mode != Mode::Full {
+            return;
+        }
         if self.btn(Hit::Volume).inset(-30.0, -20.0).contains(x, y) {
-            let db = (self.vol_db + delta as f32 / 120.0 * 2.0).clamp(-100.0, 0.0);
-            if let Some(pb) = &self.pb {
-                pb.set_volume(if db < -60.0 && delta < 0 { -100.0 } else { db });
+            self.nudge_volume(notches * 2.0);
+            return;
+        }
+        if self.seek_rect().inset(0.0, -10.0).contains(x, y) {
+            self.seek_by(notches as f64 * 5.0);
+            return;
+        }
+        let lr = self.lyrics_rect();
+        if lr.contains(x, y) {
+            // unsynced lyrics scroll by hand; from then on they stop following the song position
+            if let (false, Some((_, th))) = (self.lyrics.synced, self.lyrics.height) {
+                let inner_h = lr.h() - 20.0;
+                let off = self.lyrics_offset(th, inner_h) - notches * 48.0;
+                self.lyrics.manual = Some(off.clamp(0.0, (th - inner_h).max(0.0)));
+                self.invalidate(lr);
             }
             return;
         }
@@ -1804,60 +2363,78 @@ impl App {
     pub fn on_key(&mut self, vk: u32) -> bool {
         let ctrl = unsafe { GetKeyState(VK_CONTROL) } < 0;
         let shift = unsafe { GetKeyState(VK_SHIFT) } < 0;
+        self.sync_playlist();
+        // list keys only act where the list is on screen (not in Library, Visuals, Mini or TV)
+        let list = self.view == View::Playlist && self.mode == Mode::Full;
         match vk {
             VK_ESCAPE if self.pop.is_some() => self.close_pop(),
             VK_ESCAPE | 0x08 if self.view == View::Library && self.lib.open.is_some() => self.close_album(), // Esc / Backspace
             VK_ESCAPE if self.mode != Mode::Full => self.set_mode(Mode::Full),
             VK_F11 => self.set_mode(if self.mode == Mode::Tv { Mode::Full } else { Mode::Tv }),
-            0x71 if self.mode == Mode::Full && self.view == View::Playlist => self.pl_start_rename(self.pl.playlist), // F2
+            0x71 if list => self.pl_start_rename(self.pl.playlist), // F2
             0x5A | 0x59 if ctrl && self.mode == Mode::Full => {
                 self.pl_undo(vk == 0x59 || shift); // Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z
             }
+            0x26 | 0x28 if ctrl => self.nudge_volume(if vk == 0x26 { 1.0 } else { -1.0 }), // Ctrl+Up / Ctrl+Down
+            0xBB | 0x6B if !self.typing() => self.nudge_volume(1.0),                      // + (main and numpad)
+            0xBD | 0x6D if !self.typing() => self.nudge_volume(-1.0),                     // -
             0x26 | 0x28 if self.mode == Mode::Tv => {
                 if let Some(pb) = &self.pb {
                     pb.start(if vk == 0x26 { fb::CMD_PREV } else { fb::CMD_NEXT });
                 }
             }
-            0x20 => self.play_pause(), // space
-            0x25 | 0x27 if self.playing => {
-                // left/right: seek 5 s
-                if let Some(pb) = &self.pb {
-                    let d = if vk == 0x25 { -5.0 } else { 5.0 };
-                    pb.seek((pb.position() + d).max(0.0));
+            0x20 if list && self.typing() => return false, // a space inside type-to-find text
+            0x20 => self.play_pause(),
+            // left/right: seek 5 s, with Shift 30 s
+            0x25 | 0x27 => self.seek_by(if vk == 0x25 { -1.0 } else { 1.0 } * if shift { 30.0 } else { 5.0 }),
+            // up, down, page up, page down, home, end: move focus and selection
+            0x26 | 0x28 | 0x21 | 0x22 | 0x24 | 0x23 if list && !self.pl.rows.is_empty() => {
+                let last = self.pl.rows.len() - 1;
+                let page = ((self.list().h() / ROW_H) as usize).max(1);
+                let next = match (vk, self.pl.rows.binary_search_by_key(&self.pl.focus, |r| r.index)) {
+                    (0x24, _) => 0,
+                    (0x23, _) => last,
+                    (_, Err(_)) => 0, // nothing focused yet (or the filter hides it)
+                    (0x26, Ok(cur)) => cur.saturating_sub(1),
+                    (0x28, Ok(cur)) => cur + 1,
+                    (0x21, Ok(cur)) => cur.saturating_sub(page),
+                    (_, Ok(cur)) => cur + page,
+                };
+                self.select_row(next.min(last), shift);
+            }
+            0x24 | 0x23 if self.mode == Mode::Full => {
+                self.set_scroll(if vk == 0x24 { 0.0 } else { f32::MAX });
+                self.invalidate(self.main());
+            }
+            0x0D if list => {
+                // enter: play the focused row, else the first selected one
+                let focus = self.pl.focus;
+                let row = self.pl.rows.binary_search_by_key(&focus, |r| r.index).ok().map(|_| focus);
+                let row = row.or_else(|| self.pl.rows.iter().find(|r| r.selected).map(|r| r.index));
+                if let (Some(i), Some(pls)) = (row, &self.pls) {
+                    pls.play(self.pl.playlist, i);
                 }
             }
-            0x26 | 0x28 if self.view == View::Playlist && !self.pl.rows.is_empty() => {
-                let cur = self.pl.rows.iter().position(|r| r.index == self.pl.focus).unwrap_or(0);
-                let next = if vk == 0x26 { cur.saturating_sub(1) } else { (cur + 1).min(self.pl.rows.len() - 1) };
-                if let Some(li) = self.pl.lines.iter().position(|l| matches!(l.kind, LineKind::Row(r) if r == next)) {
-                    self.click_line(li, false, shift, false);
-                    self.ensure_row_visible(next);
-                }
-            }
-            0x0D => {
-                // enter: play focused
+            0x2E if list => self.remove_selected(), // delete
+            0x41 if ctrl && list => {
+                // select all: with a search active, all rows the search shows
                 if let Some(pls) = &self.pls {
-                    pls.play(self.pl.playlist, self.pl.focus);
+                    let mut sel = vec![false; self.pl.total];
+                    for r in &mut self.pl.rows {
+                        r.selected = true;
+                        if let Some(s) = sel.get_mut(r.index) {
+                            *s = true;
+                        }
+                    }
+                    pls.set_selection(self.pl.playlist, &Bits::new(BitsKind::All(true)), &Bits::new(BitsKind::Set(sel)));
+                    self.invalidate(self.list());
                 }
             }
-            0x2E => self.remove_selected(), // delete
-            0x41 if ctrl => {
-                if let Some(pls) = &self.pls {
-                    let all = Bits::new(BitsKind::All(true));
-                    pls.set_selection(self.pl.playlist, &all, &all);
-                }
-            }
-            0x46 if ctrl => unsafe {
+            0x43 | 0x58 | 0x56 if ctrl && list => self.clipboard(vk), // Ctrl+C, Ctrl+X, Ctrl+V
+            0x51 if list && !ctrl && !self.typing() => self.queue_selected(None), // Q
+            0x46 if ctrl && self.mode == Mode::Full => unsafe {
                 SetFocus(self.edit);
             },
-            0x24 => {
-                self.set_scroll(0.0);
-                self.invalidate(self.main());
-            }
-            0x23 => {
-                self.set_scroll(f32::MAX);
-                self.invalidate(self.main());
-            }
             _ => return false,
         }
         true
@@ -1875,6 +2452,20 @@ impl App {
         }
     }
 
+    /// Enter in the search box: play the first match.
+    pub fn play_first_match(&mut self) {
+        if self.view == View::Library {
+            if let Some(&ai) = self.lib.visible.first() {
+                self.play_album(ai, 0);
+            }
+            return;
+        }
+        self.sync_playlist();
+        if let (Some(r), Some(pls)) = (self.pl.rows.first(), &self.pls) {
+            pls.play(self.pl.playlist, r.index);
+        }
+    }
+
     pub fn play_focused(&mut self) {
         if let Some(r) = self.pl.rows.iter().find(|r| r.selected) {
             if let Some(pls) = &self.pls {
@@ -1889,6 +2480,7 @@ impl App {
             if v == View::Library {
                 self.build_library();
             }
+            self.update_timer();
             self.save_config();
             self.invalidate_all();
         }
@@ -1900,6 +2492,8 @@ impl App {
         }
         self.search = text;
         self.pl.dirty = true;
+        self.pl.anchor = None; // row numbers mean other tracks under another filter
+        self.typed.clear();
         self.pl.scroll = 0.0;
         self.lib.scroll = 0.0;
         if self.lib.built {
@@ -1927,6 +2521,10 @@ impl App {
                 0, 0, 10, 10, self.hwnd, 100 as *mut _, GetModuleHandleW(std::ptr::null()), std::ptr::null_mut(),
             );
         }
+        unsafe {
+            let old = SetWindowLongPtrW(self.edit, GWLP_WNDPROC, search_proc as *const () as isize);
+            SEARCH_PROC.store(old, std::sync::atomic::Ordering::Release);
+        }
         self.retext_edit();
         self.apply_theme();
         self.layout_edit();
@@ -1953,12 +2551,17 @@ impl App {
         let y = ((r.cy()) * s) as i32 - inner_h / 2;
         unsafe {
             MoveWindow(self.edit, ((r.l + 36.0) * s) as i32, y, ((r.w() - 48.0) * s) as i32, inner_h, 1);
-            if !self.edit_font.is_null() {
-                DeleteObject(self.edit_font);
+            if !self.edit_font.is_null() && self.edit_font_scale == s {
+                return; // resizing does not change the font, only another DPI does
             }
+            let old = self.edit_font;
             let face = crate::gfx::utf16("Segoe UI Variable Text\0");
             self.edit_font = CreateFontW(-fh, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr());
+            self.edit_font_scale = s;
             SendMessageW(self.edit, WM_SETFONT, self.edit_font as usize, 1);
+            if !old.is_null() {
+                DeleteObject(old);
+            }
         }
     }
     pub fn apply_theme(&mut self) {
@@ -2023,6 +2626,7 @@ impl App {
                 Some(("overlay", v)) => self.ov = Overlay::parse(v),
                 Some(("req_cooldown", v)) => self.req_cooldown_s = v.parse().unwrap_or(120).clamp(5, 3600),
                 Some(("np_json", v)) => self.np_dir = v.to_string(),
+                Some(("time_left", v)) => self.time_left = v == "1",
                 _ => {}
             }
         }
@@ -2037,7 +2641,7 @@ impl App {
     pub fn save_config(&self) {
         if let Some(p) = Self::cfg_path() {
             let s = format!(
-                "dark={}\nview={}\nspectrum={}\ntheme={}\nweb_lan={}\nweb_key={}\nweb_port={}\nrequests={}\nsafe_mode={}\nnp_format={}\nhub={}\nhub_pop={}\nhub_fullscreen_hide={}\nhub_style={}\nhub_size={}\nhub_top={}\nhub_layer={}\nhub_mode={}\nhub_align={}\nclose_min={}\noverlay={}\nlang={}\nlib_mode={}\nvis_mode={}\nweb_on={}\nreq_cooldown={}\nnp_json={}\nlyrics_online={}\n{}",
+                "dark={}\nview={}\nspectrum={}\ntheme={}\nweb_lan={}\nweb_key={}\nweb_port={}\nrequests={}\nsafe_mode={}\nnp_format={}\nhub={}\nhub_pop={}\nhub_fullscreen_hide={}\nhub_style={}\nhub_size={}\nhub_top={}\nhub_layer={}\nhub_mode={}\nhub_align={}\nclose_min={}\noverlay={}\nlang={}\nlib_mode={}\nvis_mode={}\nweb_on={}\nreq_cooldown={}\nnp_json={}\nlyrics_online={}\ntime_left={}\n{}",
                 self.dark as u8,
                 match self.view {
                     View::Library => "library",
@@ -2070,6 +2674,7 @@ impl App {
                 self.req_cooldown_s,
                 self.np_dir,
                 self.lyrics_online as u8,
+                self.time_left as u8,
                 self.window_cfg()
             );
             let _ = crate::npfile::write_atomic(&p, s.as_bytes()); // a crash mid-write keeps the old cfg
@@ -2081,13 +2686,26 @@ impl App {
             if let (Mode::Mini | Mode::Tv, Some((r, max))) = (self.mode, self.restore) {
                 return format!("window={},{},{},{},{}\n", r.left, r.top, r.right - r.left, r.bottom - r.top, max as u8);
             }
-            if IsIconic(self.hwnd) != 0 {
-                return String::new();
+            // The restored rect, also while minimised or maximised. Physical pixels, as the window is
+            // created: foobar2000 also saves from its own, system-DPI thread (on exit), where Windows
+            // would hand back scaled coordinates.
+            let mut wp = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+            let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            let ok = crate::win::with_pmv2(|| {
+                GetWindowPlacement(self.hwnd, &mut wp) != 0 && GetMonitorInfoW(MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST), &mut mi) != 0
+            });
+            if !ok {
+                crate::win::with_pmv2(|| GetWindowRect(self.hwnd, &mut r));
+                if IsIconic(self.hwnd) != 0 || r.right <= r.left {
+                    return String::new();
+                }
+                return format!("window={},{},{},{},{}\n", r.left, r.top, r.right - r.left, r.bottom - r.top, (IsZoomed(self.hwnd) != 0) as u8);
             }
-            // physical pixels, as the window is created: foobar2000 also saves from its own,
-            // system-DPI thread (on exit), where Windows would hand back scaled coordinates
-            crate::win::with_pmv2(|| GetWindowRect(self.hwnd, &mut r));
-            format!("window={},{},{},{},{}\n", r.left, r.top, r.right - r.left, r.bottom - r.top, (IsZoomed(self.hwnd) != 0) as u8)
+            // rcNormalPosition is in workspace coordinates: off by a taskbar on the top or left edge
+            let (dx, dy) = (mi.rcWork.left - mi.rcMonitor.left, mi.rcWork.top - mi.rcMonitor.top);
+            let n = wp.rcNormalPosition;
+            let max = IsZoomed(self.hwnd) != 0 || (IsIconic(self.hwnd) != 0 && wp.flags & 2 != 0); // WPF_RESTORETOMAXIMIZED
+            format!("window={},{},{},{},{}\n", n.left + dx, n.top + dy, n.right - n.left, n.bottom - n.top, max as u8)
         }
     }
     /// Saved window rect (x, y, w, h, maximized).
@@ -2097,6 +2715,38 @@ impl App {
         let n: Vec<i32> = v.split(',').filter_map(|x| x.parse().ok()).collect();
         (n.len() == 5 && n[2] > 200 && n[3] > 200).then(|| (n[0], n[1], n[2], n[3], n[4] == 1))
     }
+}
+
+static SEARCH_PROC: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// The search box: Enter and Esc go to the main window, without the default beep.
+unsafe extern "system" fn search_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_KEYDOWN if wp == 0x0D || wp == VK_ESCAPE as usize => {
+            PostMessageW(GetParent(h), WM_SEARCH_KEY, (wp == 0x0D) as usize, 0);
+            return 0;
+        }
+        WM_CHAR if wp == 0x0D || wp == 0x1B => return 0,
+        _ => {}
+    }
+    CallWindowProcW(SEARCH_PROC.load(std::sync::atomic::Ordering::Acquire), h, msg, wp, lp)
+}
+
+/// `hay` starts with `needle` (already lower case), ignoring case; no allocation.
+pub fn starts_with_ci(hay: &str, needle: &str) -> bool {
+    let mut h = hay.chars().flat_map(char::to_lowercase);
+    !needle.is_empty() && needle.chars().all(|c| h.next() == Some(c))
+}
+
+/// Order for playlist_reorder_items that moves the selected items, in their order, before item `at`:
+/// `order[i]` is the old index of the item that ends up at i.
+pub fn reorder_order(sel: &[bool], at: usize) -> Vec<usize> {
+    let at = at.min(sel.len());
+    let mut o = Vec::with_capacity(sel.len());
+    o.extend((0..at).filter(|&i| !sel[i]));
+    o.extend((0..sel.len()).filter(|&i| sel[i]));
+    o.extend((at..sel.len()).filter(|&i| !sel[i]));
+    o
 }
 
 pub fn colorref(c: Color) -> u32 {
@@ -2191,6 +2841,35 @@ mod tests {
         let (s2, p) = parse_lrc("line one\nline two\n\n");
         assert!(!s2);
         assert_eq!(p.len(), 2);
+    }
+
+    #[test]
+    fn type_to_find_prefix() {
+        assert!(starts_with_ci("İstanbul", "i\u{307}st"));
+        assert!(starts_with_ci("Pink Floyd", "pink f"));
+        assert!(!starts_with_ci("Pink", "pink f"));
+        assert!(!starts_with_ci("Pink", ""));
+    }
+
+    #[test]
+    fn drag_reorder() {
+        // move b and d (1, 3) before a
+        assert_eq!(reorder_order(&[false, true, false, true], 0), vec![1, 3, 0, 2]);
+        // to the end, past the length
+        assert_eq!(reorder_order(&[false, true, false, true], 9), vec![0, 2, 1, 3]);
+        // dropped inside its own block: nothing moves
+        assert_eq!(reorder_order(&[false, true, true, false], 2), vec![0, 1, 2, 3]);
+        assert_eq!(reorder_order(&[], 3), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn popover_scrolls() {
+        let items = (0..40).map(|i| (format!("p{i}"), false)).collect::<Vec<_>>();
+        let mut p = Pop { kind: PopKind::Playlists, items, devs: Vec::new(), rect: Rect::new(0.0, 100.0, 200.0, 400.0), scroll: 0.0, content: 40.0 * POP_ROW + 12.0 };
+        assert_eq!(p.item_at(100.0 + 6.0 + POP_ROW * 2.5), Some(2));
+        p.scroll = p.max_scroll();
+        assert_eq!(p.max_scroll(), 40.0 * POP_ROW + 12.0 - 300.0);
+        assert_eq!(p.item_at(400.0 - 6.0 - POP_ROW * 0.5), Some(39));
     }
 
     #[test]

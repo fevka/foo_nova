@@ -31,7 +31,7 @@ impl App {
     }
 
     fn full(&mut self, dirty: Rect) {
-        self.background();
+        self.background(dirty);
         if dirty.intersects(&Rect::new(0.0, 0.0, self.w, TOP)) {
             self.top_bar();
         }
@@ -51,6 +51,21 @@ impl App {
         if self.pop.as_ref().is_some_and(|p| dirty.intersects(&p.rect.inset(-2.0, -2.0))) {
             self.popover();
         }
+        if let Some(h) = self.tip {
+            self.tip_view(h);
+        }
+    }
+
+    /// The hint of the button the mouse rests on: a small label next to it.
+    fn tip_view(&mut self, h: Hit) {
+        let Some(text) = self.tip_text(h).map(tr) else { return };
+        let t = self.theme();
+        let area = self.tip_rect(h);
+        let w = (self.g.measure(text, 12.0, NORMAL, 400.0, false).0 + 22.0).min(area.w());
+        let r = Rect::xywh(area.cx() - w / 2.0, area.t, w, area.h());
+        self.g.round(r.inset(-1.0, -1.0), 7.0, t.text.alpha(0.14));
+        self.g.round(r, 6.0, t.bg.mix(t.text, if t.dark { 0.12 } else { 0.04 }));
+        self.g.text(text, r, 12.0, NORMAL, Align::Center, t.text);
     }
 
     /// The list popover: a raised panel, the current item in the accent colour with a check.
@@ -61,8 +76,12 @@ impl App {
         let panel = t.bg.mix(t.text, if t.dark { 0.07 } else { 0.02 });
         self.g.round(p.rect.inset(-1.0, -1.0), 9.0, t.text.alpha(0.10));
         self.g.round(p.rect, 8.0, panel);
+        self.g.clip(p.rect);
         for i in 0..p.items.len() {
             let r = p.row(i);
+            if r.b < p.rect.t || r.t > p.rect.b {
+                continue; // scrolled out
+            }
             let (label, on) = (&p.items[i].0, p.items[i].1);
             if label.is_empty() {
                 self.g.line(r.l + 8.0, r.cy(), r.r - 8.0, r.cy(), t.line.mix(t.text, 0.08), 1.0);
@@ -81,6 +100,14 @@ impl App {
             self.g.text(main, Rect::new(r.l + 30.0, r.t, r.r - 60.0, r.b), 12.5, if on { SEMIBOLD } else { NORMAL }, Align::Left, if on { t.text } else { t.dim });
             self.g.text(side, Rect::new(r.r - 60.0, r.t, r.r - 10.0, r.b), 11.5, NORMAL, Align::Right, t.faint);
         }
+        let max = p.max_scroll();
+        if max > 0.0 {
+            // thin thumb: the list goes on, the wheel scrolls it
+            let (track, th) = (p.rect.h() - 12.0, ((p.rect.h() - 12.0) * p.rect.h() / p.content).max(24.0));
+            let y = p.rect.t + 6.0 + (track - th) * p.scroll / max;
+            self.g.round(Rect::new(p.rect.r - 5.0, y, p.rect.r - 2.0, y + th), 1.5, t.faint.alpha(0.6));
+        }
+        self.g.unclip();
     }
 
     /// Small always-on-top player: cover, title, three buttons, a thin seekbar.
@@ -209,7 +236,7 @@ impl App {
     }
 
     /// Window background: the playing cover scaled up from 8 px (a free blur), tinted by the theme.
-    fn background(&mut self) {
+    fn background(&mut self, dirty: Rect) {
         let t = self.theme();
         let full = Rect::new(0.0, 0.0, self.w, self.h);
         self.g.clear(t.bg);
@@ -225,7 +252,7 @@ impl App {
             }
         }
         if t.style == crate::theme::Style::Cyber {
-            self.cyber_grid(full);
+            self.cyber_grid(full, dirty);
         }
         if !t.cover_bg || self.theme_image.is_some() {
             return;
@@ -239,20 +266,20 @@ impl App {
     }
 
     /// Siber style: a faint drawn grid with brighter major lines; no picture needed, sharp at any DPI.
-    fn cyber_grid(&mut self, r: Rect) {
+    /// Only the lines that cross `dirty` are drawn: a hovered row costs a few lines, not the whole grid.
+    fn cyber_grid(&mut self, r: Rect, dirty: Rect) {
         let a = self.accent;
         const STEP: f32 = 28.0;
-        let mut i = 0;
-        let mut x = r.l;
-        while x < r.r {
-            self.g.line(x + 0.5, r.t, x + 0.5, r.b, a.alpha(if i % 4 == 0 { 0.07 } else { 0.03 }), 1.0);
-            x += STEP;
+        let mut i = ((dirty.l - r.l) / STEP).floor().max(0.0) as i32;
+        while r.l + i as f32 * STEP < r.r.min(dirty.r) {
+            let x = r.l + i as f32 * STEP;
+            self.g.line(x + 0.5, dirty.t, x + 0.5, dirty.b, a.alpha(if i % 4 == 0 { 0.07 } else { 0.03 }), 1.0);
             i += 1;
         }
-        let (mut y, mut j) = (r.t, 0);
-        while y < r.b {
-            self.g.line(r.l, y + 0.5, r.r, y + 0.5, a.alpha(if j % 4 == 0 { 0.07 } else { 0.03 }), 1.0);
-            y += STEP;
+        let mut j = ((dirty.t - r.t) / STEP).floor().max(0.0) as i32;
+        while r.t + j as f32 * STEP < r.b.min(dirty.b) {
+            let y = r.t + j as f32 * STEP;
+            self.g.line(dirty.l, y + 0.5, dirty.r, y + 0.5, a.alpha(if j % 4 == 0 { 0.07 } else { 0.03 }), 1.0);
             j += 1;
         }
     }
@@ -480,13 +507,19 @@ impl App {
                 self.g.text(&text, Rect::new(inner.l, y, inner.r, y + LYRIC_H), if is_cur { 16.0 } else { 14.0 }, if is_cur { BOLD } else { NORMAL }, Align::Center, if is_cur { col.mix(self.accent, 0.25) } else { col });
             }
         } else {
-            let text = self.lyrics.lines.iter().map(|l| l.1.as_str()).collect::<Vec<_>>().join("\n");
-            let (_, th) = self.g.measure(&text, 13.5, NORMAL, inner.w(), true);
-            // longer than the box: scroll through it over the song
-            let f = if self.np.length > 0.0 { (self.pos / self.np.length).clamp(0.0, 1.0) as f32 } else { 0.0 };
-            let off = (th - inner.h()).max(0.0) * f;
+            // measured once per track and box width, not on every repaint
+            let th = match self.lyrics.height {
+                Some((w, th)) if w == inner.w() => th,
+                _ => {
+                    let th = self.g.measure(&self.lyrics.text, 13.5, NORMAL, inner.w(), true).1;
+                    self.lyrics.height = Some((inner.w(), th));
+                    th
+                }
+            };
+            // longer than the box: scrolls through it over the song, or where the wheel put it
+            let off = self.lyrics_offset(th, inner.h());
             let r = Rect::new(inner.l, inner.t - off, inner.r, inner.t - off + th.max(inner.h()));
-            self.g.para(&text, r, 13.5, NORMAL, Align::Center, t.dim);
+            self.g.para(&self.lyrics.text, r, 13.5, NORMAL, Align::Center, t.dim);
         }
         self.g.unclip();
     }
@@ -567,6 +600,8 @@ impl App {
                         self.g.round(r.inset(4.0, 1.0), 7.0, bg);
                     }
                     let col = if playing { a } else { t.text };
+                    // position in the playback queue; the core is only asked while there is a queue
+                    let queued = if self.pl.queue_n > 0 { self.pls.as_ref().and_then(|p| p.queue_find(&row.handle, self.pl.playlist, row.index)) } else { None };
                     let (track, title, artist, length, aa) = (row.track.clone(), row.title.clone(), row.artist.clone(), row.length.clone(), row.album_artist.clone());
                     if playing {
                         let icon = if self.paused { Icon::Pause } else { Icon::Play };
@@ -575,15 +610,31 @@ impl App {
                         self.g.text(&track, Rect::new(r.l + 8.0, r.t, r.l + 44.0, r.b), 12.0, NORMAL, Align::Right, t.faint);
                     }
                     let show_artist = !artist.is_empty() && artist != aa;
-                    let right = r.r - 70.0;
+                    let mut right = r.r - 70.0;
+                    if let Some(q) = queued {
+                        let b = Rect::xywh(right - 30.0, r.cy() - 9.0, 26.0, 18.0);
+                        self.g.round(b, 9.0, a.alpha(0.28));
+                        self.g.text(&(q + 1).to_string(), b, 11.0, SEMIBOLD, Align::Center, t.text);
+                        right -= 36.0;
+                    }
                     let title_r = if show_artist { r.l + 56.0 + (right - r.l - 56.0) * 0.6 } else { right };
                     self.g.text(&title, Rect::new(r.l + 56.0, r.t, title_r - 12.0, r.b), 13.5, if playing { SEMIBOLD } else { NORMAL }, Align::Left, col);
                     if show_artist {
                         self.g.text(&artist, Rect::new(title_r, r.t, right - 8.0, r.b), 13.0, NORMAL, Align::Left, t.dim);
                     }
-                    self.g.text(&length, Rect::new(right, r.t, r.r - 14.0, r.b), 12.5, NORMAL, Align::Right, t.dim);
+                    self.g.text(&length, Rect::new(r.r - 70.0, r.t, r.r - 14.0, r.b), 12.5, NORMAL, Align::Right, t.dim);
                 }
             }
+        }
+        if let Some(dr) = self.pl.drop_row {
+            // reorder drag: the selection lands on this line
+            let y = match self.line_of_row(dr).and_then(|i| self.pl.lines.get(i)) {
+                Some(ln) => ln.y,
+                None => self.pl.lines.last().map_or(0.0, |ln| ln.y + ln.h),
+            };
+            let y = l.t + y - top;
+            self.g.line(l.l + 8.0, y, l.r - 8.0, y, a, 2.0);
+            self.g.circle(l.l + 8.0, y, 3.0, a);
         }
         self.g.unclip();
         self.scrollbar_view();
@@ -868,7 +919,7 @@ impl App {
         self.g.round(Rect::new(vr.l, track.t, vr.l + vr.w() * vt, track.b), 2.0, a);
         if self.hover == Hit::Volume {
             self.g.circle(vr.l + vr.w() * vt, vr.cy(), 6.0, t.text);
-            let db = if muted { "sessiz".to_string() } else { format!("{:.1} dB", self.vol_db) };
+            let db = if muted { tr("Muted").to_string() } else { format!("{:.1} dB", self.vol_db) };
             self.g.text(&db, Rect::new(vr.l, vr.t - 22.0, vr.r, vr.t - 4.0), 11.0, NORMAL, Align::Center, t.dim);
         }
         // seekbar
@@ -885,8 +936,9 @@ impl App {
         }
         let (lt, rt) = if self.playing { (fmt_time(pos), fmt_time(len)) } else { ("0:00".into(), "0:00".into()) };
         self.g.text(&lt, Rect::new(s.l - 56.0, s.t - 6.0, s.l - 10.0, s.b + 6.0), 11.5, NORMAL, Align::Right, t.dim);
-        let rem = if self.playing && len > 0.0 { format!("-{}", fmt_time(len - pos)) } else { rt };
-        self.g.text(&rem, Rect::new(s.r + 10.0, s.t - 6.0, s.r + 70.0, s.b + 6.0), 11.5, NORMAL, Align::Left, t.dim);
+        // a click switches between remaining time and track length
+        let rem = if self.playing && len > 0.0 && self.time_left { format!("-{}", fmt_time(len - pos)) } else { rt };
+        self.g.text(&rem, self.time_rect(), 11.5, NORMAL, Align::Left, if self.hover == Hit::Time { t.text } else { t.dim });
     }
 }
 

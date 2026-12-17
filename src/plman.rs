@@ -7,7 +7,8 @@ use crate::gfx::utf16;
 use crate::win::*;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
-/// Posted to the main window when the inline rename edit ends; wParam 1 = commit, 0 = cancel.
+/// Posted to the main window when the inline rename edit ends; wParam 1 = commit, 0 = cancel,
+/// lParam = the edit, so a message from an edit that is already gone cannot close the next one.
 pub const WM_RENAME_DONE: u32 = 0x8000 + 7;
 static EDIT_PROC: AtomicIsize = AtomicIsize::new(0);
 
@@ -31,11 +32,20 @@ impl App {
             let i = p.create(crate::lang::tr("New playlist"));
             p.set_active(i);
         }
+        self.pl_changed();
     }
 
-    pub fn pl_delete(&mut self, i: usize) {
+    /// Playlists were added, removed or moved: only the active one reports changes by callback.
+    fn pl_changed(&mut self) {
+        self.pl.dirty = true;
+        self.invalidate(self.main());
+    }
+
+    /// Deletes playlist `i` if it is still the one called `name` (the list can change while the
+    /// confirmation box is open).
+    pub fn pl_delete(&mut self, i: usize, name: &str) {
         if let Some(p) = &self.pls {
-            if i < p.count() {
+            if i < p.count() && p.name(i) == name {
                 p.remove_playlists(&Bits::new(BitsKind::One(i)));
                 // foobar leaves no active playlist after removing the active one; pick its neighbour
                 let n = p.count();
@@ -44,15 +54,20 @@ impl App {
                 }
             }
         }
+        self.pl_changed();
     }
 
     pub fn pl_duplicate(&mut self, i: usize) {
         let Some(p) = &self.pls else { return };
+        if i >= p.count() {
+            return;
+        }
         let name = p.name(i);
         let items: Vec<_> = p.items(i).into_iter().map(|r| r.handle).collect();
         let n = p.create(&crate::lang::tr("{name} (copy)").replace("{name}", &name));
         p.insert(n, 0, &items);
         p.set_active(n);
+        self.pl_changed();
     }
 
     /// Moves playlist `i` one place left (-1) or right (+1).
@@ -60,12 +75,13 @@ impl App {
         let Some(p) = &self.pls else { return };
         let n = p.count();
         let j = i as isize + dir;
-        if j < 0 || j as usize >= n {
+        if i >= n || j < 0 || j as usize >= n {
             return;
         }
         let mut order: Vec<usize> = (0..n).collect();
         order.swap(i, j as usize);
         p.reorder(&order);
+        self.pl_changed();
     }
 
     pub fn pl_sort(&mut self, i: usize, pattern: &str) {
@@ -91,7 +107,7 @@ impl App {
 
     /// Opens an edit box over the tab; Enter or leaving it commits, Esc cancels.
     pub fn pl_start_rename(&mut self, i: usize) {
-        self.pl_end_rename(false);
+        self.pl_end_rename(true, std::ptr::null_mut());
         let Some((_, r)) = self.pl.tabs.get(i).cloned() else { return };
         let name = self.pls.as_ref().map(|p| p.name(i)).unwrap_or_default();
         let s = self.g.scale();
@@ -108,16 +124,20 @@ impl App {
                 return;
             }
             SendMessageW(e, WM_SETFONT, self.edit_font_handle() as usize, 1);
-            let old = SetWindowLongPtrW(e, GWLP_WNDPROC, rename_proc as usize as isize);
+            let old = SetWindowLongPtrW(e, GWLP_WNDPROC, rename_proc as *const () as isize);
             EDIT_PROC.store(old, Ordering::Release);
             SendMessageW(e, EM_SETSEL, 0, -1);
             SetFocus(e);
-            self.rename = Some((i, e));
+            self.rename = Some((i, e, name));
         }
     }
 
-    pub fn pl_end_rename(&mut self, commit: bool) {
-        let Some((i, e)) = self.rename.take() else { return };
+    /// `from`: the edit that asked (null: whichever is open).
+    pub fn pl_end_rename(&mut self, commit: bool, from: HWND) {
+        if !from.is_null() && self.rename.as_ref().is_some_and(|r| r.1 != from) {
+            return;
+        }
+        let Some((i, e, old)) = self.rename.take() else { return };
         unsafe {
             if commit {
                 let mut buf = [0u16; 256];
@@ -125,12 +145,19 @@ impl App {
                 let name = String::from_utf16_lossy(&buf[..n]);
                 let name = name.trim();
                 if let (Some(p), false) = (&self.pls, name.is_empty()) {
-                    p.rename(i, name);
+                    // the playlist can have moved or gone while the box was open
+                    if name != old && i < p.count() && p.name(i) == old {
+                        p.rename(i, name);
+                    }
                 }
             }
+            let focused = GetFocus() == e;
             DestroyWindow(e);
-            SetFocus(self.hwnd);
+            if focused {
+                SetFocus(self.hwnd); // not when the user clicked into another box
+            }
         }
+        self.pl_changed();
     }
 }
 
@@ -138,12 +165,12 @@ unsafe extern "system" fn rename_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
     let parent = GetParent(h);
     match msg {
         WM_KEYDOWN if wp == 0x0D || wp == VK_ESCAPE as usize => {
-            PostMessageW(parent, WM_RENAME_DONE, (wp == 0x0D) as usize, 0);
+            PostMessageW(parent, WM_RENAME_DONE, (wp == 0x0D) as usize, h as isize);
             return 0;
         }
         WM_CHAR if wp == 0x0D || wp == 0x1B => return 0, // no beep
         WM_KILLFOCUS => {
-            PostMessageW(parent, WM_RENAME_DONE, 1, 0);
+            PostMessageW(parent, WM_RENAME_DONE, 1, h as isize);
         }
         _ => {}
     }

@@ -318,6 +318,31 @@ pub struct MONITORINFO {
     pub dwFlags: u32,
 }
 
+#[repr(C)]
+#[derive(Default)]
+pub struct WINDOWPLACEMENT {
+    pub length: u32,
+    pub flags: u32,
+    pub showCmd: u32,
+    pub ptMinPosition: POINT,
+    pub ptMaxPosition: POINT,
+    pub rcNormalPosition: RECT,
+}
+
+#[link(name = "user32")]
+extern "system" {
+    pub fn GetWindowPlacement(h: HWND, wp: *mut WINDOWPLACEMENT) -> BOOL;
+    pub fn IsWindow(h: HWND) -> BOOL;
+}
+
+#[link(name = "shell32")]
+extern "system" {
+    pub fn DragQueryPoint(drop: *mut c_void, p: *mut POINT) -> BOOL;
+}
+
+pub const WM_SYSKEYDOWN: u32 = 0x0104;
+pub const WM_MBUTTONDOWN: u32 = 0x0207;
+pub const WM_XBUTTONDOWN: u32 = 0x020B;
 pub const WM_DROPFILES: u32 = 0x0233;
 pub const WM_NCHITTEST: u32 = 0x0084;
 pub const HTCAPTION: LRESULT = 2;
