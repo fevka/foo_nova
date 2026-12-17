@@ -1161,6 +1161,26 @@ impl Playlists {
         let i = unsafe { svc!(self.0, 49, (*const [usize; 3]) -> usize, &q) };
         (i != usize::MAX).then_some(i)
     }
+    /// One playlist item (playlist_enum_items with a one-bit mask: no other handle is touched).
+    pub fn item(&self, pl: usize, i: usize) -> Option<Ptr> {
+        #[repr(C)]
+        struct Cb {
+            vtbl: *const unsafe extern "system" fn(*mut Cb, usize, *const *mut Service, bool) -> bool,
+            out: Option<Ptr>,
+        }
+        unsafe extern "system" fn on_item(cb: *mut Cb, _i: usize, h: *const *mut Service, _sel: bool) -> bool {
+            (*cb).out = Some(Ptr::borrow(h));
+            false
+        }
+        static VT: unsafe extern "system" fn(*mut Cb, usize, *const *mut Service, bool) -> bool = on_item;
+        if i >= self.item_count(pl) {
+            return None;
+        }
+        let mut cb = Cb { vtbl: &VT, out: None };
+        let one = Bits::new(BitsKind::One(i));
+        unsafe { svc!(self.0, 12, (usize, *mut Cb, *const c_void) -> (), pl, &mut cb, one.ptr()) };
+        cb.out.filter(|p| !p.is_null())
+    }
     pub fn queue_remove(&self, mask: &Bits) {
         unsafe { svc!(self.0, 44, (*const c_void) -> (), mask.ptr()) }
     }

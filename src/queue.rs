@@ -70,6 +70,13 @@ impl App {
                 rows.push(QRow { title: next(), artist: next(), length: next() });
             }
         }
+        // chat requests: who asked for the track
+        for (row, q) in rows.iter_mut().zip(&items).filter(|_| !self.stream.queued.is_empty()) {
+            let path = fb::track_path(&q.handle);
+            if let Some((_, user)) = self.stream.queued.iter().find(|(p, _)| *p == path) {
+                row.artist = if row.artist.is_empty() { format!("@{user}") } else { format!("{} · @{user}", row.artist) };
+            }
+        }
         self.queue.rows = rows;
         self.queue.sel = self.queue.sel.min(self.queue.rows.len().saturating_sub(1));
         self.queue.drop = None;

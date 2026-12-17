@@ -713,6 +713,7 @@ unsafe fn nova_menu() -> (*mut c_void, Vec<String>) {
     let (mode, theme, lan, req, safe, hub) = with_app(|a| (a.mode, a.theme_name.clone(), a.web_lan, a.requests_on, a.safe_mode, a.hub_on)).unwrap_or((Mode::Full, String::new(), false, false, false, false));
     let m = CreatePopupMenu();
     item(m, id::SETTINGS, "Settings…", false);
+    crate::services::menu(m);
     AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
     let view = CreatePopupMenu();
     item(view, id::FULL, "Full window", mode == Mode::Full);
@@ -775,7 +776,7 @@ pub(crate) fn open_settings() {
 }
 
 fn nova_command(cmd: u32, themes: &[String]) {
-    if crate::designer::run(cmd) {
+    if crate::designer::run(cmd) || crate::services::run(cmd) {
         return;
     }
     let port = crate::web::port();
@@ -1003,6 +1004,7 @@ unsafe extern "system" fn ui_init(_: *mut Service, hook: usize) -> HWND {
             if a.hub_on {
                 a.hub_set(true);
             }
+            a.services_start();
         });
         DragAcceptFiles(h, 1);
     }
@@ -1035,6 +1037,7 @@ unsafe extern "system" fn ui_shutdown(_: *mut Service) {
     if let Some(mut app) = APP.with(|a| a.borrow_mut().take()) {
         app.sleep_cancel(); // a fade in progress must not leave the volume down
         app.wave_flush(true);
+        app.scrobble_shutdown();
         app.save_config();
         drop(app);
     }

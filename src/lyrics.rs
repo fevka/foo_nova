@@ -112,10 +112,10 @@ pub enum Json {
     Obj(Vec<(String, Json)>),
 }
 impl Json {
-    fn get(&self, k: &str) -> Option<&Json> {
+    pub fn get(&self, k: &str) -> Option<&Json> {
         if let Json::Obj(v) = self { v.iter().find(|(n, _)| n == k).map(|(_, j)| j) } else { None }
     }
-    fn str(&self) -> Option<&str> {
+    pub fn str(&self) -> Option<&str> {
         if let Json::Str(s) = self { Some(s) } else { None }
     }
     fn num(&self) -> Option<f64> {
@@ -252,67 +252,9 @@ fn string(b: &[u8], i: &mut usize) -> Option<String> {
     }
 }
 
-// ---------- HTTPS GET through WinHTTP (system proxy, TLS and certificates) ----------
-
-#[link(name = "winhttp")]
-extern "system" {
-    fn WinHttpOpen(agent: *const u16, access: u32, proxy: *const u16, bypass: *const u16, flags: u32) -> *mut c_void;
-    fn WinHttpSetTimeouts(h: *mut c_void, resolve: i32, connect: i32, send: i32, receive: i32) -> i32;
-    fn WinHttpConnect(h: *mut c_void, server: *const u16, port: u16, reserved: u32) -> *mut c_void;
-    fn WinHttpOpenRequest(h: *mut c_void, verb: *const u16, obj: *const u16, ver: *const u16, referrer: *const u16, accept: *const *const u16, flags: u32) -> *mut c_void;
-    fn WinHttpSendRequest(h: *mut c_void, headers: *const u16, hlen: u32, opt: *const c_void, olen: u32, total: u32, ctx: usize) -> i32;
-    fn WinHttpReceiveResponse(h: *mut c_void, reserved: *mut c_void) -> i32;
-    fn WinHttpQueryHeaders(h: *mut c_void, level: u32, name: *const u16, buf: *mut c_void, len: *mut u32, index: *mut u32) -> i32;
-    fn WinHttpReadData(h: *mut c_void, buf: *mut c_void, len: u32, read: *mut u32) -> i32;
-    fn WinHttpCloseHandle(h: *mut c_void) -> i32;
-}
-
-struct H(*mut c_void);
-impl Drop for H {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe { WinHttpCloseHandle(self.0) };
-        }
-    }
-}
-
-/// Body of a 200 answer, at most 2 MB.
+/// Body of a 200 answer.
 fn get(host: &str, path: &str) -> Option<String> {
-    let w = |s: &str| crate::gfx::utf16(&format!("{s}\0"));
-    unsafe {
-        let agent = w(&format!("Nova/{} (https://github.com/fevka/foo_nova)", crate::VERSION));
-        let s = H(WinHttpOpen(agent.as_ptr(), 4 /*automatic proxy*/, std::ptr::null(), std::ptr::null(), 0));
-        if s.0.is_null() {
-            return None;
-        }
-        WinHttpSetTimeouts(s.0, 5000, 5000, 5000, 10000);
-        let c = H(WinHttpConnect(s.0, w(host).as_ptr(), 443, 0));
-        let r = H(WinHttpOpenRequest(c.0, w("GET").as_ptr(), w(path).as_ptr(), std::ptr::null(), std::ptr::null(), std::ptr::null(), 0x0080_0000 /*secure*/));
-        if c.0.is_null() || r.0.is_null() || WinHttpSendRequest(r.0, std::ptr::null(), 0, std::ptr::null(), 0, 0, 0) == 0 || WinHttpReceiveResponse(r.0, std::ptr::null_mut()) == 0 {
-            return None;
-        }
-        let (mut status, mut len) = (0u32, 4u32);
-        WinHttpQueryHeaders(r.0, 19 | 0x2000_0000 /*status code as number*/, std::ptr::null(), &mut status as *mut u32 as *mut c_void, &mut len, std::ptr::null_mut());
-        if status != 200 {
-            return None;
-        }
-        let mut body = Vec::new();
-        let mut buf = [0u8; 16 * 1024];
-        loop {
-            let mut n = 0u32;
-            if WinHttpReadData(r.0, buf.as_mut_ptr() as *mut c_void, buf.len() as u32, &mut n) == 0 {
-                return None;
-            }
-            if n == 0 {
-                break;
-            }
-            body.extend_from_slice(&buf[..n as usize]);
-            if body.len() > 2 << 20 {
-                return None;
-            }
-        }
-        String::from_utf8(body).ok()
-    }
+    crate::net::request("GET", host, path, "", &[]).filter(|r| r.0 == 200).map(|r| r.1)
 }
 
 #[cfg(test)]

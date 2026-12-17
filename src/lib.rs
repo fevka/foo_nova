@@ -32,9 +32,16 @@ impl Guid {
 
 mod a11y;
 mod api;
+mod backup;
 mod designer;
+mod discord;
+mod stream;
 mod lang;
 mod lyrics;
+mod net;
+mod scrobble;
+mod services;
+mod update;
 mod hub;
 mod plman;
 mod queue;
