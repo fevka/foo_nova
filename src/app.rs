@@ -79,10 +79,12 @@ pub enum Hit {
     /// A star of a playlist line / of the now-playing panel (1..=5).
     Rate(usize, u8),
     NpRate(u8),
+    QueueRow(usize),
+    QueueClear,
 }
 impl Hit {
     pub fn clickable(self) -> bool {
-        !matches!(self, Hit::None | Hit::Line(_) | Hit::Album(_) | Hit::Group(_) | Hit::Scrollbar)
+        !matches!(self, Hit::None | Hit::Line(_) | Hit::Album(_) | Hit::Group(_) | Hit::Scrollbar | Hit::QueueRow(_))
     }
 }
 
@@ -95,6 +97,7 @@ pub enum PopKind {
     Device,
     Playlists,
     LibSort,
+    Sleep,
 }
 
 pub struct Pop {
@@ -141,6 +144,8 @@ enum Drag {
     /// Pressed on a playlist row at y0: becomes a reorder drag once the mouse has moved. `click`: the row
     /// was already selected, so the click that would reduce the selection to it waits for mouse-up.
     Rows { y0: f32, line: usize, click: bool, active: bool },
+    /// Pressed on queue row `row` at y0: a reorder drag once the mouse has moved.
+    Queue { y0: f32, row: usize, active: bool },
 }
 
 /// Window layouts: the full player, a small always-on-top player, and a full-screen "10-foot" view.
@@ -164,18 +169,24 @@ pub struct Overlay {
     pub time: bool,
     pub hide: u32,  // seconds after a track change; 0 = stays
     pub scale: u32, // percent
+    pub lyric: bool, // current synced lyric line
+    pub next: bool,  // "Next up"
+    pub by: bool,    // who requested the playing track
 }
 impl Default for Overlay {
     fn default() -> Self {
-        Overlay { style: 0, pos: 0, cover: true, progress: true, album: true, time: false, hide: 0, scale: 100 }
+        Overlay { style: 0, pos: 0, cover: true, progress: true, album: true, time: false, hide: 0, scale: 100, lyric: false, next: false, by: false }
     }
 }
 pub const OV_STYLES: [&str; 5] = ["card", "bar", "minimal", "vinyl", "glass"];
 const OV_POS: [&str; 4] = ["bl", "br", "tl", "tr"];
 impl Overlay {
-    /// Compact cfg form: style,pos,cover,progress,album,time,hide,scale
+    /// Compact cfg form: style,pos,cover,progress,album,time,hide,scale,lyric,next,by
     pub fn save(&self) -> String {
-        format!("{},{},{},{},{},{},{},{}", self.style, self.pos, self.cover as u8, self.progress as u8, self.album as u8, self.time as u8, self.hide, self.scale)
+        format!(
+            "{},{},{},{},{},{},{},{},{},{},{}",
+            self.style, self.pos, self.cover as u8, self.progress as u8, self.album as u8, self.time as u8, self.hide, self.scale, self.lyric as u8, self.next as u8, self.by as u8
+        )
     }
     pub fn parse(s: &str) -> Overlay {
         let v: Vec<u32> = s.split(',').map(|x| x.trim().parse().unwrap_or(u32::MAX)).collect();
@@ -190,12 +201,15 @@ impl Overlay {
             time: g(5, 0) == 1,
             hide: g(6, 0).min(600),
             scale: g(7, 100).clamp(50, 200),
+            lyric: g(8, 0) == 1,
+            next: g(9, 0) == 1,
+            by: g(10, 0) == 1,
         }
     }
     pub fn json(&self) -> String {
         format!(
-            "{{\"style\":\"{}\",\"pos\":\"{}\",\"cover\":{},\"progress\":{},\"album\":{},\"time\":{},\"hide\":{},\"scale\":{}}}",
-            OV_STYLES[self.style as usize], OV_POS[self.pos as usize], self.cover as u8, self.progress as u8, self.album as u8, self.time as u8, self.hide, self.scale
+            "{{\"style\":\"{}\",\"pos\":\"{}\",\"cover\":{},\"progress\":{},\"album\":{},\"time\":{},\"hide\":{},\"scale\":{},\"lyric\":{},\"next\":{},\"by\":{}}}",
+            OV_STYLES[self.style as usize], OV_POS[self.pos as usize], self.cover as u8, self.progress as u8, self.album as u8, self.time as u8, self.hide, self.scale, self.lyric as u8, self.next as u8, self.by as u8
         )
     }
 }
@@ -205,8 +219,9 @@ mod overlay_tests {
     use super::Overlay;
     #[test]
     fn overlay_cfg_roundtrip() {
-        let o = Overlay { style: 4, pos: 3, cover: false, progress: true, album: false, time: true, hide: 20, scale: 125 };
+        let o = Overlay { style: 4, pos: 3, cover: false, progress: true, album: false, time: true, hide: 20, scale: 125, lyric: true, next: false, by: true };
         assert_eq!(Overlay::parse(&o.save()), o);
+        assert_eq!(Overlay::parse("4,3,0,1,0,1,20,125"), Overlay { lyric: false, by: false, ..o }); // cfg from before the extras
         assert_eq!(Overlay::parse(""), Overlay::default());
         assert_eq!(Overlay::parse("9,9,1,1,1,1,9999,5").style, 4);
         assert!(o.json().contains("\"style\":\"glass\",\"pos\":\"tr\""));
@@ -436,6 +451,13 @@ pub struct App {
     pub np_dir: String,       // folder for nowplaying.json; empty = off
     pub np_file_last: String, // last written content, to skip identical writes
     pub stats: crate::stats::Stats,
+    pub queue: crate::queue::QueueView,
+    pub sleep: crate::sleep::Sleep,
+    pub wave: crate::wave::Wave,
+    /// Keyboard focus: index into a11y::STOPS, None until Tab is used.
+    pub kfocus: Option<usize>,
+    pub svc: crate::services::Svc, // scrobbling, update check, crash notice
+    pub stream: crate::stream::Stream, // request moderation, history, next up, Discord
 }
 
 pub const SPEC_BARS: usize = 40;
@@ -536,7 +558,14 @@ impl App {
             np_dir: String::new(),
             np_file_last: String::new(),
             stats: crate::stats::Stats::detect(),
+            queue: Default::default(),
+            sleep: Default::default(),
+            wave: Default::default(),
+            kfocus: None,
+            svc: Default::default(),
+            stream: Default::default(),
         };
+        a.svc.defaults = crate::backup::public_cfg(&a.config_text()); // nothing loaded yet: these are the defaults
         a.load_config();
         crate::lang::set(&a.lang);
         a.set_theme(&a.theme_name.clone());
@@ -661,7 +690,7 @@ impl App {
             Mode::Full => {}
         }
         let s = self.side_w();
-        Rect::new(s + 64.0, self.h - 26.0, self.w - 84.0, self.h - 14.0)
+        self.wave_seek_rect(Rect::new(s + 64.0, self.h - 26.0, self.w - 84.0, self.h - 14.0))
     }
     /// The time right of the seekbar; a click switches between remaining time and track length.
     pub fn time_rect(&self) -> Rect {
@@ -733,7 +762,14 @@ impl App {
         if flags & QUEUE != 0 {
             self.pl.queue_n = self.pls.as_ref().map_or(0, |p| p.queue_count());
             self.invalidate(self.list());
+            if self.queue.open {
+                self.queue_refresh();
+            }
         }
+        if flags & STOP != 0 {
+            self.wave_flush(false);
+        }
+        self.sleep_events(flags);
         if flags & LIBRARY != 0 {
             self.lib.built = false;
             if self.view == View::Library {
@@ -747,11 +783,13 @@ impl App {
                 pb.start(fb::CMD_NEXT); // streamer safe mode: tracks tagged NOSTREAM are skipped
             }
         }
+        self.stream_events(flags);
         if flags & (NEW_TRACK | STOP | PAUSE | SEEK | VOLUME | EDITED | DYN | PLAYLIST) != 0 {
             self.publish_web();
         }
         self.hub_events(flags);
         self.np_file_update();
+        self.scrobble_events(flags);
     }
 
     fn no_stream_tag(&mut self) -> bool {
@@ -803,6 +841,7 @@ impl App {
     pub fn on_timer_id(&mut self, id: usize) {
         match id {
             TIMER_ID => self.on_timer(),
+            crate::sleep::TIMER_SLEEP => self.sleep_timer(),
             TIMER_TIP => {
                 unsafe { KillTimer(self.hwnd, TIMER_TIP) };
                 if self.mode == Mode::Full && self.tip_text(self.hover).is_some() {
@@ -905,6 +944,8 @@ impl App {
         if changed || self.lyrics.path != self.np.path {
             self.load_lyrics(&tag_lyrics);
         }
+        self.wave_track();
+        self.acc_notify(crate::a11y::EVENT_VALUE, crate::a11y::CHILD_NOW);
         let title = if self.np.artist.is_empty() {
             format!("{}  ·  foobar2000", self.np.title)
         } else {
@@ -1104,6 +1145,7 @@ impl App {
 
     pub fn content_h(&self) -> f32 {
         match self.view {
+            View::Playlist if self.queue.open => self.queue_height(),
             View::Playlist => self.pl.height,
             View::Library if self.lib.open.is_some() => ALBUM_HEAD + self.lib.rows.len() as f32 * ALBUM_ROW + 16.0,
             View::Library if self.lib_group_list() => self.lib.gvisible.len() as f32 * crate::library::GROUP_ROW + 16.0,
@@ -1113,6 +1155,7 @@ impl App {
     }
     pub fn scroll(&self) -> f32 {
         match self.view {
+            View::Playlist if self.queue.open => self.queue.scroll,
             View::Playlist => self.pl.scroll,
             View::Library => self.lib.scroll,
             View::Visual => 0.0,
@@ -1122,6 +1165,7 @@ impl App {
         let max = (self.content_h() - self.list().h()).max(0.0);
         let v = v.clamp(0.0, max);
         match self.view {
+            View::Playlist if self.queue.open => self.queue.scroll = v,
             View::Playlist => self.pl.scroll = v,
             View::Library => self.lib.scroll = v,
             View::Visual => {}
@@ -1467,8 +1511,12 @@ impl App {
         let t = self.pos + 0.15;
         let cur = self.lyrics.lines.partition_point(|(ts, _)| *ts <= t).checked_sub(1);
         if cur != self.lyrics.current || force {
+            let moved = cur != self.lyrics.current;
             self.lyrics.current = cur;
             self.invalidate(self.lyrics_rect());
+            if moved && self.web_on && self.ov.lyric {
+                self.publish_web(); // the overlay shows the line
+            }
         }
     }
 
@@ -1496,6 +1544,7 @@ impl App {
             self.np_file_update();
         }
         self.update_lyric_line(false);
+        self.wave_sample();
         if self.show_spectrum && self.mode == Mode::Full {
             self.update_spectrum();
         }
@@ -1587,6 +1636,9 @@ impl App {
             if self.new_tab_rect().contains(x, y) {
                 return Hit::NewPl;
             }
+            if self.queue.open && !self.queue.rows.is_empty() && self.queue_clear_rect().contains(x, y) {
+                return Hit::QueueClear;
+            }
         }
         if self.view == View::Visual {
             if let Some(i) = (0..crate::vis::MODES.len() as u32).find(|&i| self.vis_chip(i).contains(x, y)) {
@@ -1607,6 +1659,11 @@ impl App {
         let l = self.list();
         if l.contains(x, y) && m.contains(x, y) {
             match self.view {
+                View::Playlist if self.queue.open => {
+                    if let Some(i) = self.queue_row_at(y) {
+                        return Hit::QueueRow(i);
+                    }
+                }
                 View::Playlist => {
                     if let Some(i) = self.line_at(y - l.t + self.pl.scroll) {
                         return self.rate_hit(i, x).unwrap_or(Hit::Line(i));
@@ -1694,6 +1751,14 @@ impl App {
                 self.invalidate(self.main());
                 return;
             }
+            Drag::Queue { y0, row, active } => {
+                if active || (y - y0).abs() >= 5.0 {
+                    self.drag = Drag::Queue { y0, row, active: true };
+                    self.queue.drop = Some(self.queue_drop_at(y));
+                    self.invalidate(self.main());
+                }
+                return;
+            }
             Drag::None => {}
         }
         let h = self.hit(x, y);
@@ -1757,12 +1822,27 @@ impl App {
                 items.push((String::new(), false)); // separator
                 let sac = self.pb.as_ref().is_some_and(|p| p.stop_after_current());
                 items.push((crate::lang::tr("Stop after current").to_string(), sac));
+                items.push((String::new(), false));
+                items.push((format!("{}…", crate::lang::tr("Sleep timer")), self.sleep.choice != 0));
+            }
+            PopKind::Sleep => {
+                // the choices in two blocks (minutes, tracks), then the fade switch
+                for c in 0..crate::sleep::CHOICES {
+                    if c == 6 {
+                        items.push((String::new(), false));
+                    }
+                    items.push((crate::sleep::label(c), c == self.sleep.choice));
+                }
+                items.push((String::new(), false));
+                items.push((crate::lang::tr("Fade out over the last 10 s").to_string(), self.sleep.fade));
             }
             PopKind::Playlists => {
                 if let Some(p) = &self.pls {
+                    items.push((format!("{}\t{}", crate::lang::tr("Queue"), p.queue_count()), self.queue.open));
+                    items.push((String::new(), false));
                     for i in 0..p.count() {
                         let mark = if self.pl.auto.get(i) == Some(&true) { "✦ " } else { "" };
-                        items.push((format!("{mark}{}\t{}", p.name(i), p.item_count(i)), i == self.pl.playlist));
+                        items.push((format!("{mark}{}\t{}", p.name(i), p.item_count(i)), i == self.pl.playlist && !self.queue.open));
                     }
                 }
                 items.push((String::new(), false));
@@ -1793,9 +1873,10 @@ impl App {
             let b = self.lib_sort_rect();
             Rect::new(b.l, b.b + 6.0, b.l + 200.0, b.b + 6.0 + h)
         } else {
-            let b = self.btn(if kind == PopKind::Order { Hit::Order } else { Hit::Device });
-            let w = if kind == PopKind::Order { 230.0 } else { 420.0 };
-            let l = if kind == PopKind::Order { b.l } else { b.r - w }.clamp(8.0, (self.w - w - 8.0).max(8.0));
+            let order = kind != PopKind::Device; // the sleep list opens from the order list, above the same button
+            let b = self.btn(if order { Hit::Order } else { Hit::Device });
+            let w = if order { 230.0 } else { 420.0 };
+            let l = if order { b.l } else { b.r - w }.clamp(8.0, (self.w - w - 8.0).max(8.0));
             Rect::new(l, (b.t - 8.0 - h).max(TOP), l + w, b.t - 8.0)
         };
         let mut pop = Pop { kind, items, devs, rect, scroll: 0.0, content: h };
@@ -1814,7 +1895,8 @@ impl App {
     }
     fn pop_pick(&mut self, i: usize) {
         let Some(p) = self.pop.as_ref() else { return };
-        let (kind, n_orders) = (p.kind, p.items.len().saturating_sub(2));
+        // order list: the orders, separator, stop after current, separator, sleep timer
+        let (kind, n_orders) = (p.kind, p.items.len().saturating_sub(4));
         match kind {
             PopKind::Order if i < n_orders => {
                 if let Some(pls) = &self.pls {
@@ -1822,11 +1904,18 @@ impl App {
                     self.order_name = pls.order_name(i);
                 }
             }
-            PopKind::Order => {
+            PopKind::Order if i == n_orders + 1 => {
                 if let Some(pb) = &self.pb {
                     pb.set_stop_after_current(!pb.stop_after_current());
                 }
             }
+            PopKind::Order => {
+                self.close_pop();
+                return self.open_pop(PopKind::Sleep);
+            }
+            // rows 0..=5 and 7..=12 are the choices, the last row is the fade switch
+            PopKind::Sleep if i + 1 == p.items.len() => self.sleep_toggle_fade(),
+            PopKind::Sleep => self.sleep_set(if i > 6 { i - 1 } else { i }),
             PopKind::Device => {
                 if let Some((o, d)) = p.devs.get(i).copied() {
                     fb::set_output_device(&o, &d);
@@ -1840,13 +1929,15 @@ impl App {
                 self.invalidate(self.main());
             }
             PopKind::Playlists => {
-                let n = p.items.len().saturating_sub(2);
+                // the queue, separator, the playlists, separator, new playlist
+                let n = p.items.len().saturating_sub(4);
                 self.close_pop();
-                if i < n {
+                self.queue_show(i == 0);
+                if (2..n + 2).contains(&i) {
                     if let Some(pls) = &self.pls {
-                        pls.set_active(i);
+                        pls.set_active(i - 2);
                     }
-                } else {
+                } else if i > 0 {
                     self.pl_new();
                 }
                 return;
@@ -1871,7 +1962,7 @@ impl App {
             Hit::NpRate(_) => self.invalidate(self.np_stars().unwrap_or_default()),
             Hit::Group(i) => self.invalidate(self.group_row_rect(i)),
             Hit::LibTab(_) | Hit::LibSort => self.invalidate(Rect::new(self.main().l, self.main().t, self.main().r, self.main().t + crate::library::HEAD)),
-            Hit::Album(_) | Hit::Scrollbar | Hit::PlTab(_) | Hit::NewPl | Hit::LibSetup | Hit::LibBack | Hit::AlbumPlay | Hit::AlbumTrack(_) => self.invalidate(self.main()),
+            Hit::Album(_) | Hit::Scrollbar | Hit::PlTab(_) | Hit::NewPl | Hit::LibSetup | Hit::LibBack | Hit::AlbumPlay | Hit::AlbumTrack(_) | Hit::QueueRow(_) | Hit::QueueClear => self.invalidate(self.main()),
             Hit::None | Hit::Cover => {}
             Hit::Seek | Hit::Volume | Hit::Spectrum | Hit::Time => self.invalidate(self.bottom()),
             Hit::PopItem(_) => {
@@ -1940,11 +2031,11 @@ impl App {
         if self.pop.is_some() && !matches!(h, Hit::PopItem(_)) {
             let was = self.pop.as_ref().map(|p| p.kind);
             self.close_pop();
-            if let (Hit::PlTab(i), true) = (h, dbl) {
+            if let (Hit::PlTab(i), true, false) = (h, dbl, self.queue.open) {
                 self.pl_start_rename(i); // the first click of the double-click opened the list
                 return None;
             }
-            if matches!((h, was), (Hit::Order, Some(PopKind::Order)) | (Hit::Device, Some(PopKind::Device)) | (Hit::PlTab(_), Some(PopKind::Playlists)) | (Hit::LibSort, Some(PopKind::LibSort))) || !h.clickable() {
+            if matches!((h, was), (Hit::Order, Some(PopKind::Order | PopKind::Sleep)) | (Hit::Device, Some(PopKind::Device)) | (Hit::PlTab(_), Some(PopKind::Playlists)) | (Hit::LibSort, Some(PopKind::LibSort))) || !h.clickable() {
                 return None;
             }
         }
@@ -1981,7 +2072,7 @@ impl App {
                 self.save_config();
                 self.invalidate(self.main());
             }
-            Hit::PlTab(i) if dbl => self.pl_start_rename(i),
+            Hit::PlTab(i) if dbl && !self.queue.open => self.pl_start_rename(i),
             Hit::PlTab(_) => self.open_pop(PopKind::Playlists),
             Hit::NewPl => {
                 let r = self.new_tab_rect();
@@ -2069,6 +2160,16 @@ impl App {
                 }
             }
             Hit::LibSetup => fb::library_preferences(),
+            Hit::QueueClear => self.queue_clear(),
+            Hit::QueueRow(i) => {
+                self.queue_select(i);
+                if dbl {
+                    self.queue_play(i);
+                } else {
+                    self.drag = Drag::Queue { y0: y, row: i, active: false };
+                    unsafe { SetCapture(self.hwnd) };
+                }
+            }
             Hit::None => {
                 if dbl && self.mode == Mode::Tv {
                     self.set_mode(Mode::Full);
@@ -2149,6 +2250,15 @@ impl App {
             self.invalidate(self.main());
             return;
         }
+        if let Drag::Queue { row, active, .. } = self.drag {
+            self.drag = Drag::None;
+            unsafe { ReleaseCapture() };
+            if let (Some(at), true) = (self.queue.drop.take(), active) {
+                self.queue_move(row, at);
+            }
+            self.invalidate(self.main());
+            return;
+        }
         if self.drag == Drag::Seek {
             if let (Some(pb), Some(t)) = (&self.pb, self.seek_preview) {
                 pb.seek(t);
@@ -2171,6 +2281,7 @@ impl App {
         self.drag = Drag::None;
         self.seek_preview = None;
         self.pl.drop_row = None;
+        self.queue.drop = None;
     }
 
     /// Middle click on a row: add it to the playback queue.
@@ -2231,13 +2342,16 @@ impl App {
         let mut p = POINT::default();
         unsafe { GetCursorPos(&mut p) };
         // right-click on a playlist in the list: its menu (rename, duplicate, sort, delete...)
-        if let (Hit::PlTab(i), _) | (Hit::PopItem(i), Some(PopKind::Playlists)) = (self.hit(x, y), self.pop.as_ref().map(|p| p.kind)) {
+        // (in the list the playlists come after the queue row and a separator)
+        let tab = match (self.hit(x, y), self.pop.as_ref().map(|p| p.kind)) {
+            (Hit::PlTab(i), _) => Some((!self.queue.open).then_some(i)),
+            (Hit::PopItem(i), Some(PopKind::Playlists)) => Some(i.checked_sub(2)),
+            _ => None,
+        };
+        if let Some(i) = tab {
             let n = self.pls.as_ref().map_or(0, |p| p.count());
             self.close_pop();
-            if i < n {
-                return Some(Popup::TabMenu(p.x, p.y, i));
-            }
-            return None;
+            return i.filter(|&i| i < n).map(|i| Popup::TabMenu(p.x, p.y, i));
         }
         match self.hit(x, y) {
             Hit::Album(vi) => {
@@ -2328,6 +2442,7 @@ impl App {
     fn select_row(&mut self, r: usize, shift: bool) {
         if let Some(li) = self.line_of_row(r) {
             self.click_line(li, false, shift, false);
+            self.acc_notify(crate::a11y::EVENT_FOCUS, crate::a11y::CHILD_ROW);
             self.ensure_row_visible(r);
             self.invalidate(self.main());
         }
@@ -2335,7 +2450,7 @@ impl App {
 
     /// Type-to-find: jumps to the first row whose title or artist starts with the letters typed within a second.
     pub fn on_char(&mut self, c: char) {
-        if self.view != View::Playlist || self.mode != Mode::Full || c.is_control() {
+        if self.view != View::Playlist || self.mode != Mode::Full || c.is_control() || self.queue.open {
             return;
         }
         let now = unsafe { GetTickCount64() };
@@ -2455,6 +2570,10 @@ impl App {
         self.sync_playlist();
         // list keys only act where the list is on screen (not in Library, Visuals, Mini or TV)
         let list = self.view == View::Playlist && self.mode == Mode::Full;
+        if list && self.queue.open && self.pop.is_none() && !ctrl && self.queue_key(vk, unsafe { GetKeyState(0x12) } < 0) {
+            return true;
+        }
+        let list = list && !self.queue.open; // the playlist's own keys rest while the queue covers it
         match vk {
             VK_ESCAPE if self.pop.is_some() => self.close_pop(),
             VK_ESCAPE | 0x08 if self.view == View::Library && (self.lib.open.is_some() || self.lib.group.is_some()) => self.lib_back(), // Esc / Backspace
@@ -2680,6 +2799,11 @@ impl App {
     }
     fn load_config(&mut self) {
         let Some(text) = Self::cfg_path().and_then(|p| std::fs::read_to_string(p).ok()) else { return };
+        self.apply_config(&text);
+    }
+    /// Applies nova.cfg text over the current values (keys it does not hold stay as they are).
+    pub fn apply_config(&mut self, text: &str) {
+        self.stream.load_cfg(text);
         for line in text.lines() {
             match line.split_once('=') {
                 Some(("dark", v)) => self.dark = v == "1",
@@ -2718,6 +2842,9 @@ impl App {
                 Some(("req_cooldown", v)) => self.req_cooldown_s = v.parse().unwrap_or(120).clamp(5, 3600),
                 Some(("np_json", v)) => self.np_dir = v.to_string(),
                 Some(("time_left", v)) => self.time_left = v == "1",
+                Some(("waveform", v)) => self.wave.on = v == "1",
+                Some(("sleep_fade", v)) => self.sleep.fade = v == "1",
+                Some((k, v)) => self.svc.load(k, v),
                 _ => {}
             }
         }
@@ -2731,8 +2858,14 @@ impl App {
     }
     pub fn save_config(&self) {
         if let Some(p) = Self::cfg_path() {
-            let s = format!(
-                "dark={}\nview={}\nspectrum={}\ntheme={}\nweb_lan={}\nweb_key={}\nweb_port={}\nrequests={}\nsafe_mode={}\nnp_format={}\nhub={}\nhub_pop={}\nhub_fullscreen_hide={}\nhub_style={}\nhub_size={}\nhub_top={}\nhub_layer={}\nhub_mode={}\nhub_align={}\nclose_min={}\noverlay={}\nlang={}\nlib_mode={}\nvis_mode={}\nweb_on={}\nreq_cooldown={}\nnp_json={}\nlyrics_online={}\ntime_left={}\n{}",
+            let _ = crate::npfile::write_atomic(&p, self.config_text().as_bytes()); // a crash mid-write keeps the old cfg
+        }
+    }
+    /// The whole nova.cfg as text.
+    pub fn config_text(&self) -> String {
+        {
+            format!(
+                "dark={}\nview={}\nspectrum={}\ntheme={}\nweb_lan={}\nweb_key={}\nweb_port={}\nrequests={}\nsafe_mode={}\nnp_format={}\nhub={}\nhub_pop={}\nhub_fullscreen_hide={}\nhub_style={}\nhub_size={}\nhub_top={}\nhub_layer={}\nhub_mode={}\nhub_align={}\nclose_min={}\noverlay={}\nlang={}\nlib_mode={}\nvis_mode={}\nweb_on={}\nreq_cooldown={}\nnp_json={}\nlyrics_online={}\ntime_left={}\nwaveform={}\nsleep_fade={}\n{}{}",
                 self.dark as u8,
                 match self.view {
                     View::Library => "library",
@@ -2766,9 +2899,11 @@ impl App {
                 self.np_dir,
                 self.lyrics_online as u8,
                 self.time_left as u8,
+                self.wave.on as u8,
+                self.sleep.fade as u8,
+                self.svc.save(),
                 self.window_cfg()
-            );
-            let _ = crate::npfile::write_atomic(&p, s.as_bytes()); // a crash mid-write keeps the old cfg
+            ) + &self.stream.cfg()
         }
     }
     fn window_cfg(&self) -> String {
@@ -2810,9 +2945,14 @@ impl App {
 
 static SEARCH_PROC: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
-/// The search box: Enter and Esc go to the main window, without the default beep.
+/// The search box: Enter, Esc and Tab go to the main window, without the default beep.
 unsafe extern "system" fn search_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        WM_KEYDOWN if wp == 0x09 && GetKeyState(VK_CONTROL) >= 0 => {
+            PostMessageW(GetParent(h), WM_SEARCH_KEY, 2 + (GetKeyState(VK_SHIFT) < 0) as usize, 0);
+            return 0;
+        }
+        WM_CHAR if wp == 0x09 => return 0,
         WM_KEYDOWN if wp == 0x0D || wp == VK_ESCAPE as usize => {
             PostMessageW(GetParent(h), WM_SEARCH_KEY, (wp == 0x0D) as usize, 0);
             return 0;

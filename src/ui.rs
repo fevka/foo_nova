@@ -105,7 +105,7 @@ unsafe fn post(h: HWND, m: u32) {
     PostMessageW(h, m, 0, 0);
 }
 
-fn hwnd() -> HWND {
+pub(crate) fn hwnd() -> HWND {
     WND.load(Ordering::Acquire)
 }
 
@@ -138,6 +138,8 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             0
         }
         WM_ERASEBKGND => 1,
+        // a screen reader asks for the window's content (compared as DWORD: the id is sign-extended on the way)
+        crate::a11y::WM_GETOBJECT if lp as u32 == crate::a11y::OBJID_CLIENT as u32 => crate::a11y::lresult(wp),
         WM_PAINT => {
             let mut ps: PAINTSTRUCT = std::mem::zeroed();
             BeginPaint(h, &mut ps);
@@ -176,6 +178,8 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         crate::app::WM_SEARCH_KEY => {
             if wp == 1 {
                 with_app(|a| a.play_first_match());
+            } else if wp >= 2 {
+                with_app(|a| a.focus_tab(wp == 3)); // Tab / Shift+Tab out of the search box
             } else {
                 let edit = with_app(|a| a.edit).unwrap_or(std::ptr::null_mut());
                 SetWindowTextW(edit, [0u16].as_ptr());
@@ -339,6 +343,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 SetFocus(h);
             }
             with_app(|a| a.pl_end_rename(true, std::ptr::null_mut())); // a click elsewhere ends an inline rename
+            with_app(|a| a.focus_clear());
             let popup = with_app(|a| a.on_down(x as f32 / s, y as f32 / s, ctrl, shift)).flatten();
             if let Some(p) = popup {
                 show_popup(h, p, s);
@@ -391,13 +396,25 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 return DefWindowProcW(h, msg, wp, lp); // a modifier on its own
             }
             let held = GetKeyState(VK_CONTROL) < 0 || GetKeyState(0x12) < 0;
+            // keyboard focus: Tab moves it, Space / Enter press the focused button, arrows walk an open list
+            if msg == WM_KEYDOWN && !held && matches!(vk, 0x09 | 0x0D | 0x20 | 0x26 | 0x28) {
+                if let Some(popup) = with_app(|a| a.focus_key(vk, GetKeyState(VK_SHIFT) < 0)).flatten() {
+                    SKIP_CHAR.store(true, Ordering::Relaxed);
+                    if let Some(p) = popup {
+                        show_popup(h, p, scale());
+                    }
+                    return 0;
+                }
+            }
             // Moving in the list (arrows, page, home, end, Enter) and Delete are Nova's, and so is every key
             // while a search hides rows: foobar2000's own commands would also act on the hidden ones.
             // All other keys are offered to the user's foobar2000 shortcuts first (Ctrl+O, Ctrl+P, Alt+Enter...).
             // Ctrl+F stays Nova's search box (foobar2000 binds it to its own search window by default).
             let ctrl_f = vk == 0x46 && GetKeyState(VK_CONTROL) < 0 && GetKeyState(0x12) >= 0;
-            let nova_first = ctrl_f || (!held && matches!(vk, 0x21..=0x28 | 0x0D | 0x2E)) || with_app(|a| !a.search.is_empty()).unwrap_or(false);
-            let nova = || msg == WM_KEYDOWN && with_app(|a| a.on_key(vk)).unwrap_or(false);
+            // Alt+Up / Alt+Down move a row in the queue view (they arrive as WM_SYSKEYDOWN)
+            let queue_move = matches!(vk, 0x26 | 0x28) && GetKeyState(0x12) < 0 && GetKeyState(VK_CONTROL) >= 0 && with_app(|a| a.queue.open).unwrap_or(false);
+            let nova_first = ctrl_f || queue_move || (!held && matches!(vk, 0x21..=0x28 | 0x0D | 0x2E)) || with_app(|a| !a.search.is_empty()).unwrap_or(false);
+            let nova = || (msg == WM_KEYDOWN || queue_move) && with_app(|a| a.on_key(vk)).unwrap_or(false);
             let done = if nova_first { nova() || fb::process_key(vk) } else { fb::process_key(vk) || nova() };
             SKIP_CHAR.store(done, Ordering::Relaxed);
             if done {
@@ -628,6 +645,8 @@ pub(crate) mod id {
     pub const REQ: u32 = 431;
     pub const SAFE: u32 = 432;
     pub const STREAM_DIR: u32 = 433;
+    pub const SLEEP0: u32 = 460; // ..471: sleep::CHOICES
+    pub const SLEEP_FADE: u32 = 472;
     pub const DESIGN_COLOR0: u32 = 500; // ..506
     pub const DESIGN_IMAGE: u32 = 510;
     pub const DESIGN_SAVE: u32 = 511;
@@ -658,6 +677,7 @@ unsafe fn nova_menu() -> (*mut c_void, Vec<String>) {
     let (mode, theme, lan, req, safe, hub) = with_app(|a| (a.mode, a.theme_name.clone(), a.web_lan, a.requests_on, a.safe_mode, a.hub_on)).unwrap_or((Mode::Full, String::new(), false, false, false, false));
     let m = CreatePopupMenu();
     item(m, id::SETTINGS, "Settings…", false);
+    crate::services::menu(m);
     AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
     let view = CreatePopupMenu();
     item(view, id::FULL, "Full window", mode == Mode::Full);
@@ -668,6 +688,18 @@ unsafe fn nova_menu() -> (*mut c_void, Vec<String>) {
     sub(m, view, "View");
     let (themes, names) = theme_menu(&theme);
     sub(m, themes, "Theme");
+    let (choice, fade) = with_app(|a| (a.sleep.choice, a.sleep.fade)).unwrap_or((0, false));
+    let sl = CreatePopupMenu();
+    for c in 0..crate::sleep::CHOICES {
+        if c == 1 || c == 6 {
+            AppendMenuW(sl, MF_SEPARATOR, 0, std::ptr::null());
+        }
+        // already translated: item() translating again finds nothing and leaves it
+        item(sl, id::SLEEP0 + c as u32, &crate::sleep::label(c), c == choice);
+    }
+    AppendMenuW(sl, MF_SEPARATOR, 0, std::ptr::null());
+    item(sl, id::SLEEP_FADE, "Fade out over the last 10 s", fade);
+    sub(m, sl, "Sleep timer");
     let st = CreatePopupMenu();
     let ov = CreatePopupMenu();
     for (i, (_, label)) in OVERLAY_STYLES.iter().enumerate() {
@@ -708,7 +740,7 @@ pub(crate) fn open_settings() {
 }
 
 fn nova_command(cmd: u32, themes: &[String]) {
-    if crate::designer::run(cmd) {
+    if crate::designer::run(cmd) || crate::services::run(cmd) {
         return;
     }
     let port = crate::web::port();
@@ -769,6 +801,8 @@ fn nova_command(cmd: u32, themes: &[String]) {
                 a.safe_mode = !a.safe_mode;
                 a.save_config();
             }
+            c if (id::SLEEP0..id::SLEEP0 + crate::sleep::CHOICES as u32).contains(&c) => a.sleep_set((c - id::SLEEP0) as usize),
+            id::SLEEP_FADE => a.sleep_toggle_fade(),
             id::STREAM_DIR => {
                 if let Some(d) = nova_dir("stream") {
                     let _ = std::fs::create_dir_all(&d);
@@ -934,6 +968,7 @@ unsafe extern "system" fn ui_init(_: *mut Service, hook: usize) -> HWND {
             if a.hub_on {
                 a.hub_set(true);
             }
+            a.services_start();
         });
         DragAcceptFiles(h, 1);
     }
@@ -963,7 +998,10 @@ unsafe extern "system" fn ui_shutdown(_: *mut Service) {
     crate::web::stop();
     fb::unregister_callbacks();
     let h = WND.swap(std::ptr::null_mut(), Ordering::AcqRel);
-    if let Some(app) = APP.with(|a| a.borrow_mut().take()) {
+    if let Some(mut app) = APP.with(|a| a.borrow_mut().take()) {
+        app.sleep_cancel(); // a fade in progress must not leave the volume down
+        app.wave_flush(true);
+        app.scrobble_shutdown();
         app.save_config();
         drop(app);
     }

@@ -30,15 +30,26 @@ impl Guid {
     }
 }
 
+mod a11y;
 mod api;
+mod backup;
 mod designer;
+mod discord;
+mod stream;
 mod lang;
 mod library;
 mod smart;
 mod stats;
 mod lyrics;
+mod net;
+mod scrobble;
+mod services;
+mod update;
 mod hub;
 mod plman;
+mod queue;
+mod sleep;
+mod wave;
 mod npfile;
 mod settings;
 mod app;

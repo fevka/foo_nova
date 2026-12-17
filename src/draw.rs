@@ -54,6 +54,7 @@ impl App {
         if let Some(h) = self.tip {
             self.tip_view(h);
         }
+        self.focus_ring(dirty);
     }
 
     /// The hint of the button the mouse rests on: a small label next to it.
@@ -528,7 +529,7 @@ impl App {
         self.g.unclip();
     }
 
-    fn header_row(&mut self) {
+    pub(crate) fn header_row(&mut self) {
         let t = self.theme();
         let m = self.main();
         let a = self.accent;
@@ -536,6 +537,7 @@ impl App {
         self.pl.tabs.iter_mut().for_each(|t| t.1 = Rect::default());
         let cur = self.pl.playlist;
         let Some(name) = self.pl.tabs.get(cur).map(|t| t.0.clone()) else { return };
+        let name = if self.queue.open { tr("Queue").to_string() } else { name };
         let max_w = (m.r - 280.0 - m.l - 16.0).max(160.0);
         let w = (self.g.measure(&name, 14.0, SEMIBOLD, 2000.0, false).0 + 62.0).clamp(160.0, max_w);
         let r = Rect::xywh(m.l + 16.0, m.t + 9.0, w, 32.0);
@@ -560,6 +562,9 @@ impl App {
             self.g.round(nr, 9.0, t.panel);
         }
         self.g.text("+", nr, 18.0, NORMAL, Align::Center, t.dim);
+        if self.queue.open {
+            return; // the queue view puts its own button on the right
+        }
         // track count on the right
         let n = self.pl.rows.len();
         let total: f64 = self.pl.rows.iter().map(|r| r.secs).sum();
@@ -570,6 +575,9 @@ impl App {
     fn playlist(&mut self, dirty: Rect) {
         let t = self.theme();
         let a = self.accent;
+        if self.queue.open {
+            return self.queue_paint(dirty);
+        }
         self.header_row();
         let l = self.list();
         if self.pl.rows.is_empty() {
@@ -685,7 +693,7 @@ impl App {
         self.g.line(x, r.b - 4.0, r.r - 14.0, r.b - 4.0, t.line, 1.0);
     }
 
-    fn scrollbar_view(&mut self) {
+    pub(crate) fn scrollbar_view(&mut self) {
         let t = self.theme();
         let ch = self.content_h();
         let lh = self.list().h();
@@ -887,6 +895,9 @@ impl App {
         self.g.round(or, 9.0, if self.hover == Hit::Order { t.panel.mix(t.text, 0.08) } else { t.panel });
         let name = self.order_name.clone();
         self.g.text(&order_label(&name), or.inset(10.0, 0.0), 12.0, SEMIBOLD, Align::Center, if name == "Default" { t.dim } else { a });
+        if let Some(left) = self.sleep_label() {
+            self.g.text(&left, Rect::new(or.l - 20.0, or.t - 18.0, or.r + 20.0, or.t - 3.0), 10.5, NORMAL, Align::Center, t.dim.mix(a, 0.4));
+        }
         // equalizer (three sliders) and output device (speaker)
         for h in [Hit::Eq, Hit::Device] {
             let r = self.btn(h);
@@ -931,10 +942,12 @@ impl App {
         let len = self.np.length;
         let pos = self.seek_preview.unwrap_or(self.pos);
         let f = if len > 0.0 && self.playing { (pos / len).clamp(0.0, 1.0) as f32 } else { 0.0 };
-        let bar = Rect::new(s.l, s.cy() - 2.0, s.r, s.cy() + 2.0);
-        self.g.round(bar, 2.0, t.line.mix(t.text, 0.1));
-        self.glow_bar(Rect::new(s.l, bar.t, s.l + s.w() * f, bar.b), a, t.glow);
-        self.g.round(Rect::new(s.l, bar.t, s.l + s.w() * f, bar.b), 2.0, a);
+        if !self.wave_draw(s, f) {
+            let bar = Rect::new(s.l, s.cy() - 2.0, s.r, s.cy() + 2.0);
+            self.g.round(bar, 2.0, t.line.mix(t.text, 0.1));
+            self.glow_bar(Rect::new(s.l, bar.t, s.l + s.w() * f, bar.b), a, t.glow);
+            self.g.round(Rect::new(s.l, bar.t, s.l + s.w() * f, bar.b), 2.0, a);
+        }
         if self.hover == Hit::Seek || self.seek_preview.is_some() {
             self.g.circle(s.l + s.w() * f, s.cy(), 6.5, t.text);
         }

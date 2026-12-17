@@ -26,6 +26,11 @@ img { object-fit: cover; flex: none; background: #222; }
 .noprog .bar { display: none !important; }
 .noalbum .l { display: none !important; }
 .notime .tm { display: none !important; }
+/* extras (lyric line, next up, requester): each line exists only while it has text */
+.ex div { font-size: 12px; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: .85; }
+.ex div:empty { display: none; }
+.ex .ly { font-style: italic; opacity: 1; }
+.ex b { color: var(--a); font-weight: 600; }
 #in { display: flex; align-items: center; gap: 14px; min-width: 0; }
 
 /* kart */
@@ -93,12 +98,13 @@ img { object-fit: cover; flex: none; background: #222; }
 // Updates arrive by server-sent events; the progress bar is one CSS transition per state change.
 const pinned = new URLSearchParams(location.search).get('style');
 const CLS = { card: 'card', bar: 'band', minimal: 'min', vinyl: 'vinyl', glass: 'glass' };
+const EX = '<div class="ex"><div class="ly" id="ly"></div><div id="nu"></div><div id="rq"></div></div>';
 const lay = {
-  card: '<div id="in"><img id="c"><div class="x"><div class="t" id="t"></div><div class="r" id="r"></div><div class="l" id="l"></div><div class="bar"><i id="b"></i></div><div class="tm" id="tm"></div></div></div>',
-  band: '<div id="in"><img id="c"><div class="x"><div class="k">{{Now playing}}</div><div class="t"><span id="t"></span> <span class="r" id="r"></span></div><div class="l" id="l"></div></div><div class="tm" id="tm"></div><div class="bar"><i id="b"></i></div></div>',
-  min: '<div id="in"><img id="c"><div class="t">♪ <span id="t"></span></div><div class="r" id="r"></div><div class="l" id="l"></div><div class="bar"><i id="b"></i></div><div class="tm" id="tm"></div></div>',
-  vinyl: '<div id="in"><div class="disc"><img id="c"></div><div class="x"><div class="t" id="t"></div><div class="r" id="r"></div><div class="l" id="l"></div><div class="bar"><i id="b"></i></div><div class="tm" id="tm"></div></div></div>',
-  glass: '<div id="in"><img id="c"><div class="x"><div class="t" id="t"></div><div class="r" id="r"></div><div class="l" id="l"></div><div class="bar"><i id="b"></i></div><div class="tm" id="tm"></div></div><div class="eq"><i></i><i></i><i></i><i></i></div></div>'
+  card: '<div id="in"><img id="c"><div class="x"><div class="t" id="t"></div><div class="r" id="r"></div><div class="l" id="l"></div><div class="bar"><i id="b"></i></div><div class="tm" id="tm"></div>' + EX + '</div></div>',
+  band: '<div id="in"><img id="c"><div class="x"><div class="k">{{Now playing}}</div><div class="t"><span id="t"></span> <span class="r" id="r"></span></div><div class="l" id="l"></div>' + EX + '</div><div class="tm" id="tm"></div><div class="bar"><i id="b"></i></div></div>',
+  min: '<div id="in"><img id="c"><div class="t">♪ <span id="t"></span></div><div class="r" id="r"></div><div class="l" id="l"></div><div class="bar"><i id="b"></i></div><div class="tm" id="tm"></div>' + EX + '</div>',
+  vinyl: '<div id="in"><div class="disc"><img id="c"></div><div class="x"><div class="t" id="t"></div><div class="r" id="r"></div><div class="l" id="l"></div><div class="bar"><i id="b"></i></div><div class="tm" id="tm"></div>' + EX + '</div></div>',
+  glass: '<div id="in"><img id="c"><div class="x"><div class="t" id="t"></div><div class="r" id="r"></div><div class="l" id="l"></div><div class="bar"><i id="b"></i></div><div class="tm" id="tm"></div>' + EX + '</div><div class="eq"><i></i><i></i><i></i><i></i></div></div>'
 };
 const w = document.getElementById('w');
 const $ = id => document.getElementById(id);
@@ -122,6 +128,15 @@ function fill(n) {
 
 const fmt = s => { s = Math.max(0, Math.floor(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 function time() { const e = $('tm'); if (e) e.textContent = dur ? fmt(pos) + ' / ' + fmt(dur) : ''; }
+
+// one extras line: an accent label, then the text; no text removes the line
+function extra(id, label, text) {
+  const e = $(id);
+  e.textContent = '';
+  if (!text) return;
+  if (label) { const b = document.createElement('b'); b.textContent = label + ' '; e.append(b); }
+  e.append(text);
+}
 
 function progress(p) {
   const a = p.activeItem || {};
@@ -175,6 +190,9 @@ function apply(p) {
     show(o.hide || 0);
   }
   last = p.playbackState;
+  extra('ly', '', o.lyric === 1 ? n.lyric : '');
+  extra('nu', '{{Next up}}', o.next === 1 ? n.next : '');
+  extra('rq', '{{Requested by}}', o.by === 1 ? n.by : '');
   w.classList.toggle('on', on);
   w.classList.toggle('paused', p.playbackState === 'paused');
   progress(p);

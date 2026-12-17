@@ -17,6 +17,17 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
   `profile\lyrics` klasörüne kaydedilir (anahtar: Ayarlar > Görünüm > Şarkı sözlerini indir), seekbar, ses, çalma sırası.
 - **Playlist'ler:** sekmeler, çoklu seçim (Ctrl / Shift), Explorer'dan sürükle-bırak, Delete, geri al / yinele,
   yeniden adlandırma (F2), arama, sağ tık menüsü.
+- **Sıra (kuyruk):** playlist listesinin başındaki *Sıra* çalma kuyruğunu açar: kaldır (Delete), sırala (sürükle ya da
+  Alt+↑ / Alt+↓), *Sırayı temizle*, çift tıkla kuyruktaki parçayı hemen çal.
+- **Uyku zamanlayıcısı:** çalma sırası listesinde ve ☰ menüsünde: 15 - 90 dakika, çalan parçanın sonu ya da
+  1 - 5 parça sonra; isteğe bağlı olarak son 10 saniyede ses kısılır (sonra eski düzeyine döner). Kalan süre
+  sıra düğmesinin üstünde görünür.
+- **Dalga biçimli seekbar** (Ayarlar > Görünüm, varsayılan kapalı): seekbar parçanın dalga biçimini gösterir.
+  Parça çalarken sesten oluşturulur; bu yüzden bir parçanın tüm dalga biçimi ikinci dinleyişten itibaren görünür.
+  `profile\nova\waveforms` klasörüne kaydedilir (en çok 50 MB, en eskiler önce silinir).
+- **Erişilebilirlik:** Tab / Shift+Tab görünür bir odak halkasını üst çubuk, arama, liste ve çalma düğmeleri
+  arasında gezdirir; Space ya da Enter odaktaki düğmeye basar. Ekran okuyucular (MSAA) çalma düğmelerini,
+  çalan parça metnini ve playlist ya da kuyruktaki odaklı satırı okur.
 - **Kütüphane:** medya kütüphanesinden (ya da tüm playlist'lerden) albüm duvarı; büyük ızgara / küçük ızgara / liste.
   Sekmelerle **Albümler / Sanatçılar / Türler / Yıllar / Klasörler** olarak gezilir: albüm ve parça sayılı bir
   liste, tıklanan grubun albümlerini açar (Backspace ya da üstteki yol geri döner). Albümler sanatçıya, albüme,
@@ -43,7 +54,15 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
   - Stream Deck: Beefweb API'sini konuşur, Beefweb Stream Deck eklentileri doğrudan bağlanır.
   - Sohbet botu şarkı istekleri (`!sr`) ve bekleme süresi, yayın güvenli mod (`NOSTREAM` etiketli parçaları
     atlar), dosya okuyan overlay'ler için isteğe bağlı `nowplaying.json`.
+  - İstek onayı: istekleri ayarlardan ya da telefon kumandasından onayla / reddet; yasaklı kullanıcılar,
+    yasaklı kelimeler / parçalar, en uzun parça süresi; isteyenin adı sıradaki parçayla birlikte tutulur.
+  - Overlay ekleri (her biri ayrı anahtar): o anki söz satırı, "Sıradaki", "İsteyen".
+  - Çalma geçmişi (son 100 parça): `!last` / `!queue` sohbet komutları ve kumandadaki *Geçmiş* sekmesi için.
+- **Discord Rich Presence** (varsayılan kapalı): "Dinliyor" başlık / sanatçı / albüm, geçen ve kalan
+  süreyle. Kendi Discord uygulama kimliğini ister ([Yayın](#yayın) bölümüne bak).
 - **Diller:** İngilizce (asıl dil) ve Türkçe içinde; başka diller `.lang` dosyasıyla eklenir.
+- **Servisler** (her biri sen açana kadar kapalı): ListenBrainz'e scrobble, günlük güncelleme denetimi,
+  ayar yedeği / geri yükleme / sıfırlama ve çökmeden sonra günlüğü gösteren bildirim.
 
 ## Ekran görüntüleri
 
@@ -105,18 +124,24 @@ Kaldırma: Components sayfasında Nova'yı kaldır ve başka bir arayüz modül�
 | Ctrl+F | Ara |
 | Ctrl+Z / Ctrl+Y | Playlist değişikliğini geri al / yinele |
 | F2 | Playlist'i yeniden adlandır |
+| Tab / Shift+Tab | Sonraki / önceki denetim (Space ya da Enter basar; ↑ / ↓ açık listede gezinir) |
+| Alt+↑ / Alt+↓ | Sıra görünümü: seçili parçayı yukarı / aşağı taşı |
 | F11 | TV modu aç / kapat |
 | Esc | Tam pencereye dön |
 
 ### Ayarlar (☰ > Ayarlar)
 
-- **Görünüm:** dil, spektrum, pencere modu, kütüphane görünümü.
+- **Görünüm:** dil, spektrum, dalga biçimli seekbar, pencere modu, kütüphane görünümü.
 - **Temalar:** karta tıklayınca uygulanır; *Tema klasörünü aç…*.
 - **Tasarım:** renkler, stil, köşeler, spektrum, ışıltı, arka plan; *Tema olarak kaydet…*.
 - **Hub:** aç/kapa, mod, konum (alt / üst), stil, boyut, hiza, katman, kapatınca görev çubuğuna küçült.
 - **Yayıncı kiti:** ağdan erişim, şarkı istekleri, yayın güvenli mod, `nowplaying.json`, kopyalama düğmeleri.
-- **Overlay:** stil, köşe, gösterilen bilgiler, otomatik gizleme, boyut.
+- **Overlay:** stil, köşe, gösterilen bilgiler, ekler (söz satırı, sıradaki, isteyen), otomatik gizleme, boyut.
 - **Stream Deck:** web sunucusunu açma/kapama ve bağlantı durumu.
+- **İstekler ve Discord:** istekleri önce onayla, istenebilecek en uzun parça, yasaklı kullanıcılar,
+  yasaklı kelimeler ve parçalar, çalma geçmişini kaydet, Discord Rich Presence ve uygulama kimliği,
+  onay bekleyen istekler listesi. Yazı satırları tıklanınca düzenleme kutusu açar (Enter kaydeder, Esc vazgeçer).
+- **Servisler:** ListenBrainz scrobble ve anahtarı, güncelleme denetimi, ayar yedeği, çökme raporu.
 
 Görsel ayarların her biri, neyi değiştirdiğini gösteren küçük bir çizimden seçilir (görüntülerdeki arayüz İngilizce):
 
@@ -142,16 +167,70 @@ Görsel ayarların her biri, neyi değiştirdiğini gösteren küçük bir çizi
 4. **Stream Deck:** Beefweb tabanlı bir foobar2000 Stream Deck eklentisi kur ve `http://127.0.0.1:8880`
    adresine yönlendir. Başka foobar bileşeni gerekmez.
 5. **Sohbet botu:** *Şarkı isteği (!sr)* ve *Şimdi çalıyor (!song)* hazır bot komutlarını kopyalar.
+   `/nova/last` bir önceki parçayı, `/nova/queue` sıradaki parçaları düz metin olarak verir
+   (`!last` ve `!queue` komutları için).
+6. **İstek onayı:** **İstekler ve Discord > İstekleri önce onayla**. İstekler, sen onaylayana ya da
+   reddedene kadar o sayfada ve kumandanın *İstekler* sekmesinde bekler. Yasaklı kullanıcılar ve yasaklı
+   kelimeler virgülle ayrılmış listelerdir; yasaklı kelime, sanatçı, başlık ya da albümünde geçen parçaları da engeller.
+7. **Discord Rich Presence:** <https://discord.com/developers/applications> adresinde bir uygulama oluştur
+   (adı, Discord'da "Dinliyor" yazısından sonra görünen addır; resim için `nova` adlı bir görsel yükle),
+   *Application ID*'sini **İstekler ve Discord > Discord uygulama kimliği** satırına yapıştır ve
+   *Discord Rich Presence*'ı aç. Nova yalnızca bu bilgisayardaki Discord masaüstü uygulamasıyla konuşur;
+   Discord çalışmıyorsa bir sonraki parçada yeniden dener.
 
 ### HTTP API
 
 Beefweb uyumlu: `/api/player`, `/api/player/play|pause|pause/toggle|stop|next|previous|play/random`,
 `/api/player/volume/up|down`, `/api/playlists`, `/api/playqueue`, `/api/query`, `/api/query/updates`
 (server-sent events), `/api/artwork/current`. Nova'ya özel: `/api/nowplaying`, `/nova/request`,
-`/nova/search`, `/overlay`, `/remote`.
+`/nova/search`, `/overlay`, `/remote` ve:
+
+| Uç nokta | Yanıt |
+|---|---|
+| `GET /nova/last` | metin: şimdikinden önce çalan parça |
+| `GET /nova/queue` | metin: sıradaki beş parça ve isteyenleri |
+| `GET /api/nova/history` | JSON: `{"history":[{"time","artist","title","album","by"}]}`, en yenisi başta (dosya yolu yok) |
+| `GET /nova/requests` | JSON: `{"moderation":bool,"pending":[{"id","user","name"}]}` |
+| `POST /nova/requests/approve?id=N`, `POST /nova/requests/reject?id=N` | 204; bilinmeyen kimlik ya da kaybolmuş parça için 404 (kimlik JSON gövdesinde de olabilir: `{"id":N}`) |
+
+`/api/player` yanıtında `nova.next`, `nova.by` (çalan parçayı isteyen) ve `nova.pending` (sayı) bulunur.
 
 Varsayılan olarak yalnızca bu bilgisayar bağlanabilir. Başka web sayfalarından gelen istekler reddedilir;
 ağdan erişim anahtar ister.
+
+## Servisler ve gizlilik
+
+Nova internete yalnızca aşağıdaki servisler için çıkar. Her birinin anahtarı vardır, arka plan iş
+parçacığında çalışır ve listelenenden başka hiçbir şey göndermez. Geri kalan her şey (web sunucusu, overlay,
+kumanda) bilgisayarında ya da kendi ağında kalır.
+
+| Servis | Varsayılan | Anahtar | Ne, nereye gönderilir |
+|---|---|---|---|
+| Şarkı sözü indirme | açık | Ayarlar > Görünüm > Şarkı sözlerini indir | Sözü olmayan parçanın sanatçısı ve adı, `lrclib.net` adresine. |
+| Scrobble | kapalı | Ayarlar > Servisler > ListenBrainz'e scrobble et | Parçanın sanatçısı, adı, albümü, süresi, başladığı an ve anahtarın, `api.listenbrainz.org` adresine. |
+| Güncelleme denetimi | kapalı | Ayarlar > Servisler > Güncellemeleri denetle | Günde bir kez, açılışta `api.github.com` adresine Nova'nın en yeni sürüm etiketi sorulur. Sen ya da müziğin hakkında veri gitmez. |
+
+**Scrobble (ListenBrainz).** Kullanıcı anahtarını (token) <https://listenbrainz.org/settings/> sayfasından
+kopyala, **Ayarlar > Servisler > Anahtarı panodan yapıştır** de ve scrobble'ı aç. Anahtar `nova.cfg` içinde durur ve hiç gösterilmez.
+Nova parça başlayınca *şimdi çalıyor* bilgisini, parça bitince de (yarısını ya da 4 dakikasını dinlediysen)
+tek bir dinleme kaydı gönderir; 30 saniyeden kısa parçalar ve radyo yayınları sayılmaz. Gönderilemeyen
+kayıtlar `profile\nova\scrobble-queue.txt` dosyasında bekler (en çok 200) ve sonraki parçada ya da sonraki
+açılışta gider. Last.fm desteklenmiyor: paylaşılan bir gizli anahtarla API anahtarı ister (bu, bir bileşenin
+içinde güvenle saklanamaz) ve tarayıcıda oturum açma akışı gerektirir.
+
+**Güncelleme denetimi.** Daha yeni bir sürüm varsa ☰ > Nova menüsünde ve Servisler sayfasında
+*Güncelleme var: vX* görünür; tıklayınca sürüm sayfası açılır. Nova hiçbir şeyi kendiliğinden indirmez ya da kurmaz.
+
+**Yedek.** *Ayarları dışa aktar…* tek bir `.novabackup` dosyası yazar: `nova.cfg`, temaların (resimleriyle)
+ve dil dosyaların. *Ayarları içe aktar…* onay aldıktan sonra yeniden başlatmadan geri yükler; aynı adlı
+temaların ve dillerin üzerine yazılır. *Varsayılanlara dön* her ayarı varsayılanına çevirir, tema ve dil
+dosyalarına dokunmaz. Web erişim anahtarı, ListenBrainz anahtarı ve pencere konumu dışa aktarılmaz; içe
+aktarma ve sıfırlama sendekileri korur. Dosya biçimi basittir: `NOVA-BACKUP 1` satırı, her dosya için
+`file <bayt> <ad>` satırı ve ardından tam o kadar bayt ile bir satır sonu, en sonda `end`.
+
+**Çökme raporu.** Nova çökerse foobar2000 profilinde `nova-panic.log` kalır. Sonraki açılışta Nova bunu üst
+çubukta söyler; **☰ > Nova > Nova bir çökmeden sonra yeniden açıldı** (Servisler sayfasında da var)
+*Günlüğü aç*, *Raporu kopyala* ve *Yoksay* seçeneklerini sunar. Hiçbir şey kendiliğinden gönderilmez.
 
 ## Temalar
 
@@ -192,6 +271,10 @@ ve **Ayarlar > Görünüm > Dil**'den seç.
 | `nova\themes\` | temaların (örnek olarak Ember oluşturulur) |
 | `nova\lang\_template.lang` | çeviri şablonu |
 | `nova\stream\` | yayın dosyaları, yalnızca o seçenek açıksa |
+| `nova\waveforms\` | çalınan parçaların dalga biçimleri, yalnızca dalga biçimli seekbar açıksa (en çok 50 MB) |
+| `nova\scrobble-queue.txt` | ListenBrainz'e henüz gönderilmemiş dinlemeler, yalnızca scrobble açıkken |
+| `nova-panic.log` | varsa son çökmenin nedeni |
+| `nova\history.txt` | son çalınan parçalar (her biri sekmeyle ayrılmış bir satır), yalnızca *Çalma geçmişini kaydet* açıksa |
 
 ## Derleme
 
@@ -205,7 +288,7 @@ powershell -File package.ps1   # derler ve dist\foo_nova.fb2k-component dosyası
 Kaynak haritası: `lib.rs` (bileşen girişi), `fb.rs` (foobar2000 servisleri, elle yazılmış vtable'lar), `ui.rs`
 (user_interface, pencere işlemcisi), `app.rs` (durum ve girdi), `draw.rs` / `gfx.rs` (Direct2D çizimi),
 `vis.rs` (görselleştirmeler), `hub.rs`, `settings.rs`, `designer.rs`, `theme.rs`, `lang.rs`, `web.rs` / `api.rs`
-(HTTP sunucusu ve API), `npfile.rs`. Mimari notları: [docs/MIMARI.md](docs/MIMARI.md).
+(HTTP sunucusu ve API), `npfile.rs`, `net.rs` (HTTPS), `scrobble.rs`, `update.rs`, `backup.rs`, `services.rs`. Mimari notları: [docs/MIMARI.md](docs/MIMARI.md).
 
 foobar2000 SDK'sı yalnızca ikili arayüz için başvuru olarak kullanıldı; hiçbir parçası bu kodda yok.
 

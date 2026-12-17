@@ -23,7 +23,19 @@ const RETRY_MS: u32 = 15;
 static REGISTERED: AtomicBool = AtomicBool::new(false);
 static CLASS: [u16; 13] = wide("NovaSettings");
 
-pub const SECTIONS: [&str; 8] = ["Appearance", "Themes", "Designer", "Hub", "Streamer kit", "Overlay", "Stream Deck", "About"];
+pub const SECTIONS: [&str; 10] = ["Appearance", "Themes", "Designer", "Hub", "Streamer kit", "Overlay", "Stream Deck", "Requests & Discord", "Services", "About"];
+const SEC_REQUESTS: usize = 7;
+const SEC_SERVICES: usize = 8;
+const WM_FIELD_DONE: u32 = 0x8000 + 21; // WM_APP + 21: a text field's edit box asks to close (wp 1 = keep the text)
+static FIELD_PROC: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// Settings that are typed: the row opens an edit box over itself.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Field {
+    BanUsers,
+    BanWords,
+    DiscordId,
+}
 /// Designer colour slots, in the order of ui::id::DESIGN_COLOR0..
 pub const COLOR_SLOTS: [&str; 7] = ["Background", "Panels", "Lines", "Text", "Secondary", "Faint", "Accent"];
 
@@ -38,6 +50,9 @@ pub enum Act {
     Lang(String),
     /// A Nova menu command, run after the app borrow ends (see ui::nova_command).
     Cmd(u32),
+    /// Approve (true) or reject the pending song request with this id.
+    Req(u32, bool),
+    Field(Field),
 }
 
 /// Chip rows that choose one value.
@@ -60,11 +75,13 @@ pub enum Pick {
     DBars,
     DBg,
     DDim,
+    ReqMax,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Key {
     Spectrum,
+    Waveform,
     LyricsOnline,
     Hub,
     HubPop,
@@ -80,9 +97,19 @@ pub enum Key {
     OvTime,
     AccentCover,
     WebOn,
+    OvLyric,
+    OvNext,
+    OvBy,
+    Moderate,
+    History,
+    Discord,
+    Scrobble,
+    UpdateCheck,
 }
 
 pub struct Settings {
+    /// The text field being edited and its edit box.
+    field: Option<(Field, HWND)>,
     pub hwnd: HWND,
     g: Gfx,
     section: usize,
@@ -150,7 +177,7 @@ impl Settings {
             return None;
         };
         g.dpi = GetDpiForWindow(hwnd).max(96) as f32;
-        Some(Settings { hwnd, g, section: 0, hot: None, items: Vec::new(), themes: crate::theme::all(), langs: crate::lang::choices(), lan_ip: None })
+        Some(Settings { field: None, hwnd, g, section: 0, hot: None, items: Vec::new(), themes: crate::theme::all(), langs: crate::lang::choices(), lan_ip: None })
     }
 }
 
@@ -201,6 +228,7 @@ impl App {
     fn toggle_value(&self, k: Key) -> bool {
         match k {
             Key::Spectrum => self.show_spectrum,
+            Key::Waveform => self.wave.on,
             Key::LyricsOnline => self.lyrics_online,
             Key::Hub => self.hub_on,
             Key::HubPop => self.hub_pop,
@@ -216,6 +244,14 @@ impl App {
             Key::OvTime => self.ov.time,
             Key::AccentCover => self.theme.accent.is_none(),
             Key::WebOn => self.web_on,
+            Key::OvLyric => self.ov.lyric,
+            Key::OvNext => self.ov.next,
+            Key::OvBy => self.ov.by,
+            Key::Moderate => self.stream.moderate,
+            Key::History => self.stream.history_save,
+            Key::Discord => self.stream.discord_on,
+            Key::Scrobble => self.svc.lb_on,
+            Key::UpdateCheck => self.svc.update_on,
         }
     }
 
@@ -239,12 +275,18 @@ impl App {
             Pick::DBars => th.bars as u32,
             Pick::DBg => if self.theme_image.is_some() { 2 } else { th.cover_bg as u32 },
             Pick::DDim => nearest(if self.theme_image.is_some() { th.image_dim } else { th.overlay }, &[30, 50, 70, 85, 100]),
+            Pick::ReqMax => self.stream.max_min,
         }
     }
 
     fn settings_paint(&mut self) {
-        const ALL_KEYS: [Key; 16] = [Key::WebOn, Key::Spectrum, Key::LyricsOnline, Key::Hub, Key::HubPop, Key::HubCloseMin, Key::HubFullscreen, Key::Lan, Key::Requests, Key::Safe, Key::NpFile, Key::OvCover, Key::OvProgress, Key::OvAlbum, Key::OvTime, Key::AccentCover];
-        const ALL_PICKS: [Pick; 17] = [Pick::DCorners, Pick::DBars, Pick::LibMode, Pick::HubStyle, Pick::HubSize, Pick::HubPos, Pick::HubLayer, Pick::HubMode, Pick::HubAlign, Pick::OvStyle, Pick::OvPos, Pick::OvHide, Pick::OvScale, Pick::DStyle, Pick::DGlow, Pick::DBg, Pick::DDim];
+        const ALL_KEYS: [Key; 25] = [Key::Scrobble, Key::UpdateCheck, Key::WebOn, Key::Spectrum, Key::Waveform, Key::LyricsOnline, Key::Hub, Key::HubPop, Key::HubCloseMin, Key::HubFullscreen, Key::Lan, Key::Requests, Key::Safe, Key::NpFile, Key::OvCover, Key::OvProgress, Key::OvAlbum, Key::OvTime, Key::AccentCover, Key::OvLyric, Key::OvNext, Key::OvBy, Key::Moderate, Key::History, Key::Discord];
+        const ALL_PICKS: [Pick; 18] = [Pick::DCorners, Pick::DBars, Pick::LibMode, Pick::HubStyle, Pick::HubSize, Pick::HubPos, Pick::HubLayer, Pick::HubMode, Pick::HubAlign, Pick::OvStyle, Pick::OvPos, Pick::OvHide, Pick::OvScale, Pick::DStyle, Pick::DGlow, Pick::DBg, Pick::DDim, Pick::ReqMax];
+        // only the Requests & Discord page reads these
+        let on_requests = self.settings.as_ref().is_some_and(|st| st.section == SEC_REQUESTS);
+        let pending: Vec<(u32, String)> = if on_requests { self.stream.pending.iter().map(|p| (p.id, if p.user.is_empty() { p.name.clone() } else { format!("@{} · {}", p.user, p.name) })).collect() } else { Vec::new() };
+        let (ban_users, ban_words, discord_id) = (self.stream.banned_users.clone(), self.stream.banned_words.clone(), self.stream.discord_id.clone());
+        let discord_ready = crate::discord::valid_id(self.stream.discord_app());
         let t = self.theme();
         let a = self.accent;
         let cur_theme = self.theme_name.clone();
@@ -259,6 +301,7 @@ impl App {
         let image = self.theme_image.clone();
         let port = crate::web::port();
         let corners = self.theme.corners;
+        let (has_token, new_version, crash) = (!self.svc.lb_token.is_empty(), crate::update::available(), self.svc.crash_pending);
         let Some(st) = self.settings.as_mut() else { return };
         let lan_ip = if st.section == 6 && on(Key::Lan) { *st.lan_ip.get_or_insert_with(crate::web::lan_ip) } else { None };
         st.g.corners = corners;
@@ -411,6 +454,22 @@ impl App {
                 }
             }};
         }
+        // row for a typed setting: shows the value (or a hint), a click opens an edit box over it
+        macro_rules! field {
+            ($f:expr, $label:expr, $value:expr, $hint:expr) => {{
+                let v: &str = &$value;
+                let act = Act::Field($f);
+                // cut so the row stays one line high; the edit box shows all of it
+                let d: String = if v.is_empty() { tr($hint).to_string() } else if v.chars().count() > 70 { v.chars().take(69).chain(Some('…')).collect() } else { v.to_string() };
+                if hot.as_ref() == Some(&act) {
+                    g.round(Rect::new(x0 - 10.0, y + 2.0, x1 + 10.0, y + 52.0), 8.0, t.text.alpha(0.04));
+                }
+                label!($label, d);
+                g.text(tr("Change"), Rect::new(x1 - 60.0, y, x1, y + rh), 12.0, SEMIBOLD, Align::Right, a);
+                add(Rect::new(x0 - 10.0, y, x1 + 10.0, y + rh), act);
+                next!();
+            }};
+        }
         macro_rules! button {
             ($r:expr, $label:expr, $act:expr) => {{
                 let r: Rect = $r;
@@ -429,6 +488,7 @@ impl App {
                 seg_acts!(langs.iter().map(|(c, l)| (Act::Lang(c.clone()), tr(l).to_string(), *c == lang)).collect());
                 next!();
                 switch!(Key::Spectrum, "Spectrum", tr("Live frequency bars in the bottom bar, drawn only while playing."));
+                switch!(Key::Waveform, "Waveform seek bar", tr("Draws the track's waveform as the seek bar. It fills in as the track plays and is remembered for next time."));
                 switch!(Key::LyricsOnline, "Download lyrics", tr("Missing lyrics come from LRCLIB (lrclib.net) and are saved to profile\\lyrics."));
                 y += 18.0;
                 let modes: Vec<(Act, u32, bool, String)> = [(Mode::Full, "Full window"), (Mode::Mini, "Mini player"), (Mode::Tv, "TV mode")]
@@ -543,6 +603,8 @@ impl App {
                 y += 42.0;
                 button!(Rect::xywh(x0, y, bw, 32.0), "Remote address", Act::Cmd(crate::ui::id::COPY_REMOTE));
                 button!(Rect::xywh(x0 + bw + 10.0, y, bw, 32.0), "Stream files folder…", Act::Cmd(crate::ui::id::STREAM_DIR));
+                y += 42.0;
+                button!(Rect::xywh(x0, y, bw, 32.0), "Request moderation, history, Discord…", Act::Section(SEC_REQUESTS));
             }
             5 => {
                 // the overlay is served by the web server, which is off by default: offer the switch here too
@@ -555,6 +617,12 @@ impl App {
                 y += 108.0;
                 label!("Show", "");
                 seg_acts!([(Key::OvCover, "Cover"), (Key::OvProgress, "Progress"), (Key::OvAlbum, "Album"), (Key::OvTime, "Time")]
+                    .into_iter()
+                    .map(|(k, l)| (Act::Toggle(k), tr(l).to_string(), on(k)))
+                    .collect());
+                next!();
+                label!("Extras", "");
+                seg_acts!([(Key::OvLyric, "Lyric line"), (Key::OvNext, "Next up"), (Key::OvBy, "Requested by")]
                     .into_iter()
                     .map(|(k, l)| (Act::Toggle(k), tr(l).to_string(), on(k)))
                     .collect());
@@ -598,6 +666,68 @@ impl App {
                 );
                 button!(Rect::xywh(x0, H - 52.0, 220.0, 32.0), "Open remote in browser", Act::Cmd(crate::ui::id::OPEN_REMOTE));
             }
+            SEC_REQUESTS => {
+                switch!(Key::Moderate, "Approve requests first", tr("Requests wait below and on the phone remote until you approve them."));
+                let min_label = |n: u32| tr("{n} min").replace("{n}", &n.to_string());
+                seg_row!("Longest requested track", Pick::ReqMax, [(0, tr("No limit").to_string()), (5, min_label(5)), (8, min_label(8)), (10, min_label(10)), (15, min_label(15))]);
+                field!(Field::BanUsers, "Banned users", ban_users, "Chat names separated by commas. Empty: nobody is banned.");
+                field!(Field::BanWords, "Banned words and tracks", ban_words, "Words separated by commas; a request or track with one is refused.");
+                switch!(Key::History, "Save play history", tr("Keeps the last 100 tracks in profile\\nova\\history.txt."));
+                let discord_desc = if discord_ready { tr("Shows the playing track on your Discord profile as \"Listening to\".") } else { tr("Needs a Discord application ID (next row) before it can show anything.") };
+                switch!(Key::Discord, "Discord Rich Presence", discord_desc);
+                field!(Field::DiscordId, "Discord application ID", discord_id, "discord.com/developers/applications > New Application > Application ID");
+                y += 12.0;
+                group!("WAITING FOR APPROVAL");
+                if pending.is_empty() {
+                    g.text(tr("No requests are waiting."), Rect::new(x0, y, x1, y + 24.0), 12.0, 400, Align::Left, t.faint);
+                }
+                // shortcut: four rows fit the fixed page; the rest shows as they are answered (the phone remote lists all)
+                for (id, text) in pending.iter().take(4) {
+                    g.text(text, Rect::new(x0, y, x1 - 86.0, y + 30.0), 12.5, 400, Align::Left, t.text);
+                    button!(Rect::xywh(x1 - 76.0, y + 3.0, 34.0, 24.0), "✓", Act::Req(*id, true));
+                    button!(Rect::xywh(x1 - 34.0, y + 3.0, 34.0, 24.0), "✕", Act::Req(*id, false));
+                    y += 30.0;
+                }
+                if pending.len() > 4 {
+                    g.text(&tr("+{n} more").replace("{n}", &(pending.len() - 4).to_string()), Rect::new(x0, y, x1, y + 20.0), 11.5, 400, Align::Left, t.faint);
+                }
+            }
+            SEC_SERVICES => {
+                switch!(Key::Scrobble, "Scrobble to ListenBrainz", tr("Sends the artist, title, album and length of what you play to listenbrainz.org. Off: nothing is sent."));
+                label!("ListenBrainz token", if has_token { tr("Saved. It is never shown and is left out of backups.") } else { tr("Not set. Copy your user token from listenbrainz.org/settings, then paste it here.") });
+                next!();
+                y += 10.0;
+                button!(Rect::xywh(x0, y, 230.0, 32.0), "Paste token from clipboard", Act::Cmd(crate::services::id::LB_PASTE));
+                if has_token {
+                    button!(Rect::xywh(x0 + 240.0, y, 150.0, 32.0), "Remove token", Act::Cmd(crate::services::id::LB_CLEAR));
+                }
+                y += 42.0;
+                let up_desc = match &new_version {
+                    Some(v) => tr("Update available: {v}").replace("{v}", v),
+                    None => tr("Once a day at start-up Nova asks GitHub for the newest release. Nothing is downloaded or installed.").to_string(),
+                };
+                switch!(Key::UpdateCheck, "Check for updates", up_desc);
+                if new_version.is_some() {
+                    y += 10.0;
+                    button!(Rect::xywh(x0, y, 230.0, 32.0), "Open release page", Act::Cmd(crate::services::id::UPDATE_PAGE));
+                    y += 32.0;
+                }
+                y += 20.0;
+                group!("BACKUP");
+                let bw = (x1 - x0 - 20.0) / 3.0;
+                button!(Rect::xywh(x0, y, bw, 32.0), "Export settings…", Act::Cmd(crate::services::id::EXPORT));
+                button!(Rect::xywh(x0 + bw + 10.0, y, bw, 32.0), "Import settings…", Act::Cmd(crate::services::id::IMPORT));
+                button!(Rect::xywh(x0 + (bw + 10.0) * 2.0, y, bw, 32.0), "Reset to defaults", Act::Cmd(crate::services::id::RESET));
+                y += 52.0;
+                if crash {
+                    group!("CRASH REPORT");
+                    g.text(tr("Nova recovered from a crash"), Rect::new(x0, y, x1, y + 18.0), 12.5, SEMIBOLD, Align::Left, t.text);
+                    y += 28.0;
+                    button!(Rect::xywh(x0, y, bw, 32.0), "Open log", Act::Cmd(crate::services::id::CRASH_OPEN));
+                    button!(Rect::xywh(x0 + bw + 10.0, y, bw, 32.0), "Copy report", Act::Cmd(crate::services::id::CRASH_COPY));
+                    button!(Rect::xywh(x0 + (bw + 10.0) * 2.0, y, bw, 32.0), "Dismiss", Act::Cmd(crate::services::id::CRASH_DISMISS));
+                }
+            }
             _ => {
                 g.text(&format!("Nova {}", crate::VERSION), Rect::new(x0, y, x1, y + 24.0), 16.0, SEMIBOLD, Align::Left, t.text);
                 y += 30.0;
@@ -625,6 +755,74 @@ impl App {
         if !st.g.end() {
             unsafe { InvalidateRect(st.hwnd, std::ptr::null(), 0) };
         }
+    }
+
+    /// Opens an edit box over the field's row; Enter or leaving it keeps the text, Esc cancels.
+    fn settings_field_start(&mut self, f: Field) {
+        let text = match f {
+            Field::BanUsers => &self.stream.banned_users,
+            Field::BanWords => &self.stream.banned_words,
+            Field::DiscordId => &self.stream.discord_id,
+        };
+        let text = utf16(&format!("{text}\0"));
+        let font = self.edit_font_handle();
+        let Some(st) = self.settings.as_mut() else { return };
+        let Some(r) = st.items.iter().find(|(_, a)| *a == Act::Field(f)).map(|(r, _)| *r) else { return };
+        unsafe {
+            let s = GetDpiForWindow(st.hwnd).max(96) as f32 / 96.0;
+            let cls = utf16("EDIT\0");
+            // shortcut: a plain system edit box (white, also on dark themes); theme it via WM_CTLCOLOREDIT if it bothers
+            let e = CreateWindowExW(
+                0, cls.as_ptr(), text.as_ptr(), WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | 0x0080_0000 /*WS_BORDER*/,
+                ((r.l + 10.0) * s) as i32, ((r.t + 26.0) * s) as i32, ((r.w() - 84.0) * s) as i32, (23.0 * s) as i32,
+                st.hwnd, null_mut(), GetModuleHandleW(std::ptr::null()), null_mut(),
+            );
+            if e.is_null() {
+                return;
+            }
+            SendMessageW(e, WM_SETFONT, font as usize, 1);
+            SendMessageW(e, 0x00C5 /*EM_LIMITTEXT*/, 400, 0);
+            let old = SetWindowLongPtrW(e, GWLP_WNDPROC, field_proc as *const () as isize);
+            FIELD_PROC.store(old, Ordering::Release);
+            SendMessageW(e, EM_SETSEL, 0, -1);
+            SetFocus(e);
+            st.field = Some((f, e));
+        }
+    }
+
+    /// `from`: the edit box that asked (null: whichever is open).
+    fn settings_field_end(&mut self, commit: bool, from: HWND) {
+        let Some(st) = self.settings.as_mut() else { return };
+        if !from.is_null() && st.field.is_some_and(|(_, e)| e != from) {
+            return;
+        }
+        let Some((f, e)) = st.field.take() else { return };
+        let owner = st.hwnd;
+        let text = unsafe {
+            let mut buf = [0u16; 512];
+            let n = GetWindowTextW(e, buf.as_mut_ptr(), buf.len() as i32).max(0) as usize;
+            let focused = GetFocus() == e;
+            DestroyWindow(e);
+            if focused {
+                SetFocus(owner); // not when the user clicked into another window
+            }
+            String::from_utf16_lossy(&buf[..n])
+        };
+        if commit {
+            let v = text.replace(['\r', '\n'], " ").trim().to_string(); // one cfg line
+            match f {
+                Field::BanUsers => self.stream.banned_users = v,
+                Field::BanWords => self.stream.banned_words = v,
+                Field::DiscordId => {
+                    self.stream.discord_id = v;
+                    if self.stream.discord_on {
+                        self.discord_update();
+                    }
+                }
+            }
+            self.save_config();
+        }
+        self.settings_refresh();
     }
 
     fn settings_hit(&self, x: f32, y: f32) -> Option<Act> {
@@ -672,9 +870,17 @@ impl App {
 
     /// Applies a click; returns a menu command that must run with the app not borrowed.
     fn settings_click(&mut self, x: f32, y: f32) -> Option<u32> {
+        self.settings_field_end(true, null_mut()); // a click outside an open edit box keeps its text
         let act = self.settings_hit(x, y)?;
         let mut designed = false;
         match act {
+            Act::Req(id, approve) => {
+                self.request_decide(id, approve);
+            }
+            Act::Field(f) => {
+                self.settings_field_start(f);
+                return None;
+            }
             Act::Section(i) => {
                 if let Some(st) = self.settings.as_mut() {
                     st.section = i;
@@ -698,6 +904,7 @@ impl App {
                     self.show_spectrum = !self.show_spectrum;
                     self.invalidate_all();
                 }
+                Key::Waveform => self.wave_set(!self.wave.on),
                 Key::LyricsOnline => {
                     self.lyrics_online = !self.lyrics_online;
                     if self.lyrics_online {
@@ -730,10 +937,27 @@ impl App {
                         crate::web::stop();
                     }
                 }
+                Key::Scrobble => {
+                    self.svc.lb_on = !self.svc.lb_on;
+                    self.scrobble_configure();
+                }
+                Key::UpdateCheck => {
+                    self.svc.update_on = !self.svc.update_on;
+                    self.update_check();
+                }
                 Key::AccentCover => {
                     self.theme.accent = if self.theme.accent.is_some() { None } else { Some(self.accent) };
                     designed = true;
                 }
+                Key::OvLyric => self.ov.lyric = !self.ov.lyric,
+                Key::OvNext => {
+                    self.ov.next = !self.ov.next;
+                    self.stream_events(crate::ui::ev::QUEUE); // works out (or drops) what plays next
+                }
+                Key::OvBy => self.ov.by = !self.ov.by,
+                Key::Moderate => self.stream.moderate = !self.stream.moderate,
+                Key::History => self.stream.set_history_save(!self.stream.history_save),
+                Key::Discord => self.set_discord(!self.stream.discord_on),
             },
             Act::Pick(p, v) => match p {
                 Pick::HubStyle => {
@@ -802,6 +1026,7 @@ impl App {
                     }
                     designed = true;
                 }
+                Pick::ReqMax => self.stream.max_min = v,
             },
             Act::Cooldown(s) => self.req_cooldown_s = s,
             Act::Cmd(c) => return Some(c),
@@ -1065,6 +1290,22 @@ fn xy(lp: LPARAM, s: f32) -> (f32, f32) {
     (((lp & 0xFFFF) as i16) as f32 / s, (((lp >> 16) & 0xFFFF) as i16) as f32 / s)
 }
 
+unsafe extern "system" fn field_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let parent = GetParent(h);
+    match msg {
+        WM_KEYDOWN if wp == 0x0D || wp == VK_ESCAPE as usize => {
+            PostMessageW(parent, WM_FIELD_DONE, (wp == 0x0D) as usize, h as isize);
+            return 0;
+        }
+        WM_CHAR if wp == 0x0D || wp == 0x1B => return 0, // no beep
+        WM_KILLFOCUS => {
+            PostMessageW(parent, WM_FIELD_DONE, 1, h as isize);
+        }
+        _ => {}
+    }
+    CallWindowProcW(FIELD_PROC.load(Ordering::Acquire), h, msg, wp, lp)
+}
+
 unsafe extern "system" fn settings_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     use crate::ui::with_app;
     let s = || GetDpiForWindow(h).max(96) as f32 / 96.0;
@@ -1158,6 +1399,11 @@ unsafe extern "system" fn settings_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
         }
         WM_KEYDOWN if wp == VK_ESCAPE as usize => {
             PostMessageW(h, WM_CLOSE, 0, 0);
+            0
+        }
+        WM_FIELD_DONE => {
+            // shortcut: dropped when the app is busy (a dialog is open); the box then closes at the next click
+            with_app(|a| a.settings_field_end(wp == 1, lp as HWND));
             0
         }
         _ => DefWindowProcW(h, msg, wp, lp),

@@ -17,6 +17,17 @@ repaints only what changed.
   saved to `profile\lyrics` (switch: Settings > Appearance > Download lyrics), seek bar, volume, playback order.
 - **Playlists:** tabs, multi-select (Ctrl / Shift), drag-and-drop from Explorer, Delete, undo / redo,
   rename (F2), search, right-click menu.
+- **Queue:** *Queue* at the top of the playlist list opens the play queue: remove (Delete), reorder (drag or
+  Alt+↑ / Alt+↓), *Clear queue*, double-click to play a queued track now.
+- **Sleep timer:** in the playback order list and the ☰ menu: 15 to 90 minutes, the end of the current track,
+  or after 1 to 5 more tracks; optional fade-out over the last 10 seconds (the volume is put back afterwards).
+  The time left is shown above the order button.
+- **Waveform seek bar** (Settings > Appearance, off by default): the seek bar shows the track's waveform. It
+  is built from the audio as the track plays, so a track shows its whole waveform from the second listen on;
+  saved in `profile\nova\waveforms` (at most 50 MB, oldest removed first).
+- **Accessibility:** Tab / Shift+Tab move a visible focus ring over the top bar, search, list and transport;
+  Space or Enter press the focused button. Screen readers (MSAA) get the transport buttons, the now-playing
+  text and the focused row of the playlist or queue.
 - **Library:** album wall built from the media library (or from all playlists), large grid / small grid / list.
   Tabs browse it by **Albums / Artists / Genres / Years / Folders**: a list with album and track counts that
   opens the group's albums (Backspace or the breadcrumb goes back). Albums sort by artist, album, year or
@@ -42,7 +53,15 @@ repaints only what changed.
   - Stream Deck: speaks the Beefweb API, so Beefweb Stream Deck plugins connect directly.
   - Chat bot song requests (`!sr`) with cooldown, stream-safe mode (skips tracks tagged `NOSTREAM`),
     optional `nowplaying.json` for file-based overlays.
+  - Request moderation: approve or reject requests in the settings or on the phone remote, banned users,
+    banned words / tracks, a maximum track length; the requester's name stays with the queued track.
+  - Overlay extras (each a switch): current lyric line, "Next up", "Requested by".
+  - Play history (last 100 tracks) for `!last` / `!queue` chat commands and the remote's *History* tab.
+- **Discord Rich Presence** (off by default): "Listening to" title / artist / album with elapsed and
+  remaining time. Needs your own Discord application ID (see [Streaming](#streaming)).
 - **Languages:** English (source) and Turkish built in; add more with a `.lang` file.
+- **Services** (each off until you switch it on): scrobbling to ListenBrainz, a daily update check,
+  settings backup / restore / reset, and a notice with the log after a crash.
 
 ## Screenshots
 
@@ -103,18 +122,24 @@ Uninstall: remove Nova on the Components page and choose another interface modul
 | Ctrl+F | Search |
 | Ctrl+Z / Ctrl+Y | Undo / redo playlist changes |
 | F2 | Rename playlist |
+| Tab / Shift+Tab | Next / previous control (Space or Enter presses it; ↑ / ↓ walk an open list) |
+| Alt+↑ / Alt+↓ | Queue view: move the selected track up / down |
 | F11 | TV mode on / off |
 | Esc | Back to the full window |
 
 ### Settings (☰ > Settings)
 
-- **Appearance:** language, spectrum, window mode, library layout.
+- **Appearance:** language, spectrum, waveform seek bar, window mode, library layout.
 - **Themes:** click a card to apply; *Open themes folder…*.
 - **Designer:** colours, style, corners, spectrum, glow, background; *Save as theme…*.
 - **Hub:** on/off, mode, position (bottom / top), style, size, alignment, layer, close to the taskbar.
 - **Streamer kit:** network access, song requests, stream-safe mode, `nowplaying.json`, copy buttons.
-- **Overlay:** style, corner, shown fields, auto-hide, size.
+- **Overlay:** style, corner, shown fields, extras (lyric line, next up, requested by), auto-hide, size.
 - **Stream Deck:** web server on/off and connection status.
+- **Requests & Discord:** approve requests first, longest requested track, banned users, banned words
+  and tracks, save play history, Discord Rich Presence and its application ID, the list of requests
+  waiting for approval. Text rows open an edit box when clicked (Enter keeps, Esc cancels).
+- **Services:** ListenBrainz scrobbling and token, update check, settings backup, crash report.
 
 Each visual option is picked from a small drawing of what it changes:
 
@@ -140,15 +165,70 @@ Each visual option is picked from a small drawing of what it changes:
 4. **Stream Deck:** install a Beefweb-based foobar2000 Stream Deck plugin and point it at
    `http://127.0.0.1:8880`. No other foobar component is needed.
 5. **Chat bot:** *Song request (!sr)* and *Now playing (!song)* copy ready-made bot commands.
+   `/nova/last` answers with the previously played track and `/nova/queue` with the next queued tracks
+   (plain text, for `!last` and `!queue` commands).
+6. **Request moderation:** **Requests & Discord > Approve requests first**. Requests then wait in that
+   page and in the remote's *Requests* tab until you approve or reject them. Banned users and banned
+   words are comma-separated lists; a banned word also blocks tracks whose artist, title or album holds it.
+7. **Discord Rich Presence:** create an application at <https://discord.com/developers/applications>
+   (its name is what Discord shows after "Listening to"; upload an art asset named `nova` for the picture),
+   paste its *Application ID* into **Requests & Discord > Discord application ID** and switch
+   *Discord Rich Presence* on. Nova talks to the Discord desktop app on this PC only; if Discord is not
+   running, it tries again at the next track.
 
 ### HTTP API
 
 Beefweb-compatible: `/api/player`, `/api/player/play|pause|pause/toggle|stop|next|previous|play/random`,
 `/api/player/volume/up|down`, `/api/playlists`, `/api/playqueue`, `/api/query`, `/api/query/updates`
 (server-sent events), `/api/artwork/current`. Nova's own: `/api/nowplaying`, `/nova/request`,
-`/nova/search`, `/overlay`, `/remote`.
+`/nova/search`, `/overlay`, `/remote`, and:
+
+| Endpoint | Answer |
+|---|---|
+| `GET /nova/last` | text: the track played before the current one |
+| `GET /nova/queue` | text: the next five queued tracks with their requesters |
+| `GET /api/nova/history` | JSON: `{"history":[{"time","artist","title","album","by"}]}`, newest first (no file paths) |
+| `GET /nova/requests` | JSON: `{"moderation":bool,"pending":[{"id","user","name"}]}` |
+| `POST /nova/requests/approve?id=N`, `POST /nova/requests/reject?id=N` | 204; 404 for an unknown id or a track that is gone (the id may also be a JSON body `{"id":N}`) |
+
+`/api/player` carries `nova.next`, `nova.by` (requester of the playing track) and `nova.pending` (count).
 
 By default only this computer can connect. Requests from other web pages are refused; network access needs the key.
+
+## Services and privacy
+
+Nova talks to the internet only for the services below. Each has a switch, runs on a background thread and
+sends nothing beyond what is listed. Everything else (web server, overlay, remote) stays on your computer
+or your own network.
+
+| Service | Default | Switch | What is sent, and where |
+|---|---|---|---|
+| Lyrics download | on | Settings > Appearance > Download lyrics | Artist and title of a track that has no lyrics, to `lrclib.net`. |
+| Scrobbling | off | Settings > Services > Scrobble to ListenBrainz | Artist, title, album and length of the track, the time it started and your token, to `api.listenbrainz.org`. |
+| Update check | off | Settings > Services > Check for updates | One request a day at start-up to `api.github.com` for Nova's newest release tag. No data about you or your music. |
+
+**Scrobbling (ListenBrainz).** Copy your user token from <https://listenbrainz.org/settings/>, then
+**Settings > Services > Paste token from clipboard** and switch scrobbling on. The token is kept in `nova.cfg` and never shown.
+Nova sends *now playing* when a track starts and one listen when it ends, if you heard half of it or
+4 minutes (tracks under 30 seconds and radio streams never count). Listens that could not be sent wait in
+`profile\nova\scrobble-queue.txt` (at most 200) and go out with the next track or the next start.
+Last.fm is not supported: it needs an API key with a shared secret, which cannot be kept safe inside a
+component, and a browser sign-in flow.
+
+**Update check.** When a newer release exists, the ☰ > Nova menu and the Services page show
+*Update available: vX*; clicking it opens the release page. Nova never downloads or installs anything.
+
+**Backup.** *Export settings…* writes one `.novabackup` file with `nova.cfg`, your themes (with their
+pictures) and your language files. *Import settings…* restores it after a confirmation, without a restart;
+themes and languages with the same name are overwritten. *Reset to defaults* returns every setting to
+its default and keeps your theme and language files. The web access key, the ListenBrainz token and the
+window position are never exported, and importing or resetting keeps the ones you have.
+The file is plain: a line `NOVA-BACKUP 1`, then for each file a line `file <bytes> <name>` followed by
+exactly that many bytes and a line break, then `end`.
+
+**Crash report.** If Nova crashed, foobar2000's profile holds `nova-panic.log`. On the next start Nova says
+so in the top bar; **☰ > Nova > Nova recovered from a crash** (also on the Services page) offers *Open log*,
+*Copy report* and *Dismiss*. Nothing is uploaded: you decide whether to send the report.
 
 ## Themes
 
@@ -189,6 +269,10 @@ pick it in **Settings > Appearance > Language**.
 | `nova\themes\` | your themes (Ember is created as an example) |
 | `nova\lang\_template.lang` | translation template |
 | `nova\stream\` | stream files, only when that option is on |
+| `nova\waveforms\` | waveforms of played tracks, only with the waveform seek bar on (at most 50 MB) |
+| `nova\scrobble-queue.txt` | listens not yet sent to ListenBrainz, only while scrobbling is on |
+| `nova-panic.log` | the reason of the last crash, if there was one |
+| `nova\history.txt` | the last played tracks (one tab-separated line each), only when *Save play history* is on |
 
 ## Building
 
@@ -202,7 +286,7 @@ powershell -File package.ps1   # builds and writes dist\foo_nova.fb2k-component
 Source map: `lib.rs` (component entry), `fb.rs` (foobar2000 services, hand-written vtables), `ui.rs`
 (user_interface, window procedure), `app.rs` (state and input), `draw.rs` / `gfx.rs` (Direct2D drawing),
 `vis.rs` (visualisations), `hub.rs`, `settings.rs`, `designer.rs`, `theme.rs`, `lang.rs`, `web.rs` / `api.rs`
-(HTTP server and API), `npfile.rs`. The architecture notes are in [docs/MIMARI.md](docs/MIMARI.md) (Turkish).
+(HTTP server and API), `npfile.rs`, `net.rs` (HTTPS), `scrobble.rs`, `update.rs`, `backup.rs`, `services.rs`. The architecture notes are in [docs/MIMARI.md](docs/MIMARI.md) (Turkish).
 
 The foobar2000 SDK was used only as a reference for the binary interface; none of it is part of this code.
 

@@ -360,7 +360,7 @@ impl App {
         }
     }
     /// Arrow keys, Page Up / Down, Home / End and Enter in the Library; false for a key that is not one of these
-    /// (left / right in a one-column list stay seek keys).
+    /// (left / right stay seek keys in a one-column list, and in the grid until up / down or a click selected a tile).
     pub fn lib_key(&mut self, vk: u32) -> bool {
         let (n, cols, row_h) = if self.lib.open.is_some() {
             (self.lib.rows.len(), 1, ALBUM_ROW)
@@ -369,7 +369,7 @@ impl App {
         } else {
             (self.lib.visible.len(), self.lib_cols(), self.lib_row_h())
         };
-        if n == 0 || !matches!(vk, 0x21..=0x28 | 0x0D) || (cols == 1 && matches!(vk, 0x25 | 0x27)) {
+        if n == 0 || !matches!(vk, 0x21..=0x28 | 0x0D) || ((cols == 1 || self.lib.sel.is_none()) && matches!(vk, 0x25 | 0x27)) {
             return false;
         }
         let Some(cur) = self.lib.sel.filter(|&s| s < n) else {

@@ -954,6 +954,118 @@ unsafe extern "system" fn hl_item(l: *const HandleList, out: *mut *mut Service, 
 }
 static HL_VTBL: ListVtbl = ListVtbl { get_count: hl_count, get_item_ex: hl_item };
 
+// ---------- pfc::list_base_t<t_playback_queue_item> (ours, filled by queue_get_contents) ----------
+/// One queue entry; `pl` and `item` are usize::MAX for a track queued without a playlist position.
+pub struct QItem {
+    pub handle: Ptr,
+    pub pl: usize,
+    pub item: usize,
+}
+/// t_playback_queue_item as the core sees it (playlist.h:69): metadb_handle_ptr, playlist, item.
+#[repr(C)]
+struct RawQ {
+    h: *mut Service,
+    pl: usize,
+    item: usize,
+}
+#[repr(C)]
+struct QList {
+    vtbl: *const QListVt,
+    items: Vec<QItem>,
+}
+/// pfc/list.h:63-64 (list_base_const_t) then :259-266 (list_base_t), in declaration order.
+#[repr(C)]
+struct QListVt {
+    get_count: unsafe extern "system" fn(*const QList) -> usize,
+    get_item_ex: unsafe extern "system" fn(*const QList, *mut RawQ, usize),
+    filter_mask: unsafe extern "system" fn(*mut QList, *const c_void),
+    insert_items: unsafe extern "system" fn(*mut QList, *const c_void, usize) -> usize,
+    reorder_partial: unsafe extern "system" fn(*mut QList, usize, *const usize, usize),
+    sort: unsafe extern "system" fn(*mut QList, *mut c_void),
+    sort_stable: unsafe extern "system" fn(*mut QList, *mut c_void),
+    replace_item: unsafe extern "system" fn(*mut QList, usize, *const RawQ),
+    swap_item_with: unsafe extern "system" fn(*mut QList, usize, *mut RawQ),
+    swap_items: unsafe extern "system" fn(*mut QList, usize, usize),
+}
+unsafe extern "system" fn ql_count(l: *const QList) -> usize {
+    (*l).items.len()
+}
+unsafe extern "system" fn ql_get(l: *const QList, out: *mut RawQ, n: usize) {
+    let Some(q) = (&(*l).items).get(n) else { return };
+    let new = q.handle.clone(); // service_ptr_t assignment: add_ref the new, release the old
+    drop(Ptr(std::ptr::replace(&mut (*out).h, new.0)));
+    std::mem::forget(new);
+    (*out).pl = q.pl;
+    (*out).item = q.item;
+}
+unsafe extern "system" fn ql_filter(l: *mut QList, mask: *const c_void) {
+    // foreign bit_array: slot 0 is get(n)
+    let get: unsafe extern "system" fn(*const c_void, usize) -> bool = std::mem::transmute(**(mask as *const *const usize));
+    let mut i = 0;
+    (*l).items.retain(|_| {
+        i += 1;
+        get(mask, i - 1)
+    });
+}
+unsafe extern "system" fn ql_insert(l: *mut QList, src: *const c_void, base: usize) -> usize {
+    let vt = *(src as *const *const usize); // foreign list_base_const_t: get_count, get_item_ex
+    let count: unsafe extern "system" fn(*const c_void) -> usize = std::mem::transmute(*vt);
+    let item: unsafe extern "system" fn(*const c_void, *mut RawQ, usize) = std::mem::transmute(*vt.add(1));
+    let items = &mut (*l).items;
+    let base = base.min(items.len());
+    for i in 0..count(src) {
+        let mut q = RawQ { h: std::ptr::null_mut(), pl: usize::MAX, item: usize::MAX };
+        item(src, &mut q, i); // leaves us one reference
+        items.insert(base + i, QItem { handle: Ptr(q.h), pl: q.pl, item: q.item });
+    }
+    base
+}
+unsafe extern "system" fn ql_reorder(l: *mut QList, base: usize, order: *const usize, count: usize) {
+    let items = &mut (*l).items;
+    let order = std::slice::from_raw_parts(order, count);
+    if base.checked_add(count).is_none_or(|end| end > items.len()) || !crate::queue::is_permutation(order) {
+        return;
+    }
+    let mut old: Vec<Option<QItem>> = items.drain(base..base + count).map(Some).collect();
+    for (i, &o) in order.iter().enumerate() {
+        if let Some(q) = old[o].take() {
+            items.insert(base + i, q);
+        }
+    }
+}
+// shortcut: sorting does nothing, queue_get_contents only fills the list; implement if a core ever sorts it
+unsafe extern "system" fn ql_sort(_: *mut QList, _: *mut c_void) {}
+unsafe extern "system" fn ql_replace(l: *mut QList, i: usize, q: *const RawQ) {
+    if let Some(slot) = (&mut (*l).items).get_mut(i) {
+        *slot = QItem { handle: Ptr::borrow(&(*q).h), pl: (*q).pl, item: (*q).item };
+    }
+}
+unsafe extern "system" fn ql_swap_with(l: *mut QList, i: usize, q: *mut RawQ) {
+    if let Some(slot) = (&mut (*l).items).get_mut(i) {
+        std::mem::swap(&mut slot.handle.0, &mut (*q).h);
+        std::mem::swap(&mut slot.pl, &mut (*q).pl);
+        std::mem::swap(&mut slot.item, &mut (*q).item);
+    }
+}
+unsafe extern "system" fn ql_swap(l: *mut QList, a: usize, b: usize) {
+    let items = &mut (*l).items;
+    if a < items.len() && b < items.len() {
+        items.swap(a, b);
+    }
+}
+static QLIST_VTBL: QListVt = QListVt {
+    get_count: ql_count,
+    get_item_ex: ql_get,
+    filter_mask: ql_filter,
+    insert_items: ql_insert,
+    reorder_partial: ql_reorder,
+    sort: ql_sort,
+    sort_stable: ql_sort,
+    replace_item: ql_replace,
+    swap_item_with: ql_swap_with,
+    swap_items: ql_swap,
+};
+
 // ---------- playlist_manager ----------
 
 pub struct Playlists(Ptr);
@@ -1087,12 +1199,6 @@ impl Playlists {
     pub fn queue_add(&self, pl: usize, item: usize) {
         unsafe { svc!(self.0, 45, (usize, usize) -> (), pl, item) }
     }
-    /// Slot 46: queue_add_item(metadb_handle_ptr by value): the callee releases the reference added here.
-    pub fn queue_add_handle(&self, h: &Ptr) {
-        let mut tmp = h.clone();
-        unsafe { svc!(self.0, 46, (*mut *mut Service) -> (), &mut tmp.0) };
-        std::mem::forget(tmp);
-    }
     pub fn queue_count(&self) -> usize {
         unsafe { svc!(self.0, 47, () -> usize) }
     }
@@ -1103,8 +1209,51 @@ impl Playlists {
         let i = unsafe { svc!(self.0, 49, (*const [usize; 3]) -> usize, &q) };
         (i != usize::MAX).then_some(i)
     }
+    /// One playlist item (playlist_enum_items with a one-bit mask: no other handle is touched).
+    pub fn item(&self, pl: usize, i: usize) -> Option<Ptr> {
+        #[repr(C)]
+        struct Cb {
+            vtbl: *const unsafe extern "system" fn(*mut Cb, usize, *const *mut Service, bool) -> bool,
+            out: Option<Ptr>,
+        }
+        unsafe extern "system" fn on_item(cb: *mut Cb, _i: usize, h: *const *mut Service, _sel: bool) -> bool {
+            (*cb).out = Some(Ptr::borrow(h));
+            false
+        }
+        static VT: unsafe extern "system" fn(*mut Cb, usize, *const *mut Service, bool) -> bool = on_item;
+        if i >= self.item_count(pl) {
+            return None;
+        }
+        let mut cb = Cb { vtbl: &VT, out: None };
+        let one = Bits::new(BitsKind::One(i));
+        unsafe { svc!(self.0, 12, (usize, *mut Cb, *const c_void) -> (), pl, &mut cb, one.ptr()) };
+        cb.out.filter(|p| !p.is_null())
+    }
     pub fn queue_remove(&self, mask: &Bits) {
         unsafe { svc!(self.0, 44, (*const c_void) -> (), mask.ptr()) }
+    }
+    /// The queue in play order (slot 48: queue_get_contents, playlist.h:223).
+    pub fn queue_contents(&self) -> Vec<QItem> {
+        let mut l = QList { vtbl: &QLIST_VTBL, items: Vec::new() };
+        unsafe { svc!(self.0, 48, (*mut QList) -> (), &mut l) };
+        l.items
+    }
+    /// Queues a track that is not tied to a playlist item (slot 46: queue_add_item, playlist.h:221).
+    pub fn queue_add_handle(&self, h: &Ptr) {
+        let mut tmp = h.clone(); // by-value metadb_handle_ptr: the callee releases it
+        unsafe { svc!(self.0, 46, (*mut *mut Service) -> (), &mut tmp.0) };
+        std::mem::forget(tmp);
+    }
+    /// Replaces the queue with `items` (the queue has no reorder call: flush, then add again in order).
+    pub fn queue_set(&self, items: &[QItem]) {
+        self.queue_remove(&Bits::new(BitsKind::All(true)));
+        for q in items {
+            if q.pl != usize::MAX {
+                self.queue_add(q.pl, q.item);
+            } else {
+                self.queue_add_handle(&q.handle);
+            }
+        }
     }
     pub fn play(&self, pl: usize, item: usize) -> bool {
         unsafe { svc!(self.0, 56, (usize, usize) -> bool, pl, item) }
@@ -1357,6 +1506,36 @@ mod tests {
         assert_eq!(s.as_str(), "");
         assert!(!run_menu_path(&[]));
         assert_eq!(track_path(&Ptr::null()), "");
+    }
+
+    #[test]
+    fn queue_list_as_the_core_uses_it() {
+        let q = |i: usize| QItem { handle: Ptr::null(), pl: 0, item: i };
+        let src = QList { vtbl: &QLIST_VTBL, items: (0..4).map(q).collect() };
+        let mut l = QList { vtbl: &QLIST_VTBL, items: vec![q(9)] };
+        let ids = |l: &QList| l.items.iter().map(|q| q.item).collect::<Vec<_>>();
+        unsafe {
+            // `out = contents`: remove_all (filter_mask with all false), then add_items (insert at SIZE_MAX)
+            ql_filter(&mut l, Bits::new(BitsKind::All(false)).ptr());
+            assert_eq!(ql_insert(&mut l, &src as *const QList as *const c_void, usize::MAX), 0);
+            assert_eq!((ql_count(&l), ids(&l)), (4, vec![0, 1, 2, 3]));
+            ql_reorder(&mut l, 1, [2usize, 0, 1].as_ptr(), 3);
+            assert_eq!(ids(&l), vec![0, 3, 1, 2]);
+            ql_reorder(&mut l, 2, [0usize, 5].as_ptr(), 2); // not a permutation: ignored
+            ql_reorder(&mut l, 3, [0usize, 1].as_ptr(), 2); // past the end: ignored
+            ql_swap(&mut l, 0, 3);
+            ql_swap(&mut l, 0, 7);
+            let mut out = RawQ { h: std::ptr::null_mut(), pl: 5, item: 5 };
+            ql_get(&l, &mut out, 0);
+            assert_eq!((out.pl, out.item), (0, 2));
+            ql_get(&l, &mut out, 99);
+            ql_swap_with(&mut l, 1, &mut out);
+            ql_replace(&mut l, 2, &RawQ { h: std::ptr::null_mut(), pl: 1, item: 8 });
+            assert_eq!((ids(&l), out.item), (vec![2, 2, 8, 0], 3));
+            ql_filter(&mut l, Bits::new(BitsKind::Set(vec![true, false, true])).ptr());
+            assert_eq!(ids(&l), vec![2, 8]);
+        }
+        assert_eq!(std::mem::size_of::<QListVt>(), 10 * 8);
     }
 
     #[test]
