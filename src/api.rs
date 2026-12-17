@@ -3,6 +3,7 @@
 
 use crate::app::App;
 use crate::fb::{self, PfcStr, Script};
+use crate::stream;
 use crate::web::{self, js, jbool, jnum, jstr, Req, Resp};
 
 const BEEFWEB_VERSION: &str = "0.11";
@@ -94,6 +95,18 @@ impl App {
             }
             (_, "/nova/request") => Resp::text(self.song_request(r.q("q").unwrap_or(""), r.q("user").unwrap_or(""))),
             (false, "/nova/search") => Resp::json(self.search_json(r.q("q").unwrap_or(""))),
+            (false, "/nova/last") => Resp::text(self.last_text()),
+            (false, "/nova/queue") => Resp::text(self.queue_text()),
+            (false, "/api/nova/history") => Resp::json(self.stream.history_json()),
+            (false, "/nova/requests") => Resp::json(self.stream.requests_json()),
+            (true, "/nova/requests/approve" | "/nova/requests/reject") => {
+                // id in the query (?id=3) or in a JSON body ({"id":3})
+                match r.q("id").and_then(|s| s.parse::<u32>().ok()).or_else(|| jnum(&r.body, "id").map(|v| v as u32)) {
+                    Some(id) if self.request_decide(id, p.ends_with("approve")) => ok(),
+                    Some(_) => Resp::code(404),
+                    None => Resp::code(400),
+                }
+            }
             _ => Resp::code(404),
         }
     }
@@ -161,7 +174,7 @@ impl App {
                 "\"options\":[{{\"id\":\"playbackOrder\",\"name\":\"Playback order\",\"type\":\"enum\",\"value\":{order},\"enumNames\":[{names}]}}],",
                 "\"volume\":{{\"type\":\"db\",\"min\":-100,\"max\":0,\"value\":{vol},\"isMuted\":{muted}}},",
                 "\"permissions\":{{\"changePlaylists\":true,\"changeOutput\":false,\"changeClientConfig\":false}},",
-                "\"nova\":{{\"title\":{title},\"artist\":{artist},\"album\":{album},\"year\":{year},\"accent\":\"{accent}\",\"artId\":{art},\"lyric\":{lyric},\"theme\":{theme},\"dark\":{dark},\"ov\":{ov}}}}}"
+                "\"nova\":{{\"title\":{title},\"artist\":{artist},\"album\":{album},\"year\":{year},\"accent\":\"{accent}\",\"artId\":{art},\"lyric\":{lyric},\"theme\":{theme},\"dark\":{dark},\"next\":{next},\"by\":{by},\"pending\":{pending},\"ov\":{ov}}}}}"
             ),
             bw = BEEFWEB_VERSION,
             pl = js(&pl),
@@ -184,6 +197,9 @@ impl App {
             lyric = js(&lyric),
             theme = js(&self.theme_name),
             dark = self.dark,
+            next = js(if playing { &self.stream.next_up } else { "" }),
+            by = js(if playing { &self.stream.now_by } else { "" }),
+            pending = self.stream.pending.len(),
             ov = self.ov.json(),
         )
     }
@@ -335,8 +351,15 @@ impl App {
         if q.chars().count() < 2 {
             return crate::lang::tr("Usage: !sr artist or song title").into();
         }
+        let user = user.trim().trim_start_matches('@');
+        if stream::in_list(&self.stream.banned_users, user) {
+            return crate::lang::tr("@{user} cannot make requests.").replace("{user}", user);
+        }
+        if stream::has_banned(&self.stream.banned_words, q) {
+            return crate::lang::tr("That request is not allowed.").into();
+        }
         let now = unsafe { crate::win::GetTickCount64() };
-        let who = user.trim().to_lowercase();
+        let who = user.to_lowercase();
         if let Some(&t) = self.req_last.get(&who) {
             let cooldown = self.req_cooldown_s * 1000;
             if !who.is_empty() && now - t < cooldown {
@@ -344,20 +367,39 @@ impl App {
             }
         }
         let Some(queued) = self.pls.as_ref().map(|p| p.queue_count()) else { return crate::lang::tr("The player is not ready.").into() };
-        if queued >= REQUEST_QUEUE_MAX {
+        let moderate = self.stream.moderate;
+        if queued >= REQUEST_QUEUE_MAX || (moderate && self.stream.pending.len() >= stream::PENDING_MAX) {
             return crate::lang::tr("The request queue is full, try again in a bit.").into();
         }
-        let Some((pl, i, text)) = self.find_tracks(q, 1).into_iter().next() else {
+        // the first match that is not a banned track
+        let found = self.find_tracks(q, 8);
+        if found.is_empty() {
             return crate::lang::tr("\"{q}\" was not found in the library.").replace("{q}", q);
-        };
-        if let Some(pls) = &self.pls {
-            pls.queue_add(pl, i);
         }
+        let Some((pl, i, text)) = found.into_iter().find(|(_, _, t)| !stream::has_banned(&self.stream.banned_words, t)) else {
+            return crate::lang::tr("That request is not allowed.").into();
+        };
+        let Some(handle) = self.pls.as_ref().and_then(|p| p.item(pl, i)) else { return crate::lang::tr("The player is not ready.").into() };
+        let max_min = self.stream.max_min;
+        if max_min > 0 && self.track_text(&handle, "%length_seconds%").parse::<u64>().is_ok_and(|s| s > max_min as u64 * 60) {
+            return crate::lang::tr("That track is too long (limit: {n} min).").replace("{n}", &max_min.to_string());
+        }
+        let path = fb::track_path(&handle);
         self.req_last.insert(who, now);
         let mut f = text.split('\t');
         let (artist, title) = (f.next().unwrap_or(""), f.next().unwrap_or(""));
         let name = if artist.is_empty() { title.to_string() } else { format!("{artist} - {title}") };
         let by = if user.is_empty() { String::new() } else { format!(" (@{user})") };
+        if moderate {
+            self.stream.add_pending(user, &name, path, pl, i);
+            self.publish_web(); // the remote page shows the pending count
+            self.settings_refresh();
+            return crate::lang::tr("Request received: {name} · waiting for approval").replace("{name}", &format!("{name}{by}"));
+        }
+        if let Some(pls) = &self.pls {
+            pls.queue_add(pl, i);
+        }
+        self.stream.add_queued(path, user);
         crate::lang::tr("Queued: {name} · position {n}").replace("{name}", &format!("{name}{by}")).replace("{n}", &(queued + 1).to_string())
     }
 }

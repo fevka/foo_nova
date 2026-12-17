@@ -32,6 +32,8 @@ impl Guid {
 
 mod api;
 mod designer;
+mod discord;
+mod stream;
 mod lang;
 mod lyrics;
 mod hub;

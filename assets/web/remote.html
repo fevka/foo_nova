@@ -53,6 +53,7 @@ li .d { font-size: 12px; color: var(--dim); }
 li.now .tt { color: var(--a); font-weight: 600; }
 li .q { padding: 6px 10px; border-radius: 8px; background: var(--panel); color: var(--dim); font-size: 13px; }
 #more { width: 100%; padding: 12px; color: var(--dim); }
+.cap { font-size: 12.5px; color: var(--dim); margin: 4px 6px; }
 #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #1e2128; border: 1px solid var(--line); padding: 10px 16px; border-radius: 12px; font-size: 14px; opacity: 0; transition: opacity .3s; pointer-events: none; }
 #toast.on { opacity: 1; }
 [hidden] { display: none !important; }
@@ -82,7 +83,7 @@ li .q { padding: 6px 10px; border-radius: 8px; background: var(--panel); color: 
     <svg viewBox="0 0 24 24"><path d="M4 7h11v2H4zm0 4h11v2H4zm0 4h7v2H4zm13-3 4 3-4 3z"/></svg>
     <select id="or" aria-label="{{Playback order}}"></select>
   </div>
-  <div class="tabs"><button id="tl" class="on">{{List}}</button><button id="ts">{{Search}}</button></div>
+  <div class="tabs"><button id="tl" class="on">{{List}}</button><button id="ts">{{Search}}</button><button id="th">{{History}}</button><button id="tr" hidden>{{Requests}}</button></div>
   <section id="pl">
     <div class="row"><select id="ps" aria-label="{{Playlist}}"></select></div>
     <ul id="items"></ul>
@@ -92,6 +93,13 @@ li .q { padding: 6px 10px; border-radius: 8px; background: var(--panel); color: 
     <div class="row"><input class="search" id="q" type="search" placeholder="{{Song, artist, album…}}" autocomplete="off"></div>
     <ul id="res"></ul>
   </section>
+  <section id="hi" hidden>
+    <div class="cap">{{Recently played}}</div>
+    <ul id="his"></ul>
+  </section>
+  <section id="rq" hidden>
+    <ul id="reqs"></ul>
+  </section>
 </main>
 <div id="toast"></div>
 <script>
@@ -100,7 +108,7 @@ const $ = id => document.getElementById(id);
 const post = (path, body) => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : '' });
 const fmt = s => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-let P = null, at = 0, dragging = false, plSel = null, plCount = -1, shown = 200, art = null, timer = 0;
+let P = null, at = 0, dragging = false, plSel = null, plCount = -1, shown = 200, art = null, timer = 0, hk = null, pend = 0;
 
 function toast(t) { const e = $('toast'); e.textContent = t; e.classList.add('on'); clearTimeout(e._t); e._t = setTimeout(() => e.classList.remove('on'), 2200); }
 function pct(el) { el.style.setProperty('--p', (el.value - el.min) / (el.max - el.min) * 100 + '%'); }
@@ -137,6 +145,14 @@ function player(p) {
   clearInterval(timer);
   if (p.playbackState === 'playing') timer = setInterval(tick, 500);
   tick(); markNow();
+  const key = n.artId + '|' + (n.title || '');
+  if (key !== hk) { hk = key; if (!$('hi').hidden) loadHistory(); }
+  if ((n.pending || 0) !== pend) {
+    pend = n.pending || 0;
+    $('tr').hidden = !pend && $('rq').hidden;
+    $('tr').textContent = '{{Requests}}' + (pend ? ' (' + pend + ')' : '');
+    if (!$('rq').hidden) loadRequests();
+  }
 }
 
 function playlists(list) {
@@ -178,8 +194,30 @@ let vt = 0; // one volume POST per 100 ms while dragging, always with the latest
 $('vo').oninput = () => { pct($('vo')); if (!vt) vt = setTimeout(() => { vt = 0; const t = $('vo').value / 100; post('/api/player', { volume: t <= 0.001 ? -100 : 40 * Math.log10(t) }); }, 100); };
 $('sk').oninput = () => { dragging = true; pct($('sk')); const d = P ? P.activeItem.duration : 0; $('t0').textContent = fmt($('sk').value / 1000 * d); };
 $('sk').onchange = () => { dragging = false; if (P) post('/api/player', { position: $('sk').value / 1000 * P.activeItem.duration }); };
-$('tl').onclick = () => { $('tl').classList.add('on'); $('ts').classList.remove('on'); $('pl').hidden = false; $('se').hidden = true; };
-$('ts').onclick = () => { $('ts').classList.add('on'); $('tl').classList.remove('on'); $('se').hidden = false; $('pl').hidden = true; $('q').focus(); };
+const TABS = { tl: 'pl', ts: 'se', th: 'hi', tr: 'rq' };
+function tab(id) {
+  for (const t in TABS) { $(t).classList.toggle('on', t === id); $(TABS[t]).hidden = t !== id; }
+  $('tr').hidden = !pend && id !== 'tr';
+  if (id === 'ts') $('q').focus();
+  if (id === 'th') loadHistory();
+  if (id === 'tr') loadRequests();
+}
+for (const t in TABS) $(t).onclick = () => tab(t);
+
+// history and pending requests are fetched only while their tab is open, when the player says something changed
+async function loadHistory() {
+  const r = await fetch('/api/nova/history').then(r => r.json());
+  const hm = t => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  $('his').innerHTML = r.history.map(x => `<li><div class="x"><div class="tt ell">${esc(x.title)}</div><div class="sa ell">${esc([x.artist, x.album, x.by && '@' + x.by].filter(Boolean).join(' · '))}</div></div><span class="d">${hm(x.time)}</span></li>`).join('') || '<li><div class="sa">{{Nothing played yet}}</div></li>';
+}
+async function loadRequests() {
+  const r = await fetch('/nova/requests').then(r => r.json());
+  $('reqs').innerHTML = r.pending.map(x => `<li><div class="x"><div class="tt ell">${esc(x.name)}</div><div class="sa ell">${x.user ? '@' + esc(x.user) : ''}</div></div><button class="q" data-id="${x.id}" data-do="approve">{{Approve}}</button><button class="q" data-id="${x.id}" data-do="reject">{{Reject}}</button></li>`).join('') || '<li><div class="sa">{{No requests are waiting.}}</div></li>';
+}
+$('reqs').onclick = e => {
+  const b = e.target.closest('button[data-id]');
+  if (b) post(`/nova/requests/${b.dataset.do}?id=${b.dataset.id}`).then(loadRequests);
+};
 
 let qt = 0;
 $('q').oninput = () => { clearTimeout(qt); qt = setTimeout(search, 250); };

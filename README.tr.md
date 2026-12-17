@@ -31,6 +31,12 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
   - Stream Deck: Beefweb API'sini konuşur, Beefweb Stream Deck eklentileri doğrudan bağlanır.
   - Sohbet botu şarkı istekleri (`!sr`) ve bekleme süresi, yayın güvenli mod (`NOSTREAM` etiketli parçaları
     atlar), dosya okuyan overlay'ler için isteğe bağlı `nowplaying.json`.
+  - İstek onayı: istekleri ayarlardan ya da telefon kumandasından onayla / reddet; yasaklı kullanıcılar,
+    yasaklı kelimeler / parçalar, en uzun parça süresi; isteyenin adı sıradaki parçayla birlikte tutulur.
+  - Overlay ekleri (her biri ayrı anahtar): o anki söz satırı, "Sıradaki", "İsteyen".
+  - Çalma geçmişi (son 100 parça): `!last` / `!queue` sohbet komutları ve kumandadaki *Geçmiş* sekmesi için.
+- **Discord Rich Presence** (varsayılan kapalı): "Dinliyor" başlık / sanatçı / albüm, geçen ve kalan
+  süreyle. Kendi Discord uygulama kimliğini ister ([Yayın](#yayın) bölümüne bak).
 - **Diller:** İngilizce (asıl dil) ve Türkçe içinde; başka diller `.lang` dosyasıyla eklenir.
 
 ## Ekran görüntüleri
@@ -103,8 +109,11 @@ Kaldırma: Components sayfasında Nova'yı kaldır ve başka bir arayüz modül�
 - **Tasarım:** renkler, stil, köşeler, spektrum, ışıltı, arka plan; *Tema olarak kaydet…*.
 - **Hub:** aç/kapa, mod, konum (alt / üst), stil, boyut, hiza, katman, kapatınca görev çubuğuna küçült.
 - **Yayıncı kiti:** ağdan erişim, şarkı istekleri, yayın güvenli mod, `nowplaying.json`, kopyalama düğmeleri.
-- **Overlay:** stil, köşe, gösterilen bilgiler, otomatik gizleme, boyut.
+- **Overlay:** stil, köşe, gösterilen bilgiler, ekler (söz satırı, sıradaki, isteyen), otomatik gizleme, boyut.
 - **Stream Deck:** web sunucusunu açma/kapama ve bağlantı durumu.
+- **İstekler ve Discord:** istekleri önce onayla, istenebilecek en uzun parça, yasaklı kullanıcılar,
+  yasaklı kelimeler ve parçalar, çalma geçmişini kaydet, Discord Rich Presence ve uygulama kimliği,
+  onay bekleyen istekler listesi. Yazı satırları tıklanınca düzenleme kutusu açar (Enter kaydeder, Esc vazgeçer).
 
 Görsel ayarların her biri, neyi değiştirdiğini gösteren küçük bir çizimden seçilir (görüntülerdeki arayüz İngilizce):
 
@@ -130,13 +139,33 @@ Görsel ayarların her biri, neyi değiştirdiğini gösteren küçük bir çizi
 4. **Stream Deck:** Beefweb tabanlı bir foobar2000 Stream Deck eklentisi kur ve `http://127.0.0.1:8880`
    adresine yönlendir. Başka foobar bileşeni gerekmez.
 5. **Sohbet botu:** *Şarkı isteği (!sr)* ve *Şimdi çalıyor (!song)* hazır bot komutlarını kopyalar.
+   `/nova/last` bir önceki parçayı, `/nova/queue` sıradaki parçaları düz metin olarak verir
+   (`!last` ve `!queue` komutları için).
+6. **İstek onayı:** **İstekler ve Discord > İstekleri önce onayla**. İstekler, sen onaylayana ya da
+   reddedene kadar o sayfada ve kumandanın *İstekler* sekmesinde bekler. Yasaklı kullanıcılar ve yasaklı
+   kelimeler virgülle ayrılmış listelerdir; yasaklı kelime, sanatçı, başlık ya da albümünde geçen parçaları da engeller.
+7. **Discord Rich Presence:** <https://discord.com/developers/applications> adresinde bir uygulama oluştur
+   (adı, Discord'da "Dinliyor" yazısından sonra görünen addır; resim için `nova` adlı bir görsel yükle),
+   *Application ID*'sini **İstekler ve Discord > Discord uygulama kimliği** satırına yapıştır ve
+   *Discord Rich Presence*'ı aç. Nova yalnızca bu bilgisayardaki Discord masaüstü uygulamasıyla konuşur;
+   Discord çalışmıyorsa bir sonraki parçada yeniden dener.
 
 ### HTTP API
 
 Beefweb uyumlu: `/api/player`, `/api/player/play|pause|pause/toggle|stop|next|previous|play/random`,
 `/api/player/volume/up|down`, `/api/playlists`, `/api/playqueue`, `/api/query`, `/api/query/updates`
 (server-sent events), `/api/artwork/current`. Nova'ya özel: `/api/nowplaying`, `/nova/request`,
-`/nova/search`, `/overlay`, `/remote`.
+`/nova/search`, `/overlay`, `/remote` ve:
+
+| Uç nokta | Yanıt |
+|---|---|
+| `GET /nova/last` | metin: şimdikinden önce çalan parça |
+| `GET /nova/queue` | metin: sıradaki beş parça ve isteyenleri |
+| `GET /api/nova/history` | JSON: `{"history":[{"time","artist","title","album","by"}]}`, en yenisi başta (dosya yolu yok) |
+| `GET /nova/requests` | JSON: `{"moderation":bool,"pending":[{"id","user","name"}]}` |
+| `POST /nova/requests/approve?id=N`, `POST /nova/requests/reject?id=N` | 204; bilinmeyen kimlik ya da kaybolmuş parça için 404 (kimlik JSON gövdesinde de olabilir: `{"id":N}`) |
+
+`/api/player` yanıtında `nova.next`, `nova.by` (çalan parçayı isteyen) ve `nova.pending` (sayı) bulunur.
 
 Varsayılan olarak yalnızca bu bilgisayar bağlanabilir. Başka web sayfalarından gelen istekler reddedilir;
 ağdan erişim anahtar ister.
@@ -180,6 +209,7 @@ ve **Ayarlar > Görünüm > Dil**'den seç.
 | `nova\themes\` | temaların (örnek olarak Ember oluşturulur) |
 | `nova\lang\_template.lang` | çeviri şablonu |
 | `nova\stream\` | yayın dosyaları, yalnızca o seçenek açıksa |
+| `nova\history.txt` | son çalınan parçalar (her biri sekmeyle ayrılmış bir satır), yalnızca *Çalma geçmişini kaydet* açıksa |
 
 ## Derleme
 

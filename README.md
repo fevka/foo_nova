@@ -31,6 +31,12 @@ repaints only what changed.
   - Stream Deck: speaks the Beefweb API, so Beefweb Stream Deck plugins connect directly.
   - Chat bot song requests (`!sr`) with cooldown, stream-safe mode (skips tracks tagged `NOSTREAM`),
     optional `nowplaying.json` for file-based overlays.
+  - Request moderation: approve or reject requests in the settings or on the phone remote, banned users,
+    banned words / tracks, a maximum track length; the requester's name stays with the queued track.
+  - Overlay extras (each a switch): current lyric line, "Next up", "Requested by".
+  - Play history (last 100 tracks) for `!last` / `!queue` chat commands and the remote's *History* tab.
+- **Discord Rich Presence** (off by default): "Listening to" title / artist / album with elapsed and
+  remaining time. Needs your own Discord application ID (see [Streaming](#streaming)).
 - **Languages:** English (source) and Turkish built in; add more with a `.lang` file.
 
 ## Screenshots
@@ -102,8 +108,11 @@ Uninstall: remove Nova on the Components page and choose another interface modul
 - **Designer:** colours, style, corners, spectrum, glow, background; *Save as theme…*.
 - **Hub:** on/off, mode, position (bottom / top), style, size, alignment, layer, close to the taskbar.
 - **Streamer kit:** network access, song requests, stream-safe mode, `nowplaying.json`, copy buttons.
-- **Overlay:** style, corner, shown fields, auto-hide, size.
+- **Overlay:** style, corner, shown fields, extras (lyric line, next up, requested by), auto-hide, size.
 - **Stream Deck:** web server on/off and connection status.
+- **Requests & Discord:** approve requests first, longest requested track, banned users, banned words
+  and tracks, save play history, Discord Rich Presence and its application ID, the list of requests
+  waiting for approval. Text rows open an edit box when clicked (Enter keeps, Esc cancels).
 
 Each visual option is picked from a small drawing of what it changes:
 
@@ -129,13 +138,33 @@ Each visual option is picked from a small drawing of what it changes:
 4. **Stream Deck:** install a Beefweb-based foobar2000 Stream Deck plugin and point it at
    `http://127.0.0.1:8880`. No other foobar component is needed.
 5. **Chat bot:** *Song request (!sr)* and *Now playing (!song)* copy ready-made bot commands.
+   `/nova/last` answers with the previously played track and `/nova/queue` with the next queued tracks
+   (plain text, for `!last` and `!queue` commands).
+6. **Request moderation:** **Requests & Discord > Approve requests first**. Requests then wait in that
+   page and in the remote's *Requests* tab until you approve or reject them. Banned users and banned
+   words are comma-separated lists; a banned word also blocks tracks whose artist, title or album holds it.
+7. **Discord Rich Presence:** create an application at <https://discord.com/developers/applications>
+   (its name is what Discord shows after "Listening to"; upload an art asset named `nova` for the picture),
+   paste its *Application ID* into **Requests & Discord > Discord application ID** and switch
+   *Discord Rich Presence* on. Nova talks to the Discord desktop app on this PC only; if Discord is not
+   running, it tries again at the next track.
 
 ### HTTP API
 
 Beefweb-compatible: `/api/player`, `/api/player/play|pause|pause/toggle|stop|next|previous|play/random`,
 `/api/player/volume/up|down`, `/api/playlists`, `/api/playqueue`, `/api/query`, `/api/query/updates`
 (server-sent events), `/api/artwork/current`. Nova's own: `/api/nowplaying`, `/nova/request`,
-`/nova/search`, `/overlay`, `/remote`.
+`/nova/search`, `/overlay`, `/remote`, and:
+
+| Endpoint | Answer |
+|---|---|
+| `GET /nova/last` | text: the track played before the current one |
+| `GET /nova/queue` | text: the next five queued tracks with their requesters |
+| `GET /api/nova/history` | JSON: `{"history":[{"time","artist","title","album","by"}]}`, newest first (no file paths) |
+| `GET /nova/requests` | JSON: `{"moderation":bool,"pending":[{"id","user","name"}]}` |
+| `POST /nova/requests/approve?id=N`, `POST /nova/requests/reject?id=N` | 204; 404 for an unknown id or a track that is gone (the id may also be a JSON body `{"id":N}`) |
+
+`/api/player` carries `nova.next`, `nova.by` (requester of the playing track) and `nova.pending` (count).
 
 By default only this computer can connect. Requests from other web pages are refused; network access needs the key.
 
@@ -178,6 +207,7 @@ pick it in **Settings > Appearance > Language**.
 | `nova\themes\` | your themes (Ember is created as an example) |
 | `nova\lang\_template.lang` | translation template |
 | `nova\stream\` | stream files, only when that option is on |
+| `nova\history.txt` | the last played tracks (one tab-separated line each), only when *Save play history* is on |
 
 ## Building
 
