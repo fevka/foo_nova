@@ -6,6 +6,10 @@ Nova, foobar2000'in bütün arayüzünü kendi penceresiyle değiştirir. Tamame
 DLL'dir: C++ köprüsü, dış kütüphane ya da başka bir bileşen gerekmez. Direct2D ile çizer, boştayken işlemci
 kullanmaz ve yalnızca değişen yeri yeniden çizer.
 
+![Bir FLAC albümünü çalan Nova: kapak, parça bilgisi ve playlist](docs/images/playlist.png)
+
+*Ana pencere. Solda: çalan parçanın kapağı, başlığı, sanatçısı, albümü ve biçimi; altında şarkı sözleri (burada bulanık). Sağda: playlist sekmeleri ve kapağıyla gruplanmış albüm. Altta: çalma sırası, oynatma düğmeleri, ses ve seekbar. Windows başlık çubuğu Nova'nın üst çubuğuna katıldı.*
+
 ## Özellikler
 
 - **Şimdi çalıyor:** büyük kapak, başlık / sanatçı / albüm / yıl, biçim satırı (örn. FLAC · 24-bit · 44.1 kHz),
@@ -27,6 +31,17 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
   - Sohbet botu şarkı istekleri (`!sr`) ve bekleme süresi, yayın güvenli mod (`NOSTREAM` etiketli parçaları
     atlar), dosya okuyan overlay'ler için isteğe bağlı `nowplaying.json`.
 - **Diller:** İngilizce (asıl dil) ve Türkçe içinde; başka diller `.lang` dosyasıyla eklenir.
+
+## Ekran görüntüleri
+
+| | |
+|---|---|
+| ![Kütüphane albüm duvarı](docs/images/library.png) | ![Görselleştirici, osiloskop modu](docs/images/visuals.png) |
+| **Kütüphane**: her albüm kapağıyla. Sağ üstteki üç düğme büyük ızgara, küçük ızgara ve liste arasında geçiş yapar. Albüme çift tıklayınca çalar. | **Görsel**: spektrum, spektrogram, tepe / RMS göstergeleri ve osiloskop (görünen), sol ve sağ kanal. |
+
+![Mini oynatıcı](docs/images/mini.png)
+
+*Mini oynatıcı: kapak, başlık, oynatma düğmeleri ve ilerleme çubuğuyla her zaman üstte duran küçük pencere. Köşedeki düğme tam pencereye döndürür.*
 
 ## Gereksinimler
 
@@ -77,10 +92,23 @@ Kaldırma: Components sayfasında Nova'yı kaldır ve başka bir arayüz modül�
 - **Overlay:** stil, köşe, gösterilen bilgiler, otomatik gizleme, boyut.
 - **Stream Deck:** web sunucusunu açma/kapama ve bağlantı durumu.
 
+Görsel ayarların her biri, neyi değiştirdiğini gösteren küçük bir çizimden seçilir (görüntülerdeki arayüz İngilizce):
+
+| | |
+|---|---|
+| ![Temalar sayfası](docs/images/settings-themes.png) | ![Tasarım sayfası](docs/images/settings-designer.png) |
+| **Temalar**: tek tıkla tema uygulanır; kendi `.ini` temaların da burada görünür. | **Tasarım**: renkler, kapaktan vurgu rengi, stil, köşeler, spektrum görünümü, ışıltı ve arka plan. *Tema olarak kaydet…* bunu dosyaya yazar. |
+| ![Hub sayfası](docs/images/settings-hub.png) | ![Overlay sayfası](docs/images/settings-overlay.png) |
+| **Hub**: ekran kenarındaki yüzen şerit: mod, konum, stil, boyut, hiza ve diğer pencerelerin üstünde mi altında mı duracağı. | **Overlay**: OBS overlay'inin stili, köşesi, gösterdiği bilgiler, otomatik gizleme ve boyutu; ayrıca gerektirdiği web sunucusu anahtarı. |
+
 ## Yayın
 
 1. **Ayarlar > Stream Deck > Web sunucusu**'nu aç. Nova `http://127.0.0.1:8880` adresini dinler
    (8880 doluysa bir sonraki boş portu; sayfada hangisi olduğu yazar).
+![OBS overlay'i, kart stili](docs/images/overlay.png)
+
+*OBS overlay'i (kart stili): kapak, başlık, sanatçı, albüm, ilerleme ve süre. Parça değişince kayarak gelir, istenirse 10–30 saniye sonra kendini gizler.*
+
 2. **OBS:** *Tarayıcı kaynağı* ekle, adres `http://127.0.0.1:8880/overlay`. Stil ve konum
    **Ayarlar > Overlay**'den gelir ve anında değişir; adres hiç değişmez.
 3. **Telefon kumandası:** **Yayıncı kiti > Ağdan erişime izin ver**, sonra *Kumanda adresi* bağlantıyı

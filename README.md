@@ -6,6 +6,10 @@ Nova replaces foobar2000's whole user interface with its own window. It is one 6
 no C++ bridge, no crates, no other components needed. It draws with Direct2D, uses no CPU while idle and
 repaints only what changed.
 
+![Nova playing a FLAC album: cover, track info and the playlist](docs/images/playlist.png)
+
+*The main window. Left: the cover, title, artist, album and format of the playing track, with its lyrics under them (blurred here). Right: playlist tabs and the album, grouped with its cover. Bottom: playback order, transport buttons, volume and seek bar. The Windows title bar is folded into Nova's top bar.*
+
 ## Features
 
 - **Now playing:** large cover, title / artist / album / year, format line (e.g. FLAC · 24-bit · 44.1 kHz),
@@ -27,6 +31,17 @@ repaints only what changed.
   - Chat bot song requests (`!sr`) with cooldown, stream-safe mode (skips tracks tagged `NOSTREAM`),
     optional `nowplaying.json` for file-based overlays.
 - **Languages:** English (source) and Turkish built in; add more with a `.lang` file.
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Library album wall](docs/images/library.png) | ![Visualiser, oscilloscope mode](docs/images/visuals.png) |
+| **Library**: every album with its cover. The three buttons top right switch between large grid, small grid and list. Double-click an album to play it. | **Visuals**: spectrum, spectrogram, peak / RMS meters and oscilloscope (shown), left and right channel. |
+
+![Mini player](docs/images/mini.png)
+
+*Mini player: a small always-on-top window with cover, title, transport and progress. The corner button returns to the full window.*
 
 ## Requirements
 
@@ -76,10 +91,23 @@ Uninstall: remove Nova on the Components page and choose another interface modul
 - **Overlay:** style, corner, shown fields, auto-hide, size.
 - **Stream Deck:** web server on/off and connection status.
 
+Each visual option is picked from a small drawing of what it changes:
+
+| | |
+|---|---|
+| ![Themes page](docs/images/settings-themes.png) | ![Designer page](docs/images/settings-designer.png) |
+| **Themes**: one click applies a theme; your own `.ini` themes appear here too. | **Designer**: colours, accent from the cover, style, corners, spectrum look, glow and background. *Save as theme…* writes it as a file. |
+| ![Hub page](docs/images/settings-hub.png) | ![Overlay page](docs/images/settings-overlay.png) |
+| **Hub**: the floating strip at the screen edge: mode, position, style, size, alignment and whether it stays above or below other windows. | **Overlay**: the OBS overlay's style, corner, fields, auto-hide and size, plus the web server switch it needs. |
+
 ## Streaming
 
 1. **Settings > Stream Deck > Web server**: switch it on. Nova listens on `http://127.0.0.1:8880`
    (the next free port if 8880 is taken; the page shows which).
+![OBS overlay, card style](docs/images/overlay.png)
+
+*The OBS overlay (card style): cover, title, artist, album, progress and time. It slides in on track changes and can hide itself after 10 to 30 seconds.*
+
 2. **OBS:** add a *Browser source* with `http://127.0.0.1:8880/overlay`. Style and position come from
    **Settings > Overlay** and change live; the address never changes.
 3. **Phone remote:** **Streamer kit > Allow network access**, then *Remote address* copies the link
