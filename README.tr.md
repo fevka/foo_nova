@@ -17,6 +17,17 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
   `profile\lyrics` klasörüne kaydedilir (anahtar: Ayarlar > Görünüm > Şarkı sözlerini indir), seekbar, ses, çalma sırası.
 - **Playlist'ler:** sekmeler, çoklu seçim (Ctrl / Shift), Explorer'dan sürükle-bırak, Delete, geri al / yinele,
   yeniden adlandırma (F2), arama, sağ tık menüsü.
+- **Sıra (kuyruk):** playlist listesinin başındaki *Sıra* çalma kuyruğunu açar: kaldır (Delete), sırala (sürükle ya da
+  Alt+↑ / Alt+↓), *Sırayı temizle*, çift tıkla kuyruktaki parçayı hemen çal.
+- **Uyku zamanlayıcısı:** çalma sırası listesinde ve ☰ menüsünde: 15 - 90 dakika, çalan parçanın sonu ya da
+  1 - 5 parça sonra; isteğe bağlı olarak son 10 saniyede ses kısılır (sonra eski düzeyine döner). Kalan süre
+  sıra düğmesinin üstünde görünür.
+- **Dalga biçimli seekbar** (Ayarlar > Görünüm, varsayılan kapalı): seekbar parçanın dalga biçimini gösterir.
+  Parça çalarken sesten oluşturulur; bu yüzden bir parçanın tüm dalga biçimi ikinci dinleyişten itibaren görünür.
+  `profile\nova\waveforms` klasörüne kaydedilir (en çok 50 MB, en eskiler önce silinir).
+- **Erişilebilirlik:** Tab / Shift+Tab görünür bir odak halkasını üst çubuk, arama, liste ve çalma düğmeleri
+  arasında gezdirir; Space ya da Enter odaktaki düğmeye basar. Ekran okuyucular (MSAA) çalma düğmelerini,
+  çalan parça metnini ve playlist ya da kuyruktaki odaklı satırı okur.
 - **Kütüphane:** medya kütüphanesinden (ya da tüm playlist'lerden) albüm duvarı; büyük ızgara / küçük ızgara / liste.
 - **Görselleştirmeler:** stereo spektrum, spektrogram, tepe / RMS göstergeleri, osiloskop; spektrum biçimi
   çubuk / ince / LED / tepe.
@@ -93,12 +104,14 @@ Kaldırma: Components sayfasında Nova'yı kaldır ve başka bir arayüz modül�
 | Ctrl+F | Ara |
 | Ctrl+Z / Ctrl+Y | Playlist değişikliğini geri al / yinele |
 | F2 | Playlist'i yeniden adlandır |
+| Tab / Shift+Tab | Sonraki / önceki denetim (Space ya da Enter basar; ↑ / ↓ açık listede gezinir) |
+| Alt+↑ / Alt+↓ | Sıra görünümü: seçili parçayı yukarı / aşağı taşı |
 | F11 | TV modu aç / kapat |
 | Esc | Tam pencereye dön |
 
 ### Ayarlar (☰ > Ayarlar)
 
-- **Görünüm:** dil, spektrum, pencere modu, kütüphane görünümü.
+- **Görünüm:** dil, spektrum, dalga biçimli seekbar, pencere modu, kütüphane görünümü.
 - **Temalar:** karta tıklayınca uygulanır; *Tema klasörünü aç…*.
 - **Tasarım:** renkler, stil, köşeler, spektrum, ışıltı, arka plan; *Tema olarak kaydet…*.
 - **Hub:** aç/kapa, mod, konum (alt / üst), stil, boyut, hiza, katman, kapatınca görev çubuğuna küçült.
@@ -180,6 +193,7 @@ ve **Ayarlar > Görünüm > Dil**'den seç.
 | `nova\themes\` | temaların (örnek olarak Ember oluşturulur) |
 | `nova\lang\_template.lang` | çeviri şablonu |
 | `nova\stream\` | yayın dosyaları, yalnızca o seçenek açıksa |
+| `nova\waveforms\` | çalınan parçaların dalga biçimleri, yalnızca dalga biçimli seekbar açıksa (en çok 50 MB) |
 
 ## Derleme
 

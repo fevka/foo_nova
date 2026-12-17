@@ -30,12 +30,16 @@ impl Guid {
     }
 }
 
+mod a11y;
 mod api;
 mod designer;
 mod lang;
 mod lyrics;
 mod hub;
 mod plman;
+mod queue;
+mod sleep;
+mod wave;
 mod npfile;
 mod settings;
 mod app;

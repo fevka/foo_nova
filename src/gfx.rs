@@ -431,6 +431,14 @@ impl Gfx {
             Some(g)
         }
     }
+    /// Closed shape through `pts` for fill_geometry(). It belongs to no device: keep it across frames.
+    pub fn geometry(&self, pts: &[(f32, f32)]) -> Option<Com> {
+        self.path(pts, true)
+    }
+    pub fn fill_geometry(&self, g: &Com, c: Color) {
+        let b = self.brush(c);
+        unsafe { vcall!(self.rt(), 23, (*mut c_void, *mut c_void, *mut c_void) -> (), g.raw(), b, null_mut()) };
+    }
     /// Open line through `pts` in one draw call (oscilloscope).
     pub fn polyline(&self, pts: &[(f32, f32)], c: Color, w: f32) {
         if let Some(g) = self.path(pts, false) {

@@ -122,9 +122,12 @@ Durum: **var**, **kısmi** ya da **yok**.
 | Listeyi sıralama | kısmi | Ana menü > Düzen > Sırala ile. Doğrudan `playlist_sort_by_format` (yuva 30) yok. |
 | Otomatik/akıllı listeler | yok | `autoplaylist_manager::add_client_simple` (autoplaylist.h, yuva 7). C++ istisnası atar, bkz. Risk R4. |
 | Kütüphane görünümü | kısmi | Yalnızca albüm ızgarası. Değişiklik geri çağrısı yok: liste yalnızca görünüme geçince ve öğe sayısı değişince yenilenir. Sanatçı, tür ve klasör görünümleri yok. |
-| Kuyruk (queue) görüntüleme | yok | `/api/playqueue` her zaman `[]` döner. `queue_get_contents` yuva 48. |
+| Kuyruk (queue) görüntüleme | var (masaüstü) | Playlist listesindeki *Sıra* görünümü (`queue.rs`); `queue_get_contents` yuva 48, Rust'ta yazılmış `pfc::list_base_t` (`fb::QList`, 10 yuva). `/api/playqueue` hâlâ `[]` döner. |
 | Kuyruğa ekleme | kısmi | Web ve `!sr` üzerinden var. Masaüstü arayüzünde yok. |
-| Kuyruktan çıkarma/temizleme | yok | `queue_remove_mask` yuva 44 |
+| Kuyruktan çıkarma/temizleme/sıralama | var | `queue_remove_mask` yuva 44. Sıralama API'si yok: boşaltılıp yeniden eklenir (yuva 45/46). |
+| Uyku zamanlayıcısı | var | `sleep.rs`: silahlıyken tek seferlik tek zamanlayıcı (TIMER_SLEEP), son parçada çekirdeğin stop-after-current'ı. |
+| Dalga biçimli seekbar | var (kapalı gelir) | `wave.rs`: SDK ile önceden çözme yapılmaz (input_decoder C++ istisnası atar, R4); tepeler çalarken görselleştirme akışından toplanır, `nova\waveforms\` içinde saklanır. |
+| Erişilebilirlik | kısmi | `a11y.rs`: Tab odağı + WM_GETOBJECT'e 28 yuvalı statik IAccessible (6 sabit çocuk). Tam ağaç için UI Automation gerekir. |
 | Özellikler / etiket düzenleme | yok | foobar bağlam menüsü yok, bu yüzden "Properties" açılamıyor |
 | Bağlam menüsü (sağ tık) | kısmi | Yalnızca 3 öğelik kendi menüsü var: Oynat, Klasörü aç, Kaldır. foobar'ın `contextmenu_manager`'ı hiç kullanılmıyor. |
 | Ana menü | var | Dosya, Düzen, Görünüm, Çalma, Kütüphane, Yardım (`mainmenu_manager`) |

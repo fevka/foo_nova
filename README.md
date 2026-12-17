@@ -17,6 +17,17 @@ repaints only what changed.
   saved to `profile\lyrics` (switch: Settings > Appearance > Download lyrics), seek bar, volume, playback order.
 - **Playlists:** tabs, multi-select (Ctrl / Shift), drag-and-drop from Explorer, Delete, undo / redo,
   rename (F2), search, right-click menu.
+- **Queue:** *Queue* at the top of the playlist list opens the play queue: remove (Delete), reorder (drag or
+  Alt+↑ / Alt+↓), *Clear queue*, double-click to play a queued track now.
+- **Sleep timer:** in the playback order list and the ☰ menu: 15 to 90 minutes, the end of the current track,
+  or after 1 to 5 more tracks; optional fade-out over the last 10 seconds (the volume is put back afterwards).
+  The time left is shown above the order button.
+- **Waveform seek bar** (Settings > Appearance, off by default): the seek bar shows the track's waveform. It
+  is built from the audio as the track plays, so a track shows its whole waveform from the second listen on;
+  saved in `profile\nova\waveforms` (at most 50 MB, oldest removed first).
+- **Accessibility:** Tab / Shift+Tab move a visible focus ring over the top bar, search, list and transport;
+  Space or Enter press the focused button. Screen readers (MSAA) get the transport buttons, the now-playing
+  text and the focused row of the playlist or queue.
 - **Library:** album wall built from the media library (or from all playlists), large grid / small grid / list.
 - **Visualisations:** stereo spectrum, spectrogram, peak / RMS meters, oscilloscope; spectrum style bars /
   thin / LED / peaks.
@@ -92,12 +103,14 @@ Uninstall: remove Nova on the Components page and choose another interface modul
 | Ctrl+F | Search |
 | Ctrl+Z / Ctrl+Y | Undo / redo playlist changes |
 | F2 | Rename playlist |
+| Tab / Shift+Tab | Next / previous control (Space or Enter presses it; ↑ / ↓ walk an open list) |
+| Alt+↑ / Alt+↓ | Queue view: move the selected track up / down |
 | F11 | TV mode on / off |
 | Esc | Back to the full window |
 
 ### Settings (☰ > Settings)
 
-- **Appearance:** language, spectrum, window mode, library layout.
+- **Appearance:** language, spectrum, waveform seek bar, window mode, library layout.
 - **Themes:** click a card to apply; *Open themes folder…*.
 - **Designer:** colours, style, corners, spectrum, glow, background; *Save as theme…*.
 - **Hub:** on/off, mode, position (bottom / top), style, size, alignment, layer, close to the taskbar.
@@ -178,6 +191,7 @@ pick it in **Settings > Appearance > Language**.
 | `nova\themes\` | your themes (Ember is created as an example) |
 | `nova\lang\_template.lang` | translation template |
 | `nova\stream\` | stream files, only when that option is on |
+| `nova\waveforms\` | waveforms of played tracks, only with the waveform seek bar on (at most 50 MB) |
 
 ## Building
 
