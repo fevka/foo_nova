@@ -481,7 +481,7 @@ impl App {
             }
             4 => {
                 // remote, requests and Stream Deck all need the web server, which is off by default
-                let kit_desc = if !on(Key::WebOn) { tr("Off: remote, song requests and Stream Deck do not work until it is on.").to_string() } else if port != 0 { format!("{}http://127.0.0.1:{port}", tr("Listening: ")) } else { tr("Server not running (the port may be taken)").to_string() };
+                let kit_desc = if !on(Key::WebOn) { tr("Off: remote, song requests and Stream Deck do not work until it is on.").to_string() } else if port != 0 { format!("{}http://127.0.0.1:{port}", tr("Listening: ")) } else { tr("Not running: another program holds the port, often the Beefweb plugin. Remove it: Nova has the same API.").to_string() };
                 switch!(Key::WebOn, "Web server", kit_desc);
                 y += 14.0;
                 switch!(Key::Lan, "Allow network access", tr("Phone and tablet remote, protected by a key. Windows Firewall may ask."));
@@ -509,7 +509,7 @@ impl App {
             }
             5 => {
                 // the overlay is served by the web server, which is off by default: offer the switch here too
-                let ov_desc = if !on(Key::WebOn) { tr("Off: OBS shows nothing until the web server is on.").to_string() } else if port != 0 { format!("{}http://127.0.0.1:{port}/overlay", tr("Listening: ")) } else { tr("Server not running (the port may be taken)").to_string() };
+                let ov_desc = if !on(Key::WebOn) { tr("Off: OBS shows nothing until the web server is on.").to_string() } else if port != 0 { format!("{}http://127.0.0.1:{port}/overlay", tr("Listening: ")) } else { tr("Not running: another program holds the port, often the Beefweb plugin. Remove it: Nova has the same API.").to_string() };
                 switch!(Key::WebOn, "Web server", ov_desc);
                 y += 14.0;
                 pics!(x0, "STYLE", Mini::OvStyle, 100.0, pk(Pick::OvStyle, &[(0, "Card"), (1, "Bottom band"), (2, "Minimal"), (3, "Vinyl"), (4, "Glass")]));
@@ -535,7 +535,7 @@ impl App {
                 group!("CONNECTION");
                 let ok = port != 0;
                 g.circle(x0 + 5.0, y + 9.0, 4.5, if ok { Color::hex(0x2BD576) } else { t.faint });
-                let line = if !on(Key::WebOn) { tr("Off: no port is open.").to_string() } else if ok { format!("{}http://127.0.0.1:{port}/api", tr("Listening: ")) } else { tr("Server not running (the port may be taken)").into() };
+                let line = if !on(Key::WebOn) { tr("Off: no port is open.").to_string() } else if ok { format!("{}http://127.0.0.1:{port}/api", tr("Listening: ")) } else { tr("Not running: another program holds the port, often the Beefweb plugin. Remove it: Nova has the same API.").into() };
                 g.text(&line, Rect::new(x0 + 18.0, y, x1, y + 18.0), 12.5, SEMIBOLD, Align::Left, t.text);
                 y += 28.0;
                 if port != 8880 && ok {

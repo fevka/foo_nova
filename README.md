@@ -43,6 +43,19 @@ repaints only what changed.
 
 *Mini player: a small always-on-top window with cover, title, transport and progress. The corner button returns to the full window.*
 
+## Compatibility and conflicts
+
+Nova needs no other component: playback, library, lyrics, visualizers and the whole streamer kit are built in. Do not install plugins that do the same job next to it:
+
+| Plugin | Why not |
+|---|---|
+| **Beefweb** (foo_beefweb) | Uses the same port, 8880. Only one of the two web servers can start; Nova then shows *Not running* in Settings. Nova already serves the Beefweb-compatible API. |
+| **foo_nowplaying2**, other now-playing writers | Nova writes `nowplaying.txt` / `.json` itself; two writers fight over the same files. |
+| **ESLyric, OpenLyrics** | Nova reads lyrics from tags and `.lrc` files. They do no harm but have no panel to show in. |
+| **Columns UI, Default UI layouts** | Only one user interface runs at a time. With Nova selected they are never loaded; uninstall them if you do not switch back. |
+
+The equalizer button opens foobar2000's own Equalizer (`foo_dsp_eq`), which ships with foobar2000.
+
 ## Requirements
 
 - foobar2000 **2.x, 64-bit**. Tested on 2.26.4. The 32-bit version cannot load it.

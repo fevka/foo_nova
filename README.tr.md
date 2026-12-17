@@ -43,6 +43,19 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
 
 *Mini oynatıcı: kapak, başlık, oynatma düğmeleri ve ilerleme çubuğuyla her zaman üstte duran küçük pencere. Köşedeki düğme tam pencereye döndürür.*
 
+## Uyumluluk ve çakışmalar
+
+Nova başka bir bileşene ihtiyaç duymaz: çalma, kütüphane, şarkı sözü, görselleştirme ve yayıncı kitinin tamamı içinde. Aynı işi yapan eklentileri yanına kurma:
+
+| Eklenti | Neden kurulmamalı |
+|---|---|
+| **Beefweb** (foo_beefweb) | Aynı portu (8880) kullanır. İki web sunucusundan yalnızca biri başlar; Nova ayarlarda *Çalışmıyor* gösterir. Nova Beefweb uyumlu API'yi zaten veriyor. |
+| **foo_nowplaying2** ve benzeri | Nova `nowplaying.txt` / `.json` dosyalarını kendisi yazar; iki eklenti aynı dosyalara yazar. |
+| **ESLyric, OpenLyrics** | Nova sözleri etiketlerden ve `.lrc` dosyalarından okur. Zararları yok ama gösterecekleri bir panel de yok. |
+| **Columns UI, Default UI düzenleri** | Aynı anda tek arayüz çalışır. Nova seçiliyken hiç yüklenmezler; geri dönmeyeceksen kaldır. |
+
+Ekolayzır düğmesi foobar2000'in kendi Equalizer penceresini açar (`foo_dsp_eq`); foobar2000 ile birlikte gelir.
+
 ## Gereksinimler
 
 - foobar2000 **2.x, 64-bit**. 2.26.4 ile denendi. 32-bit sürüm Nova'yı yükleyemez.

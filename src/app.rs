@@ -57,6 +57,9 @@ pub enum Hit {
     ModeFull,
     LibMode(u32),
     VisMode(u32),
+    LibBack,
+    AlbumPlay,
+    AlbumTrack(usize),
     Eq,
     Device,
     PopItem(usize),
@@ -255,7 +258,14 @@ pub struct LibView {
     pub visible: Vec<usize>,
     pub scroll: f32,
     pub item_count: usize,
+    /// Album page: the open album, its rows (number, title, length, path) and the grid's scroll to go back to.
+    pub open: Option<usize>,
+    pub rows: Vec<(String, String, String, String)>,
+    pub back_scroll: f32,
 }
+
+pub const ALBUM_HEAD: f32 = 196.0;
+pub const ALBUM_ROW: f32 = 36.0;
 
 #[derive(Default)]
 pub struct Lyrics {
@@ -883,6 +893,7 @@ impl App {
     pub fn content_h(&self) -> f32 {
         match self.view {
             View::Playlist => self.pl.height,
+            View::Library if self.lib.open.is_some() => ALBUM_HEAD + self.lib.rows.len() as f32 * ALBUM_ROW + 16.0,
             View::Library => self.lib_rows() as f32 * self.lib_row_h() + self.lib_geom().2,
             View::Visual => 0.0,
         }
@@ -953,6 +964,51 @@ impl App {
     pub fn lib_rows(&self) -> usize {
         self.lib.visible.len().div_ceil(self.lib_cols())
     }
+    pub fn lib_back_rect(&self) -> Rect {
+        let m = self.main();
+        Rect::xywh(m.l + 16.0, m.t + 10.0, 130.0, 30.0)
+    }
+    pub fn album_cover_rect(&self) -> Rect {
+        let l = self.list();
+        Rect::xywh(l.l + 24.0, l.t + 12.0 - self.lib.scroll, 160.0, 160.0)
+    }
+    pub fn album_play_rect(&self) -> Rect {
+        let c = self.album_cover_rect();
+        Rect::xywh(c.r + 22.0, c.b - 38.0, 104.0, 36.0)
+    }
+    pub fn album_row_rect(&self, i: usize) -> Rect {
+        let l = self.list();
+        Rect::xywh(l.l + 16.0, l.t + ALBUM_HEAD + i as f32 * ALBUM_ROW - self.lib.scroll, l.w() - 40.0, ALBUM_ROW - 2.0)
+    }
+    /// Double-click on an album opens its page: cover, details, Play and the track list.
+    fn open_album(&mut self, ai: usize) {
+        let Some(a) = self.lib.albums.get(ai) else { return };
+        let tf = Script::compile("[%tracknumber%]\t%title%\t[%length%]");
+        let mut s = PfcStr::new();
+        self.lib.rows = a
+            .tracks
+            .iter()
+            .map(|(_, h)| {
+                if let Some(tf) = &tf {
+                    tf.format(h, &mut s);
+                }
+                let f: Vec<&str> = s.as_str().splitn(3, '\t').collect();
+                let get = |i: usize| f.get(i).copied().unwrap_or("").to_string();
+                (get(0), get(1), get(2), fb::track_path(h))
+            })
+            .collect();
+        self.lib.back_scroll = self.lib.scroll;
+        self.lib.open = Some(ai);
+        self.lib.scroll = 0.0;
+        self.invalidate(self.main());
+    }
+    fn close_album(&mut self) {
+        if self.lib.open.take().is_some() {
+            self.lib.scroll = self.lib.back_scroll;
+            self.clamp_scroll();
+            self.invalidate(self.main());
+        }
+    }
     pub fn tile_rect(&self, i: usize) -> Rect {
         let l = self.list();
         let (t, x, g) = self.lib_geom();
@@ -1013,6 +1069,7 @@ impl App {
         self.filter_library();
     }
     fn filter_library(&mut self) {
+        self.lib.open = None; // a new search shows the matching albums
         let n = self.search.to_lowercase();
         self.lib.visible = (0..self.lib.albums.len())
             .filter(|&i| {
@@ -1022,7 +1079,7 @@ impl App {
             .collect();
         self.clamp_scroll();
     }
-    fn play_album(&mut self, i: usize) {
+    fn play_album(&mut self, i: usize, start: usize) {
         let Some(pls) = &self.pls else { return };
         let Some(a) = self.lib.albums.get(i) else { return };
         let handles: Vec<Ptr> = a.tracks.iter().map(|(_, h)| h.clone()).collect();
@@ -1030,7 +1087,7 @@ impl App {
         pls.remove(pl, &Bits::new(BitsKind::All(true)));
         pls.insert(pl, 0, &handles);
         pls.set_active(pl);
-        pls.play(pl, 0);
+        pls.play(pl, start);
         self.pl.dirty = true;
     }
 
@@ -1180,7 +1237,10 @@ impl App {
                 return Hit::VisMode(i);
             }
         }
-        if self.view == View::Library && !self.lib.albums.is_empty() {
+        if self.view == View::Library && self.lib.open.is_some() && self.lib_back_rect().contains(x, y) {
+            return Hit::LibBack;
+        }
+        if self.view == View::Library && self.lib.open.is_none() && !self.lib.albums.is_empty() {
             if let Some(i) = (0..3).find(|&i| self.lib_mode_rect(i).contains(x, y)) {
                 return Hit::LibMode(i);
             }
@@ -1194,6 +1254,14 @@ impl App {
                 View::Playlist => {
                     if let Some(i) = self.line_at(y - l.t + self.pl.scroll) {
                         return Hit::Line(i);
+                    }
+                }
+                View::Library if self.lib.open.is_some() => {
+                    if self.album_play_rect().contains(x, y) {
+                        return Hit::AlbumPlay;
+                    }
+                    if let Some(i) = (0..self.lib.rows.len()).find(|&i| self.album_row_rect(i).contains(x, y)) {
+                        return Hit::AlbumTrack(i);
                     }
                 }
                 View::Library => {
@@ -1322,7 +1390,7 @@ impl App {
     }
     fn invalidate_hit(&self, h: Hit) {
         match h {
-            Hit::Line(_) | Hit::Album(_) | Hit::Scrollbar | Hit::PlTab(_) | Hit::NewPl | Hit::LibSetup => self.invalidate(self.main()),
+            Hit::Line(_) | Hit::Album(_) | Hit::Scrollbar | Hit::PlTab(_) | Hit::NewPl | Hit::LibSetup | Hit::LibBack | Hit::AlbumPlay | Hit::AlbumTrack(_) => self.invalidate(self.main()),
             Hit::None | Hit::Cover => {}
             Hit::Seek | Hit::Volume | Hit::Spectrum => self.invalidate(self.bottom()),
             Hit::PopItem(_) => {
@@ -1465,8 +1533,19 @@ impl App {
             Hit::Album(vi) => {
                 if dbl {
                     if let Some(&ai) = self.lib.visible.get(vi) {
-                        self.play_album(ai);
+                        self.open_album(ai);
                     }
+                }
+            }
+            Hit::LibBack => self.close_album(),
+            Hit::AlbumPlay => {
+                if let Some(ai) = self.lib.open {
+                    self.play_album(ai, 0);
+                }
+            }
+            Hit::AlbumTrack(i) => {
+                if let (true, Some(ai)) = (dbl, self.lib.open) {
+                    self.play_album(ai, i);
                 }
             }
             Hit::LibSetup => fb::library_preferences(),
@@ -1662,6 +1741,7 @@ impl App {
         let shift = unsafe { GetKeyState(VK_SHIFT) } < 0;
         match vk {
             VK_ESCAPE if self.pop.is_some() => self.close_pop(),
+            VK_ESCAPE | 0x08 if self.view == View::Library && self.lib.open.is_some() => self.close_album(), // Esc / Backspace
             VK_ESCAPE if self.mode != Mode::Full => self.set_mode(Mode::Full),
             VK_F11 => self.set_mode(if self.mode == Mode::Tv { Mode::Full } else { Mode::Tv }),
             0x71 if self.mode == Mode::Full && self.view == View::Playlist => self.pl_start_rename(self.pl.playlist), // F2

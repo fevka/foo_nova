@@ -325,7 +325,7 @@ pub static TR: &[(&str, &str)] = &[
     ("Nova speaks Beefweb's API at the same address. Your Stream Deck plugins (Foobar2000 Control, Foobar2000 Knobs) connect straight to Nova without another component.", "Nova, Beefweb'in API'sini aynı adreste konuşur. Stream Deck eklentilerin (Foobar2000 Control, Foobar2000 Knobs) ayrı bir bileşen kurmadan doğrudan Nova'ya bağlanır."),
     ("CONNECTION", "BAĞLANTI"),
     ("Listening: ", "Dinleniyor: "),
-    ("Server not running (the port may be taken)", "Sunucu çalışmıyor (port dolu olabilir)"),
+    ("Not running: another program holds the port, often the Beefweb plugin. Remove it: Nova has the same API.", "Çalışmıyor: port başka bir programda, çoğu zaman Beefweb eklentisinde. Onu kaldır: Nova aynı API'yi veriyor."),
     ("Note: 8880 was taken. Point FOOBAR_BASE in the plugins to this port, or close the program using 8880.", "Not: 8880 doluydu. Eklentilerdeki FOOBAR_BASE adresini bu porta çevir ya da 8880'i kullanan programı kapat."),
     ("Network address: ", "Ağdaki adres: "),
     (" (key required)", " (anahtar gerekir)"),

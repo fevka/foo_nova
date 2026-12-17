@@ -638,6 +638,10 @@ impl App {
     }
 
     fn library(&mut self, dirty: Rect) {
+        if let Some(ai) = self.lib.open {
+            self.album_page(ai);
+            return;
+        }
         let t = self.theme();
         let m = self.main();
         let l = self.list();
@@ -718,6 +722,62 @@ impl App {
                 self.g.text(&title, Rect::new(r.l, c.b + 6.0, r.r, c.b + 26.0), if big { 13.5 } else { 12.5 }, SEMIBOLD, Align::Left, t.text);
                 self.g.text(&sub, Rect::new(r.l, c.b + 24.0, r.r, c.b + 42.0), if big { 12.0 } else { 11.0 }, NORMAL, Align::Left, t.dim);
             }
+        }
+        self.g.unclip();
+        self.scrollbar_view();
+    }
+
+    /// The album page: back button, cover, details, Play, then the tracks (double-click plays from that track).
+    fn album_page(&mut self, ai: usize) {
+        let t = self.theme();
+        let a = self.accent;
+        let l = self.list();
+        let Some(al) = self.lib.albums.get(ai) else { return };
+        let (title, artist, year, path, n) = (al.title.clone(), al.artist.clone(), al.year.clone(), al.path.clone(), al.tracks.len());
+        let b = self.lib_back_rect();
+        if self.hover == Hit::LibBack {
+            self.g.round(b, 6.0, t.panel);
+        }
+        let c = if self.hover == Hit::LibBack { t.text } else { t.dim };
+        self.g.line(b.l + 17.0, b.cy(), b.l + 22.0, b.cy() - 5.0, c, 1.6);
+        self.g.line(b.l + 17.0, b.cy(), b.l + 22.0, b.cy() + 5.0, c, 1.6);
+        self.g.text(tr("Library"), Rect::new(b.l + 32.0, b.t, b.r, b.b), 13.5, SEMIBOLD, Align::Left, c);
+        self.g.clip(l);
+        let cr = self.album_cover_rect();
+        let key = std::path::Path::new(&path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        let px = self.cover_px(cr.w());
+        match self.cover(&key, &path, px) {
+            Some(bm) => self.g.image(&bm, cr, 1.0, None),
+            None => self.placeholder(cr, &title),
+        }
+        let x = cr.r + 22.0;
+        self.g.text(&title, Rect::new(x, cr.t + 10.0, l.r - 24.0, cr.t + 44.0), 22.0, BOLD, Align::Left, t.text);
+        let count = tr("{n} tracks").replace("{n}", &n.to_string());
+        let meta = [artist.as_str(), year.as_str(), count.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" · ");
+        self.g.text(&meta, Rect::new(x, cr.t + 46.0, l.r - 24.0, cr.t + 70.0), 13.5, NORMAL, Align::Left, t.dim);
+        let pr = self.album_play_rect();
+        self.g.round(pr, 8.0, if self.hover == Hit::AlbumPlay { a.mix(t.text, 0.15) } else { a });
+        let ink = Color::hex(0x0B0C10);
+        self.g.icon(Icon::Play, Rect::xywh(pr.l + 18.0, pr.cy() - 7.0, 15.0, 14.0), ink);
+        self.g.text(tr("Play"), Rect::new(pr.l + 40.0, pr.t, pr.r - 10.0, pr.b), 13.5, SEMIBOLD, Align::Left, ink);
+        for i in 0..self.lib.rows.len() {
+            let r = self.album_row_rect(i);
+            if r.b < l.t || r.t > l.b {
+                continue;
+            }
+            let (num, name, len, p) = self.lib.rows[i].clone();
+            let now = self.playing && p == self.np.path;
+            if self.hover == Hit::AlbumTrack(i) {
+                self.g.round(r, 6.0, t.panel);
+            }
+            let ink = if now { a } else { t.text };
+            if now {
+                self.g.icon(Icon::Play, Rect::xywh(r.l + 22.0, r.cy() - 5.0, 10.0, 10.0), a);
+            } else {
+                self.g.text(&num, Rect::new(r.l + 4.0, r.t, r.l + 34.0, r.b), 12.0, NORMAL, Align::Right, t.faint);
+            }
+            self.g.text(&name, Rect::new(r.l + 48.0, r.t, r.r - 80.0, r.b), 13.5, if now { SEMIBOLD } else { NORMAL }, Align::Left, ink);
+            self.g.text(&len, Rect::new(r.r - 80.0, r.t, r.r - 8.0, r.b), 12.5, NORMAL, Align::Right, t.dim);
         }
         self.g.unclip();
         self.scrollbar_view();
