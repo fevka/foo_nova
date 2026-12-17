@@ -336,6 +336,30 @@ impl App {
         }
         self.g.circle(r.cx(), r.cy(), 8.0, t.text);
         self.g.circle(r.cx() + 3.5, r.cy() - 2.5, 6.5, if self.hover == Hit::Theme { t.bg.mix(t.text, 0.05) } else { t.bg });
+        // window buttons
+        let zoomed = unsafe { crate::win::IsZoomed(self.hwnd) } != 0;
+        for h in [Hit::WinMin, Hit::WinMax, Hit::WinClose] {
+            let r = self.btn(h);
+            let hot = self.hover == h;
+            if hot {
+                self.g.round(r, 8.0, if h == Hit::WinClose { Color::hex(0xE81123) } else { t.panel });
+            }
+            let c = if hot && h == Hit::WinClose { Color::hex(0xFFFFFF) } else { t.dim };
+            let (x, y) = (r.cx(), r.cy());
+            match h {
+                Hit::WinMin => self.g.line(x - 5.5, y, x + 5.5, y, c, 1.2),
+                Hit::WinMax if zoomed => {
+                    self.g.round_stroke(Rect::new(x - 5.0, y - 3.0, x + 3.0, y + 5.0), 1.5, c, 1.2);
+                    self.g.line(x - 3.0, y - 5.0, x + 5.0, y - 5.0, c, 1.2);
+                    self.g.line(x + 5.0, y - 5.0, x + 5.0, y + 3.0, c, 1.2);
+                }
+                Hit::WinMax => self.g.round_stroke(Rect::new(x - 5.0, y - 5.0, x + 5.0, y + 5.0), 1.5, c, 1.2),
+                _ => {
+                    self.g.line(x - 5.0, y - 5.0, x + 5.0, y + 5.0, c, 1.2);
+                    self.g.line(x + 5.0, y - 5.0, x - 5.0, y + 5.0, c, 1.2);
+                }
+            }
+        }
     }
 
     fn side_panel(&mut self, dirty: Rect) {

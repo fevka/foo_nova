@@ -170,6 +170,40 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             m.min_track = POINT { x: (w * s) as i32, y: (hh * s) as i32 };
             0
         }
+        WM_NCCALCSIZE if wp != 0 && GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_CAPTION != 0 => {
+            // no Windows caption: keep the side and bottom resize frame, give the top to the client area
+            let r = lp as *mut RECT; // NCCALCSIZE_PARAMS starts with the proposed window rect
+            let top = (*r).top;
+            let res = DefWindowProcW(h, msg, wp, lp);
+            if res != 0 {
+                return res;
+            }
+            (*r).top = top;
+            if IsZoomed(h) != 0 {
+                // a maximised window hangs its frame off screen; keep the top bar on screen
+                let dpi = GetDpiForWindow(h).max(96);
+                (*r).top += GetSystemMetricsForDpi(33 /*SM_CYFRAME*/, dpi) + GetSystemMetricsForDpi(92 /*SM_CXPADDEDBORDER*/, dpi);
+            }
+            0
+        }
+        WM_NCHITTEST if with_app(|a| a.mode) == Some(Mode::Full) => {
+            let res = DefWindowProcW(h, msg, wp, lp);
+            if res != HTCLIENT {
+                return res;
+            }
+            let mut p = POINT { x: lparam_xy(lp).0, y: lparam_xy(lp).1 };
+            ScreenToClient(h, &mut p);
+            let dpi = GetDpiForWindow(h).max(96);
+            if IsZoomed(h) == 0 && p.y < GetSystemMetricsForDpi(33, dpi) + GetSystemMetricsForDpi(92, dpi) {
+                return HTTOP; // the top resize edge the caption used to give
+            }
+            let s = scale();
+            let (x, y) = (p.x as f32 / s, p.y as f32 / s);
+            if y < crate::app::TOP && with_app(|a| a.hit(x, y)) == Some(Hit::None) {
+                return HTCAPTION; // empty top bar: drag, double-click to maximise, right-click for the system menu
+            }
+            HTCLIENT
+        }
         WM_NCHITTEST => {
             // the mini player has no title bar: drag it by any empty spot
             if with_app(|a| a.mode) == Some(Mode::Mini) {
@@ -689,6 +723,7 @@ unsafe extern "system" fn ui_init(_: *mut Service, hook: usize) -> HWND {
         x, y, w, hh, std::ptr::null_mut(), std::ptr::null_mut(), inst, std::ptr::null_mut(),
     );
     WND.store(h, Ordering::Release);
+    SetWindowPos(h, std::ptr::null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED); // apply WM_NCCALCSIZE
     if let Some(mut g) = Gfx::new() {
         g.dpi = GetDpiForWindow(h).max(96) as f32;
         let mut app = App::new(h, g);

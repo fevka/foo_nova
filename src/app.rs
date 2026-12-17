@@ -10,6 +10,8 @@ use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender};
 
 pub const TOP: f32 = 56.0;
+/// Width of the minimise / maximise / close group at the right of the top bar.
+pub const CAPTION_W: f32 = 128.0;
 pub const BOTTOM: f32 = 96.0;
 pub const HEADER_H: f32 = 76.0;
 pub const ROW_H: f32 = 30.0;
@@ -35,6 +37,9 @@ pub enum Hit {
     PlTab(usize),
     NewPl,
     Theme,
+    WinMin,
+    WinMax,
+    WinClose,
     Prev,
     Play,
     Next,
@@ -504,7 +509,11 @@ impl App {
             Hit::Mute => Rect::xywh(self.w - 196.0, cy - 14.0, 28.0, 28.0),
             Hit::Volume => Rect::new(self.w - 164.0, cy - 10.0, self.w - 28.0, cy + 10.0),
             Hit::Menu => Rect::xywh(14.0, 12.0, 34.0, 34.0),
-            Hit::Theme => Rect::xywh(self.w - 50.0, 12.0, 34.0, 34.0),
+            Hit::Theme => Rect::xywh(self.w - 50.0 - CAPTION_W, 12.0, 34.0, 34.0),
+            // window buttons: the Windows title bar is folded into the top bar
+            Hit::WinMin => Rect::xywh(self.w - CAPTION_W + 4.0, 11.0, 36.0, 36.0),
+            Hit::WinMax => Rect::xywh(self.w - CAPTION_W + 44.0, 11.0, 36.0, 36.0),
+            Hit::WinClose => Rect::xywh(self.w - CAPTION_W + 84.0, 11.0, 36.0, 36.0),
             Hit::ViewTab(View::Playlist) => Rect::xywh(62.0, 13.0, 124.0, 32.0),
             Hit::ViewTab(View::Library) => Rect::xywh(190.0, 13.0, 110.0, 32.0),
             Hit::ViewTab(View::Visual) => Rect::xywh(304.0, 13.0, 100.0, 32.0),
@@ -526,7 +535,7 @@ impl App {
         Rect::new(20.0, self.h - BOTTOM + 16.0, self.side_w() - 20.0, self.h - 16.0)
     }
     pub fn search_rect(&self) -> Rect {
-        Rect::new((self.w - 330.0).max(320.0), 12.0, self.w - 62.0, 46.0)
+        Rect::new((self.w - 330.0 - CAPTION_W).max(420.0), 12.0, self.w - 62.0 - CAPTION_W, 46.0)
     }
 
     // ---------- invalidation ----------
@@ -1102,7 +1111,7 @@ impl App {
             }
             return Hit::None;
         }
-        for h in [Hit::Menu, Hit::Theme, Hit::ViewTab(View::Playlist), Hit::ViewTab(View::Library), Hit::ViewTab(View::Visual), Hit::Prev, Hit::Play, Hit::Next, Hit::Stop, Hit::Order, Hit::Mute] {
+        for h in [Hit::Menu, Hit::Theme, Hit::WinMin, Hit::WinMax, Hit::WinClose, Hit::ViewTab(View::Playlist), Hit::ViewTab(View::Library), Hit::ViewTab(View::Visual), Hit::Prev, Hit::Play, Hit::Next, Hit::Stop, Hit::Order, Hit::Mute] {
             if self.btn(h).contains(x, y) {
                 return h;
             }
@@ -1253,6 +1262,15 @@ impl App {
                 return Some(Popup::ThemeMenu(r.r as i32, r.b as i32));
             }
             Hit::ModeFull => self.set_mode(Mode::Full),
+            Hit::WinMin => unsafe {
+                ShowWindow(self.hwnd, SW_MINIMIZE);
+            },
+            Hit::WinMax => unsafe {
+                ShowWindow(self.hwnd, if IsZoomed(self.hwnd) != 0 { SW_RESTORE } else { SW_MAXIMIZE });
+            },
+            Hit::WinClose => unsafe {
+                PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
+            },
             Hit::ViewTab(v) => self.set_view(v),
             Hit::LibMode(i) => {
                 self.lib_mode = i;

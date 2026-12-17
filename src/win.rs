@@ -106,6 +106,7 @@ extern "system" {
     pub fn ReleaseCapture() -> BOOL;
     pub fn TrackMouseEvent(t: *mut TRACKMOUSEEVENT) -> BOOL;
     pub fn GetDpiForWindow(h: HWND) -> u32;
+    pub fn GetSystemMetricsForDpi(i: i32, dpi: u32) -> i32;
     pub fn SetWindowPos(h: HWND, after: HWND, x: i32, y: i32, w: i32, cy: i32, flags: u32) -> BOOL;
     pub fn MoveWindow(h: HWND, x: i32, y: i32, w: i32, cy: i32, repaint: BOOL) -> BOOL;
     pub fn CreatePopupMenu() -> *mut c_void;
@@ -273,6 +274,12 @@ pub struct MONITORINFO {
 pub const WM_DROPFILES: u32 = 0x0233;
 pub const WM_NCHITTEST: u32 = 0x0084;
 pub const HTCAPTION: LRESULT = 2;
+pub const HTCLIENT: LRESULT = 1;
+pub const HTTOP: LRESULT = 12;
+pub const WM_NCCALCSIZE: u32 = 0x0083;
+pub const WS_CAPTION: u32 = 0x00C0_0000;
+pub const SWP_NOSIZE: u32 = 0x0001;
+pub const SWP_NOMOVE: u32 = 0x0002;
 pub const GWL_STYLE: i32 = -16;
 pub const WS_POPUP: u32 = 0x8000_0000;
 pub const WS_THICKFRAME: u32 = 0x0004_0000;
