@@ -49,6 +49,7 @@ pub struct Vis {
     hold: [f32; 2],
     hold_age: [u32; 2],
     gram: Vec<u8>, // GRAM_W x BANDS BGRA, newest column on the right
+    gram_bmp: Option<(u32, crate::gfx::Com)>, // device bitmap of `gram` and the Gfx generation it belongs to
     scope: [Vec<f32>; 2],
     // Nova mode: past spectra drifting outward, beat sparks, slow spin
     rings: std::collections::VecDeque<[f32; BANDS]>,
@@ -71,6 +72,7 @@ impl Default for Vis {
             hold: [0.0; 2],
             hold_age: [0; 2],
             gram: vec![0; GRAM_W * BANDS * 4],
+            gram_bmp: None,
             scope: [vec![0.0; SCOPE_N], vec![0.0; SCOPE_N]],
             rings: Default::default(),
             sparks: Vec::new(),
@@ -167,10 +169,10 @@ fn heat(v: f32, bg: Color, acc: Color) -> [u8; 4] {
 }
 
 impl App {
-    /// One segment of the mode switch; the four sit side by side in one frame.
+    /// One segment of the mode switch; they sit side by side in one frame.
     pub fn vis_chip(&self, i: u32) -> Rect {
         let m = self.main();
-        Rect::xywh(m.r - 24.0 - (MODES.len() as u32 - i) as f32 * 100.0, m.t + 13.0, 100.0, 26.0)
+        Rect::xywh(m.r - 24.0 - (MODES.len() as u32 - i) as f32 * 84.0, m.t + 13.0, 84.0, 26.0)
     }
 
     pub fn update_visual(&mut self) {
@@ -251,7 +253,7 @@ impl App {
                 }
             }
         }
-        self.invalidate(self.main());
+        self.invalidate(self.list()); // the title and mode chips above it do not change per frame
     }
 
     pub fn visual(&mut self, dirty: Rect) {
@@ -259,8 +261,12 @@ impl App {
         let a = self.accent;
         let m = self.main();
         if dirty.intersects(&Rect::new(m.l, m.t, m.r, m.t + 48.0)) {
-            self.g.text(tr("Visualizer"), Rect::new(m.l + 24.0, m.t + 8.0, m.l + 240.0, m.t + 44.0), 18.0, crate::draw::BOLD, Align::Left, t.text);
             let (f, l) = (self.vis_chip(0), self.vis_chip(MODES.len() as u32 - 1));
+            let title_r = (m.l + 240.0).min(f.l - 14.0);
+            if title_r - (m.l + 24.0) >= 60.0 {
+                // narrow panel: the title gives way to the chips
+                self.g.text(tr("Visualizer"), Rect::new(m.l + 24.0, m.t + 8.0, title_r, m.t + 44.0), 18.0, crate::draw::BOLD, Align::Left, t.text);
+            }
             self.g.round(Rect::new(f.l - 3.0, f.t - 3.0, l.r + 3.0, l.b + 3.0), 7.0, t.panel);
             for i in 0..MODES.len() as u32 {
                 let r = self.vis_chip(i);
@@ -300,8 +306,14 @@ impl App {
                 self.g.text("R", Rect::xywh(r.l, r.b - 18.0, 20.0, 18.0), 11.0, crate::draw::SEMIBOLD, Align::Left, t.faint);
             }
             1 => {
-                if let Some(bmp) = self.g.bitmap(GRAM_W as u32, BANDS as u32, &v.gram) {
-                    self.g.image(&bmp, r, 1.0, None);
+                // one bitmap for the life of the device, refilled each frame instead of created and released
+                let (g, vis) = (&self.g, &mut self.vis);
+                let gen = g.generation();
+                if !vis.gram_bmp.as_ref().is_some_and(|(n, b)| *n == gen && g.bitmap_update(b, GRAM_W as u32, &vis.gram)) {
+                    vis.gram_bmp = g.bitmap(GRAM_W as u32, BANDS as u32, &vis.gram).map(|b| (gen, b));
+                }
+                if let Some((_, bmp)) = &vis.gram_bmp {
+                    g.image(bmp, r, 1.0, None);
                 }
                 self.g.round_stroke(r, 6.0, t.line, 1.0);
             }
@@ -329,7 +341,12 @@ impl App {
                 }
                 self.g.text(tr("dB · bar: RMS · line: peak · marker: peak hold"), Rect::new(x0, ty + 26.0, x0 + w, ty + 44.0), 11.5, crate::draw::NORMAL, Align::Left, t.faint);
             }
-            4 => self.nova_vis(r),
+            4 => {
+                // rings and sparks fly past `r`: keep them inside the area each frame repaints
+                self.g.clip(self.list());
+                self.nova_vis(r);
+                self.g.unclip();
+            }
             _ => {
                 let half = r.h() / 2.0;
                 for c in 0..2 {
@@ -339,10 +356,8 @@ impl App {
                     // auto gain: quiet passages still fill the lane; never more than 4x
                     let amp = half * 0.45 / s.iter().fold(0.25f32, |m, x| m.max(x.abs())).min(1.0);
                     let dx = r.w() / (SCOPE_N - 1) as f32;
-                    for k in 1..SCOPE_N {
-                        let (y0, y1) = (cy - s[k - 1].clamp(-1.0, 1.0) * amp, cy - s[k].clamp(-1.0, 1.0) * amp);
-                        self.g.line(r.l + (k - 1) as f32 * dx, y0, r.l + k as f32 * dx, y1, a, 1.6);
-                    }
+                    let pts: [(f32, f32); SCOPE_N] = std::array::from_fn(|k| (r.l + k as f32 * dx, cy - s[k].clamp(-1.0, 1.0) * amp));
+                    self.g.polyline(&pts, a, 1.6);
                     self.g.text(if c == 0 { "L" } else { "R" }, Rect::xywh(r.l, cy - half / 2.0, 20.0, 18.0), 11.0, crate::draw::SEMIBOLD, Align::Left, t.faint);
                 }
             }

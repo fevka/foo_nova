@@ -15,7 +15,10 @@ const H: f32 = 620.0;
 const SIDE: f32 = 210.0;
 const SEMIBOLD: u32 = 600;
 const BOLD: u32 = 700;
-const WM_SET_REPAINT: u32 = 0x8000 + 22;
+const T_REPAINT: usize = 1;
+const T_UNHOT: usize = 2;
+const T_CLOSE: usize = 3;
+const RETRY_MS: u32 = 15;
 
 static REGISTERED: AtomicBool = AtomicBool::new(false);
 static CLASS: [u16; 13] = wide("NovaSettings");
@@ -87,6 +90,8 @@ pub struct Settings {
     items: Vec<(Rect, Act)>,
     themes: Vec<(String, Theme)>,
     langs: Vec<(String, String)>,
+    /// LAN address for the Stream Deck page: finding it opens a socket, so it is looked up once per visit.
+    lan_ip: Option<Option<std::net::IpAddr>>,
 }
 
 impl Drop for Settings {
@@ -140,9 +145,12 @@ impl Settings {
         let x = (cx - w / 2).clamp(wa.left, (wa.right - w).max(wa.left));
         let y = (cy - h / 2).clamp(wa.top, (wa.bottom - h).max(wa.top));
         SetWindowPos(hwnd, null_mut(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
-        let mut g = Gfx::new()?;
+        let Some(mut g) = Gfx::new() else {
+            DestroyWindow(hwnd);
+            return None;
+        };
         g.dpi = GetDpiForWindow(hwnd).max(96) as f32;
-        Some(Settings { hwnd, g, section: 0, hot: None, items: Vec::new(), themes: crate::theme::all(), langs: crate::lang::choices() })
+        Some(Settings { hwnd, g, section: 0, hot: None, items: Vec::new(), themes: crate::theme::all(), langs: crate::lang::choices(), lan_ip: None })
     }
 }
 
@@ -250,9 +258,9 @@ impl App {
         let lang = self.lang.clone();
         let image = self.theme_image.clone();
         let port = crate::web::port();
-        let lan_ip = crate::web::lan_ip();
         let corners = self.theme.corners;
         let Some(st) = self.settings.as_mut() else { return };
+        let lan_ip = if st.section == 6 && on(Key::Lan) { *st.lan_ip.get_or_insert_with(crate::web::lan_ip) } else { None };
         st.g.corners = corners;
         if !st.g.begin(st.hwnd) {
             return;
@@ -301,14 +309,30 @@ impl App {
                 y += 22.0;
             }};
         }
-        // left side of a row: name and an optional one-line description
+        // row height for a description: none, one line, or two when it is too long for one
+        // (only texts over 80 characters can be, so the usual ones are not measured)
+        macro_rules! desc_h {
+            ($d:expr) => {{
+                let d: &str = $d;
+                if d.is_empty() {
+                    44.0
+                } else if d.chars().count() > 80 && g.measure(d, 11.5, 400, 4000.0, false).0 > x1 - 64.0 - x0 {
+                    70.0
+                } else {
+                    54.0
+                }
+            }};
+        }
+        // left side of a row: name and an optional description
         macro_rules! label {
             ($label:expr, $desc:expr) => {{
                 let d: &str = &$desc;
-                rh = if d.is_empty() { 44.0 } else { 54.0 };
+                rh = desc_h!(d);
                 let ty = if d.is_empty() { y + 12.0 } else { y + 8.0 };
                 g.text(tr($label), Rect::new(x0, ty, x1 - 250.0, ty + 20.0), 13.5, SEMIBOLD, Align::Left, t.text);
-                if !d.is_empty() {
+                if rh > 60.0 {
+                    g.para(d, Rect::new(x0, y + 29.0, x1 - 64.0, y + 62.0), 11.5, 400, Align::Left, t.dim);
+                } else if !d.is_empty() {
                     g.text(d, Rect::new(x0, y + 29.0, x1 - 64.0, y + 46.0), 11.5, 400, Align::Left, t.dim);
                 }
             }};
@@ -325,7 +349,7 @@ impl App {
             ($key:expr, $label:expr, $desc:expr) => {{
                 let d: String = ($desc).to_string();
                 let act = Act::Toggle($key);
-                rh = if d.is_empty() { 44.0 } else { 54.0 };
+                rh = desc_h!(&d);
                 if hot.as_ref() == Some(&act) {
                     g.round(Rect::new(x0 - 10.0, y + 2.0, x1 + 10.0, y + rh - 2.0), 8.0, t.text.alpha(0.04));
                 }
@@ -466,7 +490,11 @@ impl App {
                 pics!(col2, "GLOW", Mini::Glow, 62.0, pk(Pick::DGlow, &[(0, "Off"), (30, "Soft"), (60, "Medium"), (100, "Strong")]));
                 y += 104.0;
                 let pic = match &image {
-                    Some(p) => p.rsplit(['\\', '/']).next().unwrap_or("").to_string(),
+                    Some(p) => {
+                        // a long file name would stretch the chip over the row label
+                        let name = p.rsplit(['\\', '/']).next().unwrap_or("");
+                        if name.chars().count() > 19 { name.chars().take(18).chain(Some('…')).collect() } else { name.to_string() }
+                    }
                     None => tr("Picture…").to_string(),
                 };
                 seg_row!("Background", Pick::DBg, [(0, tr("Colour")), (1, tr("Blurred cover")), (2, pic)]);
@@ -545,13 +573,15 @@ impl App {
                 let ok = port != 0;
                 g.circle(x0 + 5.0, y + 9.0, 4.5, if ok { Color::hex(0x2BD576) } else { t.faint });
                 let line = if !on(Key::WebOn) { tr("Off: no port is open.").to_string() } else if ok { format!("{}http://127.0.0.1:{port}/api", tr("Listening: ")) } else { tr("Not running: another program holds the port, often the Beefweb plugin. Remove it: Nova has the same API.").into() };
-                g.text(&line, Rect::new(x0 + 18.0, y, x1, y + 18.0), 12.5, SEMIBOLD, Align::Left, t.text);
-                y += 28.0;
+                // the "Not running" text needs two lines
+                let lh = g.measure(&line, 12.5, SEMIBOLD, x1 - x0 - 18.0, true).1.max(18.0);
+                g.para(&line, Rect::new(x0 + 18.0, y, x1, y + lh), 12.5, SEMIBOLD, Align::Left, t.text);
+                y += lh + 10.0;
                 if port != 8880 && ok {
                     g.para(tr("Note: 8880 was taken. Point FOOBAR_BASE in the plugins to this port, or close the program using 8880."), Rect::new(x0, y, x1, y + 36.0), 11.5, 400, Align::Left, Color::hex(0xE5A13B));
                     y += 40.0;
                 }
-                if let Some(ip) = lan_ip.filter(|_| on(Key::Lan)) {
+                if let Some(ip) = lan_ip {
                     g.text(&format!("{}http://{ip}:{port}/api{}", tr("Network address: "), tr(" (key required)")), Rect::new(x0 + 18.0, y, x1, y + 18.0), 12.0, 400, Align::Left, t.dim);
                     y += 26.0;
                 }
@@ -648,6 +678,7 @@ impl App {
             Act::Section(i) => {
                 if let Some(st) = self.settings.as_mut() {
                     st.section = i;
+                    st.lan_ip = None;
                     st.themes = crate::theme::all(); // user files may have changed
                     st.langs = crate::lang::choices();
                 }
@@ -676,7 +707,10 @@ impl App {
                 Key::Hub => self.hub_set(!self.hub_on),
                 Key::HubPop => self.hub_pop = !self.hub_pop,
                 Key::HubCloseMin => self.close_min = !self.close_min,
-                Key::HubFullscreen => self.hub_fullscreen_hide = !self.hub_fullscreen_hide,
+                Key::HubFullscreen => {
+                    self.hub_fullscreen_hide = !self.hub_fullscreen_hide;
+                    self.hub_foreground(); // off: a hub hidden behind a full-screen window comes back now
+                }
                 Key::Lan => {
                     self.web_lan = !self.web_lan;
                     crate::web::set_lan(self.web_lan);
@@ -916,11 +950,13 @@ fn mini(g: &mut Gfx, kind: Mini, v: u32, r: Rect, t: &Theme, a: Color) {
             g.circle(i.cx(), i.cy() + 1.0, 6.0, a);
         }
         Mini::Corners => {
-            let k = v as f32 / 100.0 / g.corners.max(0.01); // undo the window's own multiplier: show the option's
+            // drawn with the option's own corner factor, not the window's (which is 0 for "Sharp")
+            let own = std::mem::replace(&mut g.corners, v as f32 / 100.0);
             let p = Rect::new(i.l + 2.0, i.t, i.r - 2.0, i.b);
-            g.round(p, 8.0 * k, card);
-            g.round_stroke(p, 8.0 * k, ink, 1.0);
-            g.round(Rect::new(p.l + 8.0, p.b - 14.0, p.l + 38.0, p.b - 5.0), 4.5 * k, a);
+            g.round(p, 8.0, card);
+            g.round_stroke(p, 8.0, ink, 1.0);
+            g.round(Rect::new(p.l + 8.0, p.b - 14.0, p.l + 38.0, p.b - 5.0), 4.5, a);
+            g.corners = own;
         }
         Mini::Bars => {
             const H: [f32; 7] = [0.45, 0.8, 1.0, 0.7, 0.55, 0.85, 0.4];
@@ -1034,8 +1070,29 @@ unsafe extern "system" fn settings_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
     let s = || GetDpiForWindow(h).max(96) as f32 / 96.0;
     match msg {
         WM_CLOSE => {
+            // dropping the Settings destroys the window; destroying it here while the app is busy
+            // would leave the app holding a dead HWND, so close a moment later instead
             if with_app(|a| a.settings = None).is_none() {
-                DestroyWindow(h);
+                SetTimer(h, T_CLOSE, RETRY_MS, std::ptr::null());
+            }
+            0
+        }
+        // one-shot retries for work that found the app busy; a posted message would spin the nested loop
+        WM_TIMER => {
+            KillTimer(h, wp);
+            match wp {
+                T_REPAINT => {
+                    InvalidateRect(h, std::ptr::null(), 0);
+                }
+                T_UNHOT => {
+                    if with_app(|a| a.settings_move(-1.0, -1.0)).is_none() {
+                        SetTimer(h, T_UNHOT, RETRY_MS, std::ptr::null());
+                    }
+                }
+                T_CLOSE => {
+                    PostMessageW(h, WM_CLOSE, 0, 0);
+                }
+                _ => {}
             }
             0
         }
@@ -1046,12 +1103,8 @@ unsafe extern "system" fn settings_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
             let done = with_app(|a| a.settings_paint());
             EndPaint(h, &ps);
             if done.is_none() {
-                PostMessageW(h, WM_SET_REPAINT, 0, 0);
+                SetTimer(h, T_REPAINT, RETRY_MS, std::ptr::null());
             }
-            0
-        }
-        WM_SET_REPAINT => {
-            InvalidateRect(h, std::ptr::null(), 0);
             0
         }
         WM_SIZE => {
@@ -1076,13 +1129,16 @@ unsafe extern "system" fn settings_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
         }
         WM_MOUSEMOVE => {
             let (x, y) = xy(lp, s());
+            KillTimer(h, T_UNHOT); // the mouse is back: a pending leave is stale
             with_app(|a| a.settings_move(x, y));
             let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
             TrackMouseEvent(&mut t);
             0
         }
         WM_MOUSELEAVE => {
-            with_app(|a| a.settings_move(-1.0, -1.0));
+            if with_app(|a| a.settings_move(-1.0, -1.0)).is_none() {
+                SetTimer(h, T_UNHOT, RETRY_MS, std::ptr::null()); // or the last row would stay highlighted
+            }
             0
         }
         WM_SETCURSOR => {

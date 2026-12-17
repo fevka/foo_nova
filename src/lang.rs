@@ -387,6 +387,14 @@ pub static TR: &[(&str, &str)] = &[
     ("Now playing", "Şimdi çalıyor"),
     ("Queue", "Sıra"),
     ("No results", "Sonuç yok"),
+    ("Light", "Açık"),
+    ("Midnight", "Gece yarısı"),
+    ("Neon", "Neon"),
+    ("Hologram", "Hologram"),
+    ("Aurora", "Aurora"),
+    ("AMOLED", "AMOLED"),
+    ("Nova theme (*.ini)", "Nova teması (*.ini)"),
+    ("My theme", "Temam"),
 ];
 
 #[cfg(test)]
