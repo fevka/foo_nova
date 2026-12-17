@@ -13,7 +13,8 @@ repaints only what changed.
 ## Features
 
 - **Now playing:** large cover, title / artist / album / year, format line (e.g. FLAC · 24-bit · 44.1 kHz),
-  synced lyrics from `.lrc` files, seek bar, volume, playback order.
+  synced lyrics from `.lrc` files and tags; missing ones are downloaded from LRCLIB (lrclib.net) once and
+  saved to `profile\lyrics` (switch: Settings > Appearance > Download lyrics), seek bar, volume, playback order.
 - **Playlists:** tabs, multi-select (Ctrl / Shift), drag-and-drop from Explorer, Delete, undo / redo,
   rename (F2), search, right-click menu.
 - **Library:** album wall built from the media library (or from all playlists), large grid / small grid / list.
@@ -51,7 +52,7 @@ Nova needs no other component: playback, library, lyrics, visualizers and the wh
 |---|---|
 | **Beefweb** (foo_beefweb) | Uses the same port, 8880. Only one of the two web servers can start; Nova then shows *Not running* in Settings. Nova already serves the Beefweb-compatible API. |
 | **foo_nowplaying2**, other now-playing writers | Nova writes `nowplaying.txt` / `.json` itself; two writers fight over the same files. |
-| **ESLyric, OpenLyrics** | Nova reads lyrics from tags and `.lrc` files. They do no harm but have no panel to show in. |
+| **ESLyric, OpenLyrics** | Nova reads lyrics from tags, `.lrc` and `profile\lyrics\*.txt` files and downloads missing ones itself. They do no harm but have no panel to show in. |
 | **Columns UI, Default UI layouts** | Only one user interface runs at a time. With Nova selected they are never loaded; uninstall them if you do not switch back. |
 
 The equalizer button opens foobar2000's own Equalizer (`foo_dsp_eq`), which ships with foobar2000.

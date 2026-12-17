@@ -33,6 +33,7 @@ impl Guid {
 mod api;
 mod designer;
 mod lang;
+mod lyrics;
 mod hub;
 mod plman;
 mod npfile;

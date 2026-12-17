@@ -13,7 +13,8 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
 ## Özellikler
 
 - **Şimdi çalıyor:** büyük kapak, başlık / sanatçı / albüm / yıl, biçim satırı (örn. FLAC · 24-bit · 44.1 kHz),
-  `.lrc` dosyalarından senkron şarkı sözü, seekbar, ses, çalma sırası.
+  `.lrc` dosyalarından ve etiketlerden senkron şarkı sözü; eksik olanlar LRCLIB'den (lrclib.net) bir kez indirilip
+  `profile\lyrics` klasörüne kaydedilir (anahtar: Ayarlar > Görünüm > Şarkı sözlerini indir), seekbar, ses, çalma sırası.
 - **Playlist'ler:** sekmeler, çoklu seçim (Ctrl / Shift), Explorer'dan sürükle-bırak, Delete, geri al / yinele,
   yeniden adlandırma (F2), arama, sağ tık menüsü.
 - **Kütüphane:** medya kütüphanesinden (ya da tüm playlist'lerden) albüm duvarı; büyük ızgara / küçük ızgara / liste.
@@ -51,7 +52,7 @@ Nova başka bir bileşene ihtiyaç duymaz: çalma, kütüphane, şarkı sözü, 
 |---|---|
 | **Beefweb** (foo_beefweb) | Aynı portu (8880) kullanır. İki web sunucusundan yalnızca biri başlar; Nova ayarlarda *Çalışmıyor* gösterir. Nova Beefweb uyumlu API'yi zaten veriyor. |
 | **foo_nowplaying2** ve benzeri | Nova `nowplaying.txt` / `.json` dosyalarını kendisi yazar; iki eklenti aynı dosyalara yazar. |
-| **ESLyric, OpenLyrics** | Nova sözleri etiketlerden ve `.lrc` dosyalarından okur. Zararları yok ama gösterecekleri bir panel de yok. |
+| **ESLyric, OpenLyrics** | Nova sözleri etiketlerden, `.lrc` ve `profile\lyrics\*.txt` dosyalarından okur, eksikleri kendisi indirir. Zararları yok ama gösterecekleri bir panel de yok. |
 | **Columns UI, Default UI düzenleri** | Aynı anda tek arayüz çalışır. Nova seçiliyken hiç yüklenmezler; geri dönmeyeceksen kaldır. |
 
 Ekolayzır düğmesi foobar2000'in kendi Equalizer penceresini açar (`foo_dsp_eq`); foobar2000 ile birlikte gelir.

@@ -354,6 +354,7 @@ pub struct App {
     pub hub_mode: u32,  // 0 Ada, 1 Kompakt, 2 Kontrol
     pub hub_align: u32, // 0 left, 1 centre, 2 right
     pub close_min: bool, // hub on: X minimises instead of quitting
+    pub lyrics_online: bool, // fetch missing lyrics from LRCLIB
     pub hub_top: bool,  // false: above the taskbar (default), true: hangs from the top edge
     pub ov: Overlay,
     pub req_cooldown_s: u64,
@@ -445,6 +446,7 @@ impl App {
             hub_mode: 0,
             hub_align: 1,
             close_min: true,
+            lyrics_online: true,
             ov: Overlay::default(),
             req_cooldown_s: 120,
             settings: None,
@@ -1102,17 +1104,34 @@ impl App {
             let (synced, lines) = parse_lrc(&t);
             self.lyrics.synced = synced;
             self.lyrics.lines = lines;
+        } else if self.lyrics_online && !self.np.path.is_empty() {
+            if let Some(prof) = fb::profile_path() {
+                let dest = std::path::Path::new(&prof).join("lyrics").join(format!("{}.lrc", self.lrc_name()));
+                crate::lyrics::fetch(self.hwnd, &self.np.artist, &self.np.title, self.np.length, dest);
+            }
         }
         self.update_lyric_line(true);
+    }
+    /// LRCLIB answered for the playing track: show it unless the track has lyrics already.
+    pub fn on_lyrics_ready(&mut self) {
+        if self.lyrics.lines.is_empty() {
+            self.load_lyrics("");
+        }
+    }
+    fn lrc_name(&self) -> String {
+        let safe = |s: &str| s.chars().map(|c| if "\\/:*?\"<>|".contains(c) { '_' } else { c }).collect::<String>();
+        format!("{} - {}", safe(&self.np.artist), safe(&self.np.title))
     }
     fn find_lrc(&self) -> Option<String> {
         let p = std::path::Path::new(&self.np.path);
         let dir = p.parent()?;
-        let safe = |s: &str| s.chars().map(|c| if "\\/:*?\"<>|".contains(c) { '_' } else { c }).collect::<String>();
-        let at = format!("{} - {}.lrc", safe(&self.np.artist), safe(&self.np.title));
+        let name = self.lrc_name();
+        let at = format!("{name}.lrc");
         let mut cands = vec![p.with_extension("lrc"), dir.join(&at)];
         if let Some(prof) = fb::profile_path() {
-            cands.push(std::path::Path::new(&prof).join("lyrics").join(&at));
+            let lib = std::path::Path::new(&prof).join("lyrics");
+            cands.push(lib.join(&at));
+            cands.push(lib.join(format!("{name}.txt"))); // plain text, as other lyrics plugins save it
         }
         cands.into_iter().find_map(|c| std::fs::read(c).ok()).map(|b| decode_text(&b))
     }
@@ -2000,6 +2019,7 @@ impl App {
                 Some(("hub_mode", v)) => self.hub_mode = v.parse().unwrap_or(0).min(2),
                 Some(("hub_align", v)) => self.hub_align = v.parse().unwrap_or(1).min(2),
                 Some(("close_min", v)) => self.close_min = v == "1",
+                Some(("lyrics_online", v)) => self.lyrics_online = v == "1",
                 Some(("overlay", v)) => self.ov = Overlay::parse(v),
                 Some(("req_cooldown", v)) => self.req_cooldown_s = v.parse().unwrap_or(120).clamp(5, 3600),
                 Some(("np_json", v)) => self.np_dir = v.to_string(),
@@ -2017,7 +2037,7 @@ impl App {
     pub fn save_config(&self) {
         if let Some(p) = Self::cfg_path() {
             let s = format!(
-                "dark={}\nview={}\nspectrum={}\ntheme={}\nweb_lan={}\nweb_key={}\nweb_port={}\nrequests={}\nsafe_mode={}\nnp_format={}\nhub={}\nhub_pop={}\nhub_fullscreen_hide={}\nhub_style={}\nhub_size={}\nhub_top={}\nhub_layer={}\nhub_mode={}\nhub_align={}\nclose_min={}\noverlay={}\nlang={}\nlib_mode={}\nvis_mode={}\nweb_on={}\nreq_cooldown={}\nnp_json={}\n{}",
+                "dark={}\nview={}\nspectrum={}\ntheme={}\nweb_lan={}\nweb_key={}\nweb_port={}\nrequests={}\nsafe_mode={}\nnp_format={}\nhub={}\nhub_pop={}\nhub_fullscreen_hide={}\nhub_style={}\nhub_size={}\nhub_top={}\nhub_layer={}\nhub_mode={}\nhub_align={}\nclose_min={}\noverlay={}\nlang={}\nlib_mode={}\nvis_mode={}\nweb_on={}\nreq_cooldown={}\nnp_json={}\nlyrics_online={}\n{}",
                 self.dark as u8,
                 match self.view {
                     View::Library => "library",
@@ -2049,6 +2069,7 @@ impl App {
                 self.web_on as u8,
                 self.req_cooldown_s,
                 self.np_dir,
+                self.lyrics_online as u8,
                 self.window_cfg()
             );
             let _ = crate::npfile::write_atomic(&p, s.as_bytes()); // a crash mid-write keeps the old cfg

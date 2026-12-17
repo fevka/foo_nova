@@ -238,6 +238,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             0
         }
+        crate::lyrics::WM_LYRICS_READY => {
+            with_app(|a| a.on_lyrics_ready());
+            0
+        }
         crate::img::WM_COVER_READY => {
             with_app(|a| a.on_covers_ready());
             0

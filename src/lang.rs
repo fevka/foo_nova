@@ -247,6 +247,8 @@ pub static TR: &[(&str, &str)] = &[
     ("GLOW", "IŞILTI"),
     ("Off", "Kapalı"),
     ("Soft", "Hafif"),
+    ("Download lyrics", "Şarkı sözlerini indir"),
+    ("Missing lyrics come from LRCLIB (lrclib.net) and are saved to profile\\lyrics.", "Eksik sözler LRCLIB'den (lrclib.net) gelir ve profile\\lyrics klasörüne kaydedilir."),
     ("Open album", "Albümü aç"),
     ("Stop after current", "Bu parçadan sonra dur"),
     ("Medium", "Orta"),

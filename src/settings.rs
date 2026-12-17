@@ -62,6 +62,7 @@ pub enum Pick {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Key {
     Spectrum,
+    LyricsOnline,
     Hub,
     HubPop,
     HubCloseMin,
@@ -192,6 +193,7 @@ impl App {
     fn toggle_value(&self, k: Key) -> bool {
         match k {
             Key::Spectrum => self.show_spectrum,
+            Key::LyricsOnline => self.lyrics_online,
             Key::Hub => self.hub_on,
             Key::HubPop => self.hub_pop,
             Key::HubCloseMin => self.close_min,
@@ -233,7 +235,7 @@ impl App {
     }
 
     fn settings_paint(&mut self) {
-        const ALL_KEYS: [Key; 15] = [Key::WebOn, Key::Spectrum, Key::Hub, Key::HubPop, Key::HubCloseMin, Key::HubFullscreen, Key::Lan, Key::Requests, Key::Safe, Key::NpFile, Key::OvCover, Key::OvProgress, Key::OvAlbum, Key::OvTime, Key::AccentCover];
+        const ALL_KEYS: [Key; 16] = [Key::WebOn, Key::Spectrum, Key::LyricsOnline, Key::Hub, Key::HubPop, Key::HubCloseMin, Key::HubFullscreen, Key::Lan, Key::Requests, Key::Safe, Key::NpFile, Key::OvCover, Key::OvProgress, Key::OvAlbum, Key::OvTime, Key::AccentCover];
         const ALL_PICKS: [Pick; 17] = [Pick::DCorners, Pick::DBars, Pick::LibMode, Pick::HubStyle, Pick::HubSize, Pick::HubPos, Pick::HubLayer, Pick::HubMode, Pick::HubAlign, Pick::OvStyle, Pick::OvPos, Pick::OvHide, Pick::OvScale, Pick::DStyle, Pick::DGlow, Pick::DBg, Pick::DDim];
         let t = self.theme();
         let a = self.accent;
@@ -403,6 +405,7 @@ impl App {
                 seg_acts!(langs.iter().map(|(c, l)| (Act::Lang(c.clone()), tr(l).to_string(), *c == lang)).collect());
                 next!();
                 switch!(Key::Spectrum, "Spectrum", tr("Live frequency bars in the bottom bar, drawn only while playing."));
+                switch!(Key::LyricsOnline, "Download lyrics", tr("Missing lyrics come from LRCLIB (lrclib.net) and are saved to profile\\lyrics."));
                 y += 18.0;
                 let modes: Vec<(Act, u32, bool, String)> = [(Mode::Full, "Full window"), (Mode::Mini, "Mini player"), (Mode::Tv, "TV mode")]
                     .into_iter()
@@ -663,6 +666,12 @@ impl App {
                 Key::Spectrum => {
                     self.show_spectrum = !self.show_spectrum;
                     self.invalidate_all();
+                }
+                Key::LyricsOnline => {
+                    self.lyrics_online = !self.lyrics_online;
+                    if self.lyrics_online {
+                        self.on_lyrics_ready(); // look up the playing track now
+                    }
                 }
                 Key::Hub => self.hub_set(!self.hub_on),
                 Key::HubPop => self.hub_pop = !self.hub_pop,
