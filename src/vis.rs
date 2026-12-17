@@ -14,6 +14,20 @@ pub const MODES: [&str; 4] = ["Spectrum", "Spectrogram", "Meters", "Scope"];
 /// Auto-gain never lifts a frame quieter than this: silence stays flat instead of filling the bars.
 pub const SILENCE_DB: f32 = -100.0;
 
+/// How far below the loudest band a band still shows: louder music keeps most bands within ~15 dB of
+/// the loudest, so a 36 dB window left every bar 60-80 % high. 26 dB keeps quiet bands visibly low.
+const RANGE_DB: f32 = 26.0;
+
+/// Bar height 0..1 of a band at `db` against the auto-gain reference `db_ref` (both dB, tilt included).
+pub fn bar_level(db: f32, db_ref: f32) -> f32 {
+    ((db - (db_ref.max(SILENCE_DB) - RANGE_DB)) / (RANGE_DB + 4.0)).clamp(0.0, 1.0)
+}
+
+/// Smooths one bar: quick rise, steady fall (~1.5 of the height per second at 33 ms frames).
+pub fn bar_step(old: f32, x: f32) -> f32 {
+    if x > old { old + (x - old) * 0.6 } else { (old - 0.05).max(x) }
+}
+
 /// FFT bins of band `b` of `bands` log-spaced bands, 40 Hz .. 16 kHz, for any sample rate,
 /// plus a +2 dB/octave tilt because music loses energy toward the treble.
 pub fn band_bins(b: usize, bands: usize, srate: u32, bins: usize) -> (usize, usize, f32) {
@@ -54,6 +68,20 @@ impl Default for Vis {
 
 #[cfg(test)]
 mod tests {
+    use super::{bar_level, bar_step};
+
+    #[test]
+    fn bar_level_spreads_typical_music() {
+        // measured on a mastered pop track: bands 6..18 dB under the loudest
+        assert!((0.8..0.9).contains(&bar_level(0.0, 0.0)));
+        assert!((0.25..0.35).contains(&bar_level(-18.0, 0.0)));
+        assert!((0.6..0.7).contains(&bar_level(-6.0, 0.0)));
+        assert_eq!(bar_level(-30.0, 0.0), 0.0);
+        // silence: the reference never drops below SILENCE_DB, so a quiet frame stays flat
+        assert_eq!(bar_level(-140.0, -150.0), 0.0);
+        assert!(bar_step(0.0, 1.0) > 0.5 && bar_step(1.0, 0.0) > 0.9);
+    }
+
     #[test]
     fn bands_cover_the_range_at_any_rate() {
         for sr in [44100, 48000, 96000, 192000] {
@@ -114,9 +142,7 @@ impl App {
                 v.db_ref = frame_max.max(v.db_ref - 0.07);
                 for c in 0..2 {
                     for b in 0..BANDS {
-                        let x = ((db[c][b] - (v.db_ref.max(SILENCE_DB) - 36.0)) / 38.0).clamp(0.0, 1.0);
-                        let old = v.spec[c][b];
-                        v.spec[c][b] = if x > old { old + (x - old) * 0.6 } else { (old - 0.035).max(x) };
+                        v.spec[c][b] = bar_step(v.spec[c][b], bar_level(db[c][b], v.db_ref));
                     }
                 }
                 if v.mode == 1 {

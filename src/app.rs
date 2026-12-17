@@ -1085,9 +1085,8 @@ impl App {
         let frame_max = dbs.iter().fold(f32::MIN, |a, &v| a.max(v));
         self.spec_ref = frame_max.max(self.spec_ref - 0.07);
         for (b, db) in dbs.into_iter().enumerate() {
-            let v = ((db - (self.spec_ref.max(crate::vis::SILENCE_DB) - 36.0)) / 38.0).clamp(0.0, 1.0);
             let old = self.bars[b];
-            let nv = if v > old { old + (v - old) * 0.6 } else { (old - 0.035).max(v) };
+            let nv = crate::vis::bar_step(old, crate::vis::bar_level(db, self.spec_ref));
             if (nv - old).abs() > 0.002 {
                 changed = true;
             }
