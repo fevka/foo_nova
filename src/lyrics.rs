@@ -4,12 +4,15 @@
 use std::collections::HashSet;
 use std::ffi::c_void;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 
 pub const WM_LYRICS_READY: u32 = 0x8000 + 8; // WM_APP + 8
 
 /// Tracks asked for this session (in flight, found or not found): each is asked once.
 static ASKED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+/// Number of the newest lookup: an older one still waiting out its delay gives up.
+static SEQ: AtomicU32 = AtomicU32::new(0);
 
 /// Starts a lookup for a track without lyrics; posts WM_LYRICS_READY to `hwnd` when a file was saved.
 pub fn fetch(hwnd: *mut c_void, artist: &str, title: &str, secs: f64, dest: PathBuf) {
@@ -17,14 +20,26 @@ pub fn fetch(hwnd: *mut c_void, artist: &str, title: &str, secs: f64, dest: Path
         return;
     }
     let key = format!("{artist}\u{1}{title}").to_lowercase();
-    if !ASKED.lock().map_or(false, |mut s| s.get_or_insert_with(HashSet::new).insert(key)) {
+    if !ASKED.lock().map_or(false, |mut s| s.get_or_insert_with(HashSet::new).insert(key.clone())) {
         return;
     }
+    let seq = SEQ.fetch_add(1, Ordering::AcqRel) + 1;
     let (artist, title, hwnd) = (artist.to_string(), title.to_string(), hwnd as usize);
     let _ = std::thread::Builder::new().name("nova-lyrics".into()).stack_size(256 * 1024).spawn(move || {
+        // not answered (skipped past, or the request failed): forget the track so it is asked again later
+        let forget = || {
+            if let Ok(mut s) = ASKED.lock() {
+                s.as_mut().map(|s| s.remove(&key));
+            }
+        };
+        // skipping through tracks must not send a request per track
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        if SEQ.load(Ordering::Acquire) != seq {
+            return forget();
+        }
         let path = format!("/api/search?artist_name={}&track_name={}", enc(&artist), enc(&title));
-        let Some(body) = get("lrclib.net", &path) else { return };
-        let Some(text) = pick(&body, secs) else { return };
+        let Some(body) = get("lrclib.net", &path) else { return forget() };
+        let Some(text) = pick(&body, &artist, &title, secs) else { return }; // a definite "no lyrics" stays cached
         if let Some(dir) = dest.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -34,27 +49,44 @@ pub fn fetch(hwnd: *mut c_void, artist: &str, title: &str, secs: f64, dest: Path
     });
 }
 
-/// Best entry of a /api/search answer: synced lyrics whose length is within 3 s of the track,
-/// else the closest synced ones, else plain text. Instrumentals and empty answers give None.
-pub fn pick(json: &str, secs: f64) -> Option<String> {
+/// Best entry of a /api/search answer. The search is fuzzy, so an entry counts only when its artist
+/// and track name match the request and its length is within 5 s of the track (when both are known);
+/// synced lyrics win over plain text, then the closest length. Instrumentals and empty answers give None.
+pub fn pick(json: &str, artist: &str, title: &str, secs: f64) -> Option<String> {
     let Json::Arr(items) = parse(json)? else { return None };
-    let mut best: Option<(u8, f64, String)> = None;
+    let name = |it: &Json, k: &str, want: &str| it.get(k).and_then(Json::str).is_some_and(|got| same(got, want));
+    let mut best: Option<(u8, f64, &str)> = None;
     for it in &items {
+        if !name(it, "artistName", artist) || !name(it, "trackName", title) {
+            continue;
+        }
         let dur = it.get("duration").and_then(Json::num).unwrap_or(0.0);
         let diff = if secs > 0.0 && dur > 0.0 { (dur - secs).abs() } else { 0.0 };
+        if diff > 5.0 {
+            continue; // another cut of the song: its timestamps would drift
+        }
         let synced = it.get("syncedLyrics").and_then(Json::str).filter(|s| !s.trim().is_empty());
         let plain = it.get("plainLyrics").and_then(Json::str).filter(|s| !s.trim().is_empty());
         let (rank, text) = match (synced, plain) {
-            (Some(s), _) if diff <= 3.0 => (0, s),
-            (Some(s), _) => (1, s),
-            (None, Some(p)) => (2, p),
+            (Some(s), _) => (0, s),
+            (None, Some(p)) => (1, p),
             _ => continue,
         };
         if best.as_ref().map_or(true, |b| (rank, diff) < (b.0, b.1)) {
-            best = Some((rank, diff, text.to_string()));
+            best = Some((rank, diff, text));
         }
     }
-    best.map(|b| b.2)
+    best.map(|b| b.2.to_string())
+}
+
+/// Same name apart from case, punctuation and extras such as "(Remastered)" or "feat. X".
+fn same(a: &str, b: &str) -> bool {
+    let norm = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let (a, b) = (norm(a), norm(b));
+    if a.is_empty() || b.is_empty() {
+        return a == b; // names made of punctuation only ("!!!"): an empty string is inside everything
+    }
+    a.contains(&b) || b.contains(&a)
 }
 
 fn enc(s: &str) -> String {
@@ -290,15 +322,30 @@ mod tests {
     #[test]
     fn picks_synced_with_matching_length() {
         let j = r#"[
-            {"id":1,"duration":200.0,"instrumental":false,"plainLyrics":"plain a","syncedLyrics":null},
-            {"id":2,"duration":250,"plainLyrics":"p","syncedLyrics":"[00:01.00]far"},
-            {"id":3,"duration":201.5,"plainLyrics":"p","syncedLyrics":"[00:01.00]héllo 🎵\nline"}
+            {"id":1,"artistName":"Björk","trackName":"Jóga","duration":200.0,"instrumental":false,"plainLyrics":"plain a","syncedLyrics":null},
+            {"id":2,"artistName":"Björk","trackName":"Jóga","duration":203,"plainLyrics":"p","syncedLyrics":"[00:01.00]far"},
+            {"id":3,"artistName":"BJÖRK","trackName":"Jóga (Remastered)","duration":201.5,"plainLyrics":"p","syncedLyrics":"[00:01.00]héllo 🎵\nline"}
         ]"#;
-        assert_eq!(pick(j, 200.0).as_deref(), Some("[00:01.00]héllo 🎵\nline"));
-        assert_eq!(pick(r#"[{"duration":1,"plainLyrics":"only plain","syncedLyrics":""}]"#, 200.0).as_deref(), Some("only plain"));
-        assert_eq!(pick("[]", 200.0), None);
-        assert_eq!(pick(r#"[{"instrumental":true,"plainLyrics":null,"syncedLyrics":null}]"#, 1.0), None);
-        assert!(pick("[{", 1.0).is_none()); // broken JSON
+        let p = |j: &str, secs: f64| pick(j, "björk", "Jóga", secs);
+        assert_eq!(p(j, 200.0).as_deref(), Some("[00:01.00]héllo 🎵\nline")); // synced before plain, then the closest length
+        assert_eq!(p(r#"[{"artistName":"Björk","trackName":"Jóga","duration":199,"plainLyrics":"only plain","syncedLyrics":""}]"#, 200.0).as_deref(), Some("only plain"));
+        assert_eq!(p(r#"[{"artistName":"Björk","trackName":"Jóga","duration":0,"plainLyrics":"no length","syncedLyrics":null}]"#, 200.0).as_deref(), Some("no length"));
+        assert_eq!(p("[]", 200.0), None);
+        assert_eq!(p(r#"[{"artistName":"Björk","trackName":"Jóga","instrumental":true,"plainLyrics":null,"syncedLyrics":null}]"#, 1.0), None);
+        assert!(p("[{", 1.0).is_none()); // broken JSON
+    }
+
+    #[test]
+    fn rejects_other_songs() {
+        let one = |artist: &str, track: &str, dur: f64| format!(r#"[{{"artistName":"{artist}","trackName":"{track}","duration":{dur},"plainLyrics":"p","syncedLyrics":"[00:01.00]s"}}]"#);
+        let p = |j: String| pick(&j, "Queen", "Under Pressure", 248.0);
+        assert!(p(one("Queen & David Bowie", "Under Pressure - Remastered 2011", 248.0)).is_some());
+        assert_eq!(p(one("Some Cover Band", "Under Pressure", 248.0)), None); // wrong artist
+        assert_eq!(p(one("Queen", "Bohemian Rhapsody", 248.0)), None); // wrong track
+        assert_eq!(p(one("Queen", "Under Pressure", 254.0)), None); // wrong length (live cut)
+        assert!(p(one("Queen", "Under Pressure", 252.5)).is_some());
+        assert_eq!(p(r#"[{"plainLyrics":"p"}]"#.into()), None); // no names: cannot be confirmed
+        assert!(super::same("!!!", "!!!") && !super::same("!!!", "Queen"));
         assert!(matches!(parse(r#"{"a":[1,-2.5e1,true,null,"x\"y"]}"#), Some(Json::Obj(_))));
         assert_eq!(enc("Guns N' Roses & Ş"), "Guns%20N%27%20Roses%20%26%20%C5%9E");
     }

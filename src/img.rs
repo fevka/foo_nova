@@ -82,12 +82,12 @@ unsafe fn load(wic: &Com, job: &Job) -> Option<Image> {
         // theme background pictures; a size cap keeps a wrong file from eating memory
         p if p.starts_with("file:") => {
             let f = &p[5..];
-            if std::fs::metadata(f).ok()?.len() > 32 << 20 {
+            if std::fs::metadata(f).ok()?.len() > MAX_ART {
                 return None;
             }
             std::fs::read(f).ok()?
         }
-        p => embedded_art(Path::new(p)).or_else(|| folder_art(Path::new(p)))?,
+        p => embedded_art(Path::new(p)).or_else(|| folder_art(Path::new(p), true))?,
     };
     decode(wic, &bytes, job.size, job.accent)
 }
@@ -188,8 +188,12 @@ pub fn accent_of(px: &[u8]) -> [f32; 3] {
 
 const ART_NAMES: [&str; 6] = ["cover", "folder", "front", "album", "albumart", "albumartsmall"];
 
-/// cover.jpg / folder.png / ... next to the file, else any image in the folder.
-pub fn folder_art(file: &Path) -> Option<Vec<u8>> {
+/// No picture is read past this: sizes come from untrusted files and a wrong one must not eat memory.
+const MAX_ART: u64 = 32 << 20;
+
+/// cover.jpg / folder.png / ... next to the file, else (`any`) any image in the folder.
+/// The web server and stream files pass `any = false`: a stray personal photo must not go on stream.
+pub fn folder_art(file: &Path, any: bool) -> Option<Vec<u8>> {
     let dir = file.parent()?;
     let mut fallback: Option<PathBuf> = None;
     let mut named: Option<(usize, PathBuf)> = None;
@@ -208,7 +212,11 @@ pub fn folder_art(file: &Path) -> Option<Vec<u8>> {
             fallback = Some(p);
         }
     }
-    std::fs::read(named.map(|(_, p)| p).or(fallback)?).ok()
+    let p = named.map(|(_, p)| p).or(fallback.filter(|_| any))?;
+    if std::fs::metadata(&p).ok()?.len() > MAX_ART {
+        return None;
+    }
+    std::fs::read(p).ok()
 }
 
 /// Front cover embedded in FLAC, MP3 (ID3v2) or MP4/M4A, reading only the tag area.
@@ -243,7 +251,7 @@ fn flac_picture(f: &mut std::fs::File) -> Option<Vec<u8>> {
         f.read_exact(&mut h).ok()?;
         let last = h[0] & 0x80 != 0;
         let kind = h[0] & 0x7f;
-        let len = u32::from_be_bytes([0, h[1], h[2], h[3]]) as usize;
+        let len = u32::from_be_bytes([0, h[1], h[2], h[3]]) as usize; // 24 bits: 16 MB at most, under MAX_ART
         if kind == 6 {
             let mut b = vec![0u8; len];
             f.read_exact(&mut b).ok()?;
@@ -283,7 +291,9 @@ fn id3_apic(f: &mut std::fs::File, major: u8) -> Option<Vec<u8>> {
     let mut h = [0u8; 6]; // minor, flags, syncsafe size
     f.read_exact(&mut h).ok()?;
     let flags = h[1];
-    let size = syncsafe(&h[2..6]) as usize;
+    // the size is the file's own claim (up to 256 MB): never allocate more than the file holds
+    let rest = f.metadata().ok()?.len().saturating_sub(10);
+    let size = (syncsafe(&h[2..6]) as u64).min(rest).min(MAX_ART) as usize;
     let mut tag = vec![0u8; size];
     f.read_exact(&mut tag).ok()?;
     if flags & 0x80 != 0 {
@@ -387,13 +397,15 @@ fn mp4_covr(f: &mut std::fs::File) -> Option<Vec<u8>> {
             if size < hdr {
                 return None;
             }
+            // a 64-bit size from the file can wrap; a box never reaches past its parent
+            let next = pos.checked_add(size).filter(|n| *n <= stop)?;
             if &h[4..8] == *want {
                 // "meta" is a full box: 4 bytes version/flags before children
                 let extra = if depth == 2 { 4 } else { 0 };
-                found = Some((pos + hdr + extra, pos + size));
+                found = Some((pos + hdr + extra, next));
                 break;
             }
-            pos += size;
+            pos = next;
         }
         (start, stop) = found?;
     }
@@ -404,15 +416,42 @@ fn mp4_covr(f: &mut std::fs::File) -> Option<Vec<u8>> {
     if &h[4..8] != b"data" {
         return None;
     }
-    let len = (be32(&h[0..4]) as usize).checked_sub(16)?;
+    let len = covr_len(be32(&h[0..4]), start, stop)?;
     let mut b = vec![0u8; len];
     f.read_exact(&mut b).ok()?;
     Some(b)
 }
 
+/// Payload length of a "data" box of `size` bytes at `start` inside a covr box ending at `stop`.
+fn covr_len(size: u32, start: u64, stop: u64) -> Option<usize> {
+    let len = (size as u64).checked_sub(16)?;
+    (len <= MAX_ART && start.checked_add(16 + len)? <= stop).then_some(len as usize)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn covr_length_stays_inside_the_box() {
+        assert_eq!(covr_len(16 + 7, 100, 123), Some(7));
+        assert_eq!(covr_len(16 + 8, 100, 123), None); // past the parent
+        assert_eq!(covr_len(8, 100, 200), None); // smaller than its own header
+        assert_eq!(covr_len(u32::MAX, 0, u64::MAX), None); // over the 32 MB cap
+    }
+
+    #[test]
+    fn folder_art_named_only_for_stream() {
+        let dir = std::env::temp_dir().join(format!("nova-art-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let track = dir.join("song.mp3");
+        std::fs::write(dir.join("holiday.jpg"), b"photo").unwrap();
+        assert_eq!(folder_art(&track, true).as_deref(), Some(&b"photo"[..]));
+        assert_eq!(folder_art(&track, false), None);
+        std::fs::write(dir.join("Cover.PNG"), b"cover").unwrap();
+        assert_eq!(folder_art(&track, false).as_deref(), Some(&b"cover"[..]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn flac_picture_block() {

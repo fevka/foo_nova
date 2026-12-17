@@ -11,6 +11,9 @@ const REQUEST_QUEUE_MAX: usize = 20;
 impl App {
     pub fn on_web(&mut self) {
         for r in web::take_requests() {
+            if r.at.elapsed() > web::ASK_TIMEOUT {
+                continue; // its connection gave up waiting: do not run the command late
+            }
             let resp = self.api(&r);
             let _ = r.reply.send(resp);
         }
@@ -69,7 +72,7 @@ impl App {
             (true, "/api/playqueue/add") => {
                 let pl = jstr(&r.body, "plref").and_then(|s| self.pl_ref(&s));
                 match (pl, jnum(&r.body, "itemIndex"), &self.pls) {
-                    (Some(pl), Some(i), Some(pls)) if (i as usize) < pls.item_count(pl) => {
+                    (Some(pl), Some(i), Some(pls)) if i >= 0.0 && (i as usize) < pls.item_count(pl) => {
                         pls.queue_add(pl, i as usize);
                         ok()
                     }
@@ -80,7 +83,8 @@ impl App {
             (false, p) if p.starts_with("/api/artwork/") => {
                 let mut it = p["/api/artwork/".len()..].split('/');
                 let path = match (it.next().and_then(|s| self.pl_ref(s)), it.next().and_then(|s| s.parse::<usize>().ok()), &self.pls) {
-                    (Some(pl), Some(i), Some(pls)) => pls.items(pl).get(i).map(|row| fb::track_path(&row.handle)),
+                    // shortcut: copies the playlist's handles to read one path (fb::Playlists has no single-item getter); add one in fb.rs if artwork of huge playlists gets slow
+                    (Some(pl), Some(i), Some(pls)) if i < pls.item_count(pl) => pls.items(pl).get(i).map(|row| fb::track_path(&row.handle)),
                     _ => None,
                 };
                 match path {
@@ -120,10 +124,10 @@ impl App {
     }
 
     fn columns_now(&mut self, cols: Option<&str>) -> String {
-        let cols: Vec<String> = cols.map(|c| c.split(',').map(str::to_string).collect()).unwrap_or_default();
+        let cols = columns(cols);
         let playing = self.pb.as_ref().is_some_and(|p| p.is_playing());
         let mut out = Vec::with_capacity(cols.len());
-        for c in &cols {
+        for c in cols {
             let mut s = PfcStr::new();
             if playing {
                 let pb = self.pb.as_ref().map(|p| p as *const fb::Playback);
@@ -140,7 +144,9 @@ impl App {
         let columns = self.columns_now(cols);
         let (playing, paused) = self.pb.as_ref().map_or((false, false), |p| (p.is_playing(), p.is_paused()));
         let (pl, idx) = self.pls.as_ref().and_then(|p| p.playing_location()).map_or((String::new(), -1i64), |(p, i)| (format!("p{p}"), i as i64));
-        let pos = if playing { self.pb.as_ref().map_or(0.0, |p| p.position()) } else { 0.0 };
+        // "NaN"/"inf" are not JSON: one bad value would break every client's parse
+        let fin = |v: f64| if v.is_finite() { v } else { 0.0 };
+        let pos = if playing { self.pb.as_ref().map_or(0.0, |p| fin(p.position())) } else { 0.0 };
         let state = if !playing { "stopped" } else if paused { "paused" } else { "playing" };
         let (order, names) = self.pls.as_ref().map_or((0, Vec::new()), |p| (p.order(), (0..p.order_count()).map(|i| js(&p.order_name(i))).collect()));
         let names = names.join(",");
@@ -162,12 +168,12 @@ impl App {
             pli = if idx < 0 { -1 } else { pl.trim_start_matches('p').parse::<i64>().unwrap_or(-1) },
             idx = idx,
             pos = pos,
-            dur = if playing { self.np.length } else { 0.0 },
+            dur = if playing { fin(self.np.length) } else { 0.0 },
             cols = columns,
             state = state,
             order = order,
             names = names,
-            vol = self.vol_db,
+            vol = if self.vol_db.is_finite() { self.vol_db } else { -100.0 },
             muted = self.vol_db <= -99.0,
             title = js(if playing { &self.np.title } else { "" }),
             artist = js(if playing { &self.np.artist } else { "" }),
@@ -197,12 +203,12 @@ impl App {
         let (off, cnt) = range.split_once(':').map_or((0, 100), |(a, b)| (a.parse().unwrap_or(0), b.parse().unwrap_or(100)));
         let off = off.min(rows.len());
         let end = off.saturating_add(cnt.min(5000)).min(rows.len());
-        let cols: Vec<String> = cols.map(|c| c.split(',').map(str::to_string).collect()).unwrap_or_default();
+        let cols = columns(cols);
         let mut items = Vec::with_capacity(end - off);
         let mut s = PfcStr::new();
         for row in &rows[off..end] {
             let mut c = Vec::with_capacity(cols.len());
-            for col in &cols {
+            for &col in &cols {
                 s.clear();
                 if let Some(tf) = self.script(col) {
                     tf.format(&row.handle, &mut s);
@@ -334,7 +340,7 @@ impl App {
         if let Some(&t) = self.req_last.get(&who) {
             let cooldown = self.req_cooldown_s * 1000;
             if !who.is_empty() && now - t < cooldown {
-                return format!("@{user} biraz bekle: {} sn sonra yeni istek atabilirsin.", (cooldown - (now - t)) / 1000 + 1);
+                return crate::lang::tr("@{user} wait a bit: you can request again in {n} s.").replace("{user}", user).replace("{n}", &((cooldown - (now - t)) / 1000 + 1).to_string());
             }
         }
         let Some(queued) = self.pls.as_ref().map(|p| p.queue_count()) else { return crate::lang::tr("The player is not ready.").into() };
@@ -359,4 +365,23 @@ impl App {
 /// Stable small id for a path (cover cache-busting in pages).
 fn hash(s: &str) -> u64 {
     s.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3)) % 1_000_000_007
+}
+
+/// Title-format specs of a `columns=a,b,c` parameter. The request is untrusted and every spec is
+/// compiled and run on the main thread: at most 16 columns, an over-long spec becomes an empty column.
+fn columns(cols: Option<&str>) -> Vec<&str> {
+    cols.map(|c| c.split(',').take(16).map(|s| if s.len() > 256 { "" } else { s }).collect()).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::columns;
+    #[test]
+    fn column_limits() {
+        assert_eq!(columns(Some("%artist%,%title%")), ["%artist%", "%title%"]);
+        assert!(columns(None).is_empty());
+        let long = "x".repeat(257);
+        assert_eq!(columns(Some(&format!("a,{long},b"))), ["a", "", "b"]);
+        assert_eq!(columns(Some(&"c,".repeat(40))).len(), 16);
+    }
 }

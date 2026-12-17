@@ -347,6 +347,7 @@ pub static TR: &[(&str, &str)] = &[
     ("Usage: !sr artist or song title", "Kullanım: !sr sanatçı ya da şarkı adı"),
     ("The player is not ready.", "Oynatıcı hazır değil."),
     ("The request queue is full, try again in a bit.", "İstek sırası dolu, biraz sonra tekrar dene."),
+    ("@{user} wait a bit: you can request again in {n} s.", "@{user} biraz bekle: {n} sn sonra yeni istek atabilirsin."),
     ("\"{q}\" was not found in the library.", "\"{q}\" kütüphanede bulunamadı."),
     ("Queued: {name} · position {n}", "Sıraya eklendi: {name} · sırada {n}"),
     ("Nova: access key required (copy the remote URL from the Nova menu).", "Nova: erişim anahtarı gerekli (Nova menüsünden kumanda adresini kopyala)."),

@@ -174,7 +174,8 @@ $('nx').onclick = () => post('/api/player/next');
 $('pv').onclick = () => post('/api/player/previous');
 $('sp').onclick = () => post('/api/player/stop');
 $('or').onchange = () => post('/api/player', { options: [{ id: 'playbackOrder', value: +$('or').value }] });
-$('vo').oninput = () => { pct($('vo')); const t = $('vo').value / 100; post('/api/player', { volume: t <= 0.001 ? -100 : 40 * Math.log10(t) }); };
+let vt = 0; // one volume POST per 100 ms while dragging, always with the latest value
+$('vo').oninput = () => { pct($('vo')); if (!vt) vt = setTimeout(() => { vt = 0; const t = $('vo').value / 100; post('/api/player', { volume: t <= 0.001 ? -100 : 40 * Math.log10(t) }); }, 100); };
 $('sk').oninput = () => { dragging = true; pct($('sk')); const d = P ? P.activeItem.duration : 0; $('t0').textContent = fmt($('sk').value / 1000 * d); };
 $('sk').onchange = () => { dragging = false; if (P) post('/api/player', { position: $('sk').value / 1000 * P.activeItem.duration }); };
 $('tl').onclick = () => { $('tl').classList.add('on'); $('ts').classList.remove('on'); $('pl').hidden = false; $('se').hidden = true; };

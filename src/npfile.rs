@@ -4,10 +4,13 @@
 use crate::app::App;
 use crate::web::js;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex};
 
 pub const FILE: &str = "nowplaying.json";
 
 /// Folder offered when the feature is switched on: the overlay folder if it exists, else profile\nova.
+/// Only called from that switch, so the F: probe never runs while the feature is off.
 pub fn default_dir() -> Option<PathBuf> {
     let f = PathBuf::from(r"F:\NowPlaying");
     if f.join("nowplaying.html").is_file() {
@@ -18,9 +21,41 @@ pub fn default_dir() -> Option<PathBuf> {
 
 /// Writes through a temp file + rename so the overlay never reads half a file.
 pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    let tmp = path.with_extension("tmp");
+    let tmp = tmp_name(path);
     std::fs::write(&tmp, data)?;
     std::fs::rename(&tmp, path)
+}
+
+/// Full file name + ".tmp": swapping the extension would give nowplaying.json and nowplaying.txt the same temp file.
+fn tmp_name(path: &Path) -> PathBuf {
+    let mut s = path.as_os_str().to_owned();
+    s.push(".tmp");
+    s.into()
+}
+
+/// The newest content waiting to be written; an older one that was not written yet is replaced.
+static PENDING: Mutex<Option<(PathBuf, String)>> = Mutex::new(None);
+static WAKE: Condvar = Condvar::new();
+static WRITER: AtomicBool = AtomicBool::new(false);
+
+/// Hands the write to a background thread (started at the first write, asleep in between):
+/// a slow or sleeping disk must not stall the UI thread once a second.
+fn write_later(path: PathBuf, s: String) {
+    if !WRITER.load(Ordering::Acquire) {
+        let t = std::thread::Builder::new().name("nova-npfile".into()).stack_size(64 * 1024).spawn(|| loop {
+            let job = WAKE.wait_while(PENDING.lock().unwrap(), |p| p.is_none()).unwrap().take();
+            if let Some((path, s)) = job {
+                let _ = write_atomic(&path, s.as_bytes());
+            }
+        });
+        if t.is_err() {
+            let _ = write_atomic(&path, s.as_bytes()); // no thread to be had: write here as before
+            return;
+        }
+        WRITER.store(true, Ordering::Release);
+    }
+    *PENDING.lock().unwrap() = Some((path, s));
+    WAKE.notify_one();
 }
 
 pub fn render(playing: bool, paused: bool, np: &crate::app::NowPlaying, elapsed: f64) -> String {
@@ -48,9 +83,9 @@ impl App {
         if s == self.np_file_last {
             return;
         }
-        if write_atomic(&Path::new(&self.np_dir).join(FILE), s.as_bytes()).is_ok() {
-            self.np_file_last = s;
-        }
+        // shortcut: a failed write is not retried until the content changes (at most a second while playing); report back from the writer if a stale file after stop ever matters
+        self.np_file_last.clone_from(&s);
+        write_later(Path::new(&self.np_dir).join(FILE), s);
     }
 
     pub fn np_file_toggle(&mut self) {
@@ -68,6 +103,11 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn temp_names_do_not_collide() {
+        assert_eq!(tmp_name(Path::new(r"C:\s\nowplaying.json")), Path::new(r"C:\s\nowplaying.json.tmp"));
+        assert_ne!(tmp_name(Path::new("nowplaying.json")), tmp_name(Path::new("nowplaying.txt")));
+    }
     #[test]
     fn nowplaying_json_shape() {
         let np = crate::app::NowPlaying {

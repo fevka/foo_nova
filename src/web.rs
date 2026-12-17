@@ -10,9 +10,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const WM_WEB: u32 = 0x8000 + 5; // WM_APP + 5
+/// How long a connection waits for the main thread; older requests are dropped unanswered by `App::on_web`.
+pub const ASK_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub struct Req {
     pub method: String,
@@ -20,6 +22,7 @@ pub struct Req {
     pub query: Vec<(String, String)>,
     pub body: String,
     pub reply: Sender<Resp>,
+    pub at: Instant,
 }
 impl Req {
     pub fn q(&self, k: &str) -> Option<&str> {
@@ -59,7 +62,9 @@ static HWND: AtomicUsize = AtomicUsize::new(0);
 static PORT: AtomicU16 = AtomicU16::new(0);
 static WANT_PORT: AtomicU16 = AtomicU16::new(8880);
 static LAN: AtomicBool = AtomicBool::new(false);
-static GEN: AtomicU32 = AtomicU32::new(0);
+static GEN: AtomicU32 = AtomicU32::new(0); // listener generation: start, stop and LAN rebinds
+static RUN: AtomicU32 = AtomicU32::new(0); // server run: start and stop only; file writer and SSE threads end with theirs
+static RUNNING: AtomicBool = AtomicBool::new(false);
 static CONNS: AtomicUsize = AtomicUsize::new(0);
 static KEY: Mutex<String> = Mutex::new(String::new());
 static STREAM_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
@@ -76,14 +81,25 @@ pub fn start(hwnd: *mut std::ffi::c_void, port: u16, lan: bool, key: &str, strea
     LAN.store(lan, Ordering::Release);
     *KEY.lock().unwrap() = key.to_string();
     *STREAM_DIR.lock().unwrap() = stream_dir;
+    RUNNING.store(true, Ordering::Release);
     let gen = GEN.fetch_add(1, Ordering::AcqRel) + 1;
+    let run = new_run();
     spawn("nova-web", move || listen(gen));
-    spawn("nova-files", watch_files);
+    spawn("nova-files", move || watch_files(run));
 }
 
-/// Switches between loopback-only and LAN listening (rebinds the socket).
+/// Ends the threads of the previous run. Bumped and notified under the PUB lock, so a waiter
+/// cannot miss it between testing its predicate and going to sleep.
+fn new_run() -> u32 {
+    let _g = PUB.lock().unwrap();
+    let run = RUN.fetch_add(1, Ordering::AcqRel) + 1;
+    CHANGED.notify_all();
+    run
+}
+
+/// Switches between loopback-only and LAN listening (rebinds the socket). Only stored while the server is off.
 pub fn set_lan(on: bool) {
-    if LAN.swap(on, Ordering::AcqRel) == on {
+    if LAN.swap(on, Ordering::AcqRel) == on || !RUNNING.load(Ordering::Acquire) {
         return;
     }
     let gen = GEN.fetch_add(1, Ordering::AcqRel) + 1;
@@ -92,11 +108,12 @@ pub fn set_lan(on: bool) {
 }
 
 pub fn stop() {
+    RUNNING.store(false, Ordering::Release);
     GEN.fetch_add(1, Ordering::AcqRel);
     HWND.store(0, Ordering::Release);
     let _ = TcpStream::connect_timeout(&([127, 0, 0, 1], PORT.load(Ordering::Acquire)).into(), Duration::from_millis(300));
     PORT.store(0, Ordering::Release);
-    CHANGED.notify_all();
+    new_run();
 }
 
 pub fn port() -> u16 {
@@ -127,8 +144,8 @@ pub fn take_requests() -> Vec<Req> {
     std::mem::take(&mut *INBOX.lock().unwrap())
 }
 
-fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
-    let _ = std::thread::Builder::new().name(name.into()).stack_size(128 * 1024).spawn(f);
+fn spawn(name: &str, f: impl FnOnce() + Send + 'static) -> bool {
+    std::thread::Builder::new().name(name.into()).stack_size(128 * 1024).spawn(f).is_ok()
 }
 
 fn listen(gen: u32) {
@@ -143,7 +160,7 @@ fn listen(gen: u32) {
         }
         if attempt < 20 {
             std::thread::sleep(Duration::from_millis(50));
-        } else if let Ok(x) = TcpListener::bind((ip, want + (attempt - 19) as u16)) {
+        } else if let Some(Ok(x)) = want.checked_add(attempt - 19).map(|p| TcpListener::bind((ip, p))) {
             l = Some(x); // another program owns the port: take the next free one
             break;
         }
@@ -159,10 +176,12 @@ fn listen(gen: u32) {
             CONNS.fetch_sub(1, Ordering::AcqRel);
             continue; // dropped: too many open connections
         }
-        spawn("nova-conn", move || {
+        if !spawn("nova-conn", move || {
             serve(s);
             CONNS.fetch_sub(1, Ordering::AcqRel);
-        });
+        }) {
+            CONNS.fetch_sub(1, Ordering::AcqRel);
+        }
     }
 }
 
@@ -175,10 +194,17 @@ struct Http {
 }
 
 fn read_request(s: &mut TcpStream) -> Option<Http> {
+    // one deadline for head and body: a client trickling bytes cannot hold the connection slot open
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let read = |s: &mut TcpStream, chunk: &mut [u8]| -> Option<usize> {
+        let left = deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero())?;
+        s.set_read_timeout(Some(left)).ok()?;
+        s.read(chunk).ok()
+    };
     let mut buf = Vec::with_capacity(1024);
     let mut chunk = [0u8; 2048];
     let head_end = loop {
-        let n = s.read(&mut chunk).ok()?;
+        let n = read(s, &mut chunk)?;
         if n == 0 {
             return None;
         }
@@ -202,7 +228,7 @@ fn read_request(s: &mut TcpStream) -> Option<Http> {
     let len: usize = headers.get("content-length").and_then(|v| v.parse().ok()).unwrap_or(0).min(64 * 1024);
     let mut body = buf[head_end + 4..].to_vec();
     while body.len() < len {
-        let n = s.read(&mut chunk).ok()?;
+        let n = read(s, &mut chunk)?;
         if n == 0 {
             break;
         }
@@ -252,12 +278,35 @@ fn host_ok(host: &str) -> bool {
     h.eq_ignore_ascii_case("localhost") || h.parse::<IpAddr>().is_ok()
 }
 
+/// False for requests a page on another site makes through the visitor's browser (CSRF, and reading
+/// through `<img>`/`<script>` GETs such as /nova/request?q=...). Local plugin pages (Stream Deck, OBS
+/// docks) run from file:// and send Origin "null" or "file://".
+fn origin_ok(method: &str, path: &str, host: &str, hd: &HashMap<String, String>) -> bool {
+    let get = |k: &str| hd.get(k).map(String::as_str);
+    match get("origin") {
+        // shortcut: a sandboxed iframe on any site also sends Origin null (Chrome's local-network prompt covers Chrome); pair plugins with a token if that has to be closed
+        Some(o) if o == "null" || o.starts_with("file://") => return true,
+        Some(o) if !o.strip_prefix("http://").is_some_and(|rest| rest.eq_ignore_ascii_case(host)) => return false,
+        _ => {}
+    }
+    if !matches!(get("sec-fetch-site"), Some("cross-site" | "same-site")) {
+        return true; // same-origin, typed/bookmarked, or not a browser
+    }
+    if method != "GET" {
+        return false;
+    }
+    // links to the pages may come from anywhere; pictures have no side effects, stay opaque to a foreign
+    // page, and a file:// page's plain <img> sends no Origin, so it cannot be told from a website's
+    (get("sec-fetch-mode") == Some("navigate") && matches!(path, "/" | "/remote" | "/overlay"))
+        || path.starts_with("/api/artwork/")
+        || matches!(path, "/icon.png" | "/nocover.jpg")
+}
+
 fn cookie(h: &Http, name: &str) -> Option<String> {
     h.headers.get("cookie")?.split(';').filter_map(|c| c.trim().split_once('=')).find(|(k, _)| *k == name).map(|(_, v)| v.to_string())
 }
 
 fn serve(mut s: TcpStream) {
-    let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = s.set_write_timeout(Some(Duration::from_secs(5)));
     let _ = s.set_nodelay(true);
     let peer = s.peer_addr().map(|a| a.ip()).ok();
@@ -272,14 +321,8 @@ fn serve(mut s: TcpStream) {
     if !local && (!LAN.load(Ordering::Acquire) || key.is_empty() || given.as_deref() != Some(key.as_str())) {
         return write(&mut s, Resp { status: 401, ctype: "text/plain; charset=utf-8", body: crate::lang::tr("Nova: access key required (copy the remote URL from the Nova menu).").into(), art: None }, &[]);
     }
-    if h.method == "POST" {
-        // a page on another site must not drive the player through the browser (CSRF)
-        if let Some(o) = h.headers.get("origin") {
-            let same = o.strip_prefix("http://").is_some_and(|rest| rest.eq_ignore_ascii_case(&host));
-            if !same && o != "null" && !o.starts_with("file://") {
-                return write(&mut s, Resp::code(403), &[]);
-            }
-        }
+    if !origin_ok(&h.method, &h.path, &host, &h.headers) {
+        return write(&mut s, Resp::code(403), &[]);
     }
     let mut set_cookie = if !local && h.path == "/remote" { format!("Set-Cookie: nova_key={key}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000\r\n") } else { String::new() };
     // local plugin pages (Stream Deck, OBS docks) run from file:// and need CORS for JSON POSTs and canvas artwork
@@ -320,9 +363,9 @@ fn ask(h: &Http) -> Option<Resp> {
         return None;
     }
     let (tx, rx) = channel();
-    INBOX.lock().unwrap().push(Req { method: h.method.clone(), path: h.path.clone(), query: h.query.clone(), body: h.body.clone(), reply: tx });
+    INBOX.lock().unwrap().push(Req { method: h.method.clone(), path: h.path.clone(), query: h.query.clone(), body: h.body.clone(), reply: tx, at: Instant::now() });
     unsafe { crate::win::PostMessageW(hwnd as _, WM_WEB, 0, 0) };
-    rx.recv_timeout(Duration::from_secs(3)).ok()
+    rx.recv_timeout(ASK_TIMEOUT).ok()
 }
 
 fn reason(code: u16) -> &'static str {
@@ -339,14 +382,16 @@ fn reason(code: u16) -> &'static str {
 }
 
 fn write(s: &mut TcpStream, r: Resp, extra: &[u8]) {
-    let head = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n",
+    let mut out = format!(
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n",
         r.status, reason(r.status), r.ctype, r.body.len()
-    );
-    let _ = s.write_all(head.as_bytes());
-    let _ = s.write_all(extra);
-    let _ = s.write_all(b"\r\n");
-    let _ = s.write_all(&r.body);
+    )
+    .into_bytes();
+    out.reserve(extra.len() + 2 + r.body.len());
+    out.extend_from_slice(extra);
+    out.extend_from_slice(b"\r\n");
+    out.extend_from_slice(&r.body);
+    let _ = s.write_all(&out); // one send: no small packets with TCP_NODELAY
 }
 fn write_raw(s: &mut TcpStream, text: &str) {
     let _ = s.write_all(text.as_bytes());
@@ -356,17 +401,18 @@ fn write_raw(s: &mut TcpStream, text: &str) {
 fn sse(mut s: TcpStream, mut h: Http) {
     h.method = "GET".into();
     h.path = "/api/query".into();
-    if s.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: keep-alive\r\n\r\n").is_err() {
+    let run = RUN.load(Ordering::Acquire);
+    if s.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: keep-alive\r\n\r\n").is_err() {
         return;
     }
     let mut seen = u64::MAX;
     loop {
         let v = {
             let g = PUB.lock().unwrap();
-            let (g, _) = CHANGED.wait_timeout_while(g, Duration::from_secs(20), |p| p.version == seen && HWND.load(Ordering::Acquire) != 0).unwrap();
+            let (g, _) = CHANGED.wait_timeout_while(g, Duration::from_secs(20), |p| p.version == seen && RUN.load(Ordering::Acquire) == run).unwrap();
             g.version
         };
-        if HWND.load(Ordering::Acquire) == 0 {
+        if RUN.load(Ordering::Acquire) != run {
             return;
         }
         let msg = if v != seen {
@@ -390,6 +436,7 @@ fn mime(b: &[u8]) -> &'static str {
         [0xFF, 0xD8, ..] => "image/jpeg",
         [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "image/webp",
         [b'G', b'I', b'F', ..] => "image/gif",
+        [b'B', b'M', ..] => "image/bmp",
         _ => "application/octet-stream",
     }
 }
@@ -399,7 +446,8 @@ fn read_art(path: &str) -> Option<Vec<u8>> {
         return None;
     }
     let p = Path::new(path);
-    crate::img::embedded_art(p).or_else(|| crate::img::folder_art(p))
+    // named covers only: "any picture in the folder" could put a personal photo on stream
+    crate::img::embedded_art(p).or_else(|| crate::img::folder_art(p, false))
 }
 
 /// Cover bytes of the playing track, read once per track.
@@ -421,29 +469,30 @@ fn current_cover() -> Option<Arc<Vec<u8>>> {
 }
 
 /// Keeps `nowplaying.txt` and `cover.jpg` in the stream folder current, for OBS text/image sources and bots.
-fn watch_files() {
+fn watch_files(run: u32) {
     let (mut seen, mut last_path, mut last_line) = (0u64, None::<String>, None::<String>);
     loop {
         let (path, line) = {
             let g = PUB.lock().unwrap();
-            let g = CHANGED.wait_while(g, |p| p.version == seen && HWND.load(Ordering::Acquire) != 0).unwrap();
+            let g = CHANGED.wait_while(g, |p| p.version == seen && RUN.load(Ordering::Acquire) == run).unwrap();
             seen = g.version;
             (g.path.clone(), g.line.clone())
         };
-        if HWND.load(Ordering::Acquire) == 0 {
+        if RUN.load(Ordering::Acquire) != run {
             return;
         }
         let Some(dir) = STREAM_DIR.lock().unwrap().clone() else { continue };
         let _ = std::fs::create_dir_all(&dir);
-        if last_line.as_deref() != Some(line.as_str()) {
-            let _ = std::fs::write(dir.join("nowplaying.txt"), line.as_bytes());
+        // atomic, so OBS never shows half a file; a failed write (file held open) is retried at the next change
+        if last_line.as_deref() != Some(line.as_str()) && crate::npfile::write_atomic(&dir.join("nowplaying.txt"), line.as_bytes()).is_ok() {
             last_line = Some(line);
         }
         if last_path.as_deref() != Some(path.as_str()) && !path.is_empty() {
             // shortcut: always named cover.jpg even when the bytes are PNG; OBS sniffs the content
             let bytes = current_cover();
-            let _ = std::fs::write(dir.join("cover.jpg"), bytes.as_deref().map_or(NOCOVER, |b| b.as_slice()));
-            last_path = Some(path);
+            if crate::npfile::write_atomic(&dir.join("cover.jpg"), bytes.as_deref().map_or(NOCOVER, |b| b.as_slice())).is_ok() {
+                last_path = Some(path);
+            }
         }
     }
 }
@@ -512,6 +561,27 @@ mod tests {
     fn hosts() {
         assert!(host_ok("localhost:8880") && host_ok("127.0.0.1:8880") && host_ok("[::1]:8880") && host_ok("192.168.1.20:8880"));
         assert!(!host_ok("evil.example:8880") && !host_ok(""));
+    }
+    #[test]
+    fn origins() {
+        let host = "localhost:8880";
+        let ok = |method: &str, path: &str, hd: &[(&str, &str)]| origin_ok(method, path, host, &hd.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect());
+        // the pages themselves, curl, and the phone (no Sec-Fetch headers on plain-http LAN addresses)
+        assert!(ok("GET", "/api/player", &[("sec-fetch-site", "same-origin")]));
+        assert!(ok("GET", "/api/player", &[]));
+        assert!(ok("POST", "/api/player/next", &[("origin", "http://LOCALHOST:8880")]));
+        // Stream Deck / OBS dock pages from file://
+        assert!(ok("GET", "/api/query", &[("origin", "null"), ("sec-fetch-site", "cross-site")]));
+        assert!(ok("POST", "/api/player/next", &[("origin", "file://"), ("sec-fetch-site", "cross-site")]));
+        assert!(ok("GET", "/api/artwork/current", &[("sec-fetch-site", "cross-site"), ("sec-fetch-mode", "no-cors")]));
+        // other sites
+        assert!(!ok("GET", "/api/player", &[("origin", "https://evil.example")]));
+        assert!(!ok("POST", "/api/player/next", &[("origin", "http://localhost:3000"), ("sec-fetch-site", "same-site")]));
+        assert!(!ok("GET", "/nova/request", &[("sec-fetch-site", "cross-site"), ("sec-fetch-mode", "no-cors")]));
+        assert!(!ok("GET", "/nova/request", &[("sec-fetch-site", "cross-site"), ("sec-fetch-mode", "navigate")]));
+        assert!(!ok("POST", "/api/player/next", &[("sec-fetch-site", "same-site")]));
+        // a link to the remote from anywhere
+        assert!(ok("GET", "/remote", &[("sec-fetch-site", "cross-site"), ("sec-fetch-mode", "navigate")]));
     }
     #[test]
     fn json_fields() {
