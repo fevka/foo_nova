@@ -15,8 +15,11 @@ repaints only what changed.
 - **Now playing:** large cover, title / artist / album / year, format line (e.g. FLAC · 24-bit · 44.1 kHz),
   synced lyrics from `.lrc` files and tags; missing ones are downloaded from LRCLIB (lrclib.net) once and
   saved to `profile\lyrics` (switch: Settings > Appearance > Download lyrics), seek bar, volume, playback order.
-- **Playlists:** tabs, multi-select (Ctrl / Shift), drag-and-drop from Explorer, Delete, undo / redo,
-  rename (F2), search, right-click menu.
+- **Playlists:** a playlist selector (double-click renames) with a **+** button for add files / folder /
+  location, load / save playlist and new (smart) playlist; multi-select (Ctrl / Shift), drag rows to reorder,
+  drop files from Explorer onto a row, cut / copy / paste, Delete, undo / redo, search (Enter plays the first
+  match), right-click menu with foobar2000's full track menu, queue badges (Q or middle-click), tooltips on
+  every icon button. foobar2000's own keyboard shortcuts (Ctrl+P, Alt+Enter, your own) work in Nova.
 - **Queue:** *Queue* at the top of the playlist list opens the play queue: remove (Delete), reorder (drag or
   Alt+↑ / Alt+↓), *Clear queue*, double-click to play a queued track now.
 - **Sleep timer:** in the playback order list and the ☰ menu: 15 to 90 minutes, the end of the current track,
@@ -114,8 +117,13 @@ Uninstall: remove Nova on the Components page and choose another interface modul
 | Key | Action |
 |---|---|
 | Space | Play / pause |
-| ← / → | Seek 5 s |
-| ↑ / ↓, Home / End | Move in the playlist |
+| ← / → | Seek 5 s (with Shift: 30 s); the mouse wheel over the seek bar also seeks |
+| Ctrl+↑ / Ctrl+↓, + / - | Volume up / down 1 dB |
+| ↑ / ↓, Home / End, Page Up / Page Down | Move in the playlist (Shift extends the selection) |
+| Typing letters | Jump to the first track that starts with them |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste tracks |
+| Q, middle-click | Add to / remove from the playback queue |
+| Mouse back / forward buttons | Previous / next track |
 | Enter | Play the selected track |
 | Delete | Remove selected tracks |
 | Ctrl+A | Select all |

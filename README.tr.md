@@ -15,8 +15,12 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
 - **Şimdi çalıyor:** büyük kapak, başlık / sanatçı / albüm / yıl, biçim satırı (örn. FLAC · 24-bit · 44.1 kHz),
   `.lrc` dosyalarından ve etiketlerden senkron şarkı sözü; eksik olanlar LRCLIB'den (lrclib.net) bir kez indirilip
   `profile\lyrics` klasörüne kaydedilir (anahtar: Ayarlar > Görünüm > Şarkı sözlerini indir), seekbar, ses, çalma sırası.
-- **Playlist'ler:** sekmeler, çoklu seçim (Ctrl / Shift), Explorer'dan sürükle-bırak, Delete, geri al / yinele,
-  yeniden adlandırma (F2), arama, sağ tık menüsü.
+- **Playlist'ler:** liste seçici (çift tık yeniden adlandırır) ve yanında **+** düğmesi: dosya / klasör /
+  konum ekleme, liste yükleme / kaydetme, yeni (akıllı) liste; çoklu seçim (Ctrl / Shift), satırları
+  sürükleyerek sıralama, Explorer'dan bir satırın üstüne dosya bırakma, kes / kopyala / yapıştır, Delete,
+  geri al / yinele, arama (Enter ilk eşleşmeyi çalar), foobar2000'in tam parça menüsüyle sağ tık, sıra
+  işaretleri (Q ya da orta tık), her simge düğmesinde ipucu. foobar2000'in kendi kısayolları (Ctrl+P,
+  Alt+Enter, kendi tanımladıkların) Nova'da da çalışır.
 - **Sıra (kuyruk):** playlist listesinin başındaki *Sıra* çalma kuyruğunu açar: kaldır (Delete), sırala (sürükle ya da
   Alt+↑ / Alt+↓), *Sırayı temizle*, çift tıkla kuyruktaki parçayı hemen çal.
 - **Uyku zamanlayıcısı:** çalma sırası listesinde ve ☰ menüsünde: 15 - 90 dakika, çalan parçanın sonu ya da
@@ -116,8 +120,13 @@ Kaldırma: Components sayfasında Nova'yı kaldır ve başka bir arayüz modül�
 | Tuş | İşlev |
 |---|---|
 | Space | Oynat / duraklat |
-| ← / → | 5 sn sar |
-| ↑ / ↓, Home / End | Playlist'te gezin |
+| ← / → | 5 sn sar (Shift ile 30 sn); seekbar üstünde fare tekerleği de sarar |
+| Ctrl+↑ / Ctrl+↓, + / - | Sesi 1 dB aç / kıs |
+| ↑ / ↓, Home / End, Page Up / Page Down | Playlist'te gezin (Shift seçimi genişletir) |
+| Harf yazmak | O harflerle başlayan ilk parçaya atla |
+| Ctrl+C / Ctrl+X / Ctrl+V | Parçaları kopyala / kes / yapıştır |
+| Q, orta tık | Çalma sırasına ekle / sıradan çıkar |
+| Farenin geri / ileri tuşları | Önceki / sonraki parça |
 | Enter | Seçili parçayı çal |
 | Delete | Seçili parçaları kaldır |
 | Ctrl+A | Tümünü seç |
