@@ -156,7 +156,9 @@ Bu tablo 2026-12-17'de, v0.1.6 koduna (ve `feat-services` dalına) göre yeniden
 | Diller | var | İngilizce (kaynak) + Türkçe yerleşik, `.lang` dosyalarıyla başka diller (`lang.rs`) |
 | Explorer'dan sürükle-bırak | var | Bırakılan satırın önüne ekler (`fb::add_locations`); eski çekirdekte `/add` komut satırı |
 | Şarkı sözü | var | Yerel .lrc, etiket, `profile\lyrics`; eksikler LRCLIB'den indirilir (anahtarı var, `lyrics.rs`). Senkron. |
-| Görselleştirme | var | Alt çubukta spektrum (4 stil) + Görsel sekmesi: spektrum, spektrogram, tepe/RMS, osiloskop (`vis.rs`). Yalnızca çalarken. |
+| Görselleştirme | var | Alt çubukta spektrum (4 stil) + Görsel sekmesi: spektrum, spektrogram, tepe/RMS, osiloskop, gürlük (`vis.rs`, hesap `loud.rs`). Yalnızca çalarken. |
+| Sanatçı bilgisi | var | Varsayılan kapalı. Çalan sanatçının yanındaki "i" Wikipedia özetini açar; önbellek `profile\nova\bio`, 30 gün (`bio.rs`). |
+| Tema paketi | var | `.novatheme`: tema .ini + resmi tek dosyada, yedek arşivi biçiminde (`designer.rs`). |
 | Kapak | kısmi | Yalnızca FLAC, ID3v2 ve MP4 gömülü kapakları ile klasör resimleri. APE/WavPack/Ogg/Opus gömülü kapakları ve akış kapakları çekirdek API'si kullanılmadığı için yok. |
 | Çökme güvenliği | kısmi | `panic=abort` + `nova-panic.log`; nova.cfg geçici dosya + yeniden adlandırma ile yazılır. Bkz. R2-R4. |
 | Çökme bildirimi | var | Açılışta `nova-panic.log` son onaylanandan yeniyse: üst çubukta bir satır, ☰ > Nova menüsünde ve Ayarlar > Servisler'de "Günlüğü aç / Raporu kopyala / Yoksay". Otomatik gönderim yok (`services.rs`). |
@@ -179,7 +181,9 @@ Bu tablo 2026-12-17'de, v0.1.6 koduna (ve `feat-services` dalına) göre yeniden
 - `update.rs`: "nova-update" iş parçacığı günde en çok bir kez, tek istek. Sonuç bir `Mutex<String>` içinde durur; menü açılırken okunur, pencereye mesaj gönderilmez.
 - `backup.rs`: kendi arşiv biçimi; geri yüklemede adlar beyaz listeden geçer (`nova.cfg`, `nova/themes/*`, `nova/lang/*.lang`). Geri yükleme ve sıfırlama `App::apply_config(varsayılanlar)` + `apply_config(yedek)` ile yeniden başlatmadan uygulanır; varsayılan metin `App::new` içinde, ayar dosyası okunmadan önce `config_text()` ile alınır.
 - `services.rs`: nova.cfg anahtarları (`scrobble_lb`, `lb_token`, `update_check`, `update_day`, `update_new`, `crash_ack`), komut kimlikleri (900-911), ☰ menüsü satırları ve çökme bildirimi.
-- Her ağ servisi varsayılan kapalıdır ve Ayarlar'da anahtarı vardır: LRCLIB sözleri (tek istisna: varsayılan açık), ListenBrainz, GitHub güncelleme denetimi.
+- `bio.rs`: panel açılınca "nova-bio" iş parçacığı en çok 5 başlık dener, sonucu önbelleğe yazar ve `WM_BIO_READY` (WM_APP+11) gönderir. 200 ve 404 dışındaki yanıtlar önbelleğe yazılmaz.
+- `loud.rs`: `Spectrum::pcm_since` ile kendi konumunu tutar; filtre bankasının `pcm_new` konumunu değiştirmez. Yalnızca Gürlük görünümü ekrandayken çalışır.
+- Her ağ servisi varsayılan kapalıdır ve Ayarlar'da anahtarı vardır: LRCLIB sözleri (tek istisna: varsayılan açık), ListenBrainz, Wikipedia, GitHub güncelleme denetimi.
 
 ### Beefweb uçları: Stream Deck eklentilerinin çağırdıkları
 

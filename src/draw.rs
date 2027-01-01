@@ -446,7 +446,20 @@ impl App {
             if self.np.valid {
                 let np = self.np.clone();
                 self.g.text(&np.title, Rect::new(i.l, i.t, i.r, i.t + 30.0), 21.0, BOLD, Align::Center, t.text);
-                self.g.text(&np.artist, Rect::new(i.l, i.t + 30.0, i.r, i.t + 54.0), 15.0, SEMIBOLD, Align::Center, self.accent);
+                match self.bio_chip() {
+                    Some(c) => {
+                        // the artist line leaves room for the "i" on both sides, so it stays centred
+                        self.g.text(&np.artist, Rect::new(i.l + 22.0, i.t + 30.0, i.r - 22.0, i.t + 54.0), 15.0, SEMIBOLD, Align::Center, self.accent);
+                        let (on, hot) = (self.bio.is_some(), self.hover == Hit::NpArtist);
+                        if on {
+                            self.g.circle(c.cx(), c.cy(), c.w() / 2.0, self.accent);
+                        } else {
+                            self.g.round_stroke(c.inset(0.5, 0.5), c.w() / 2.0, if hot { self.accent } else { t.dim }, 1.2);
+                        }
+                        self.g.text("i", c, 11.5, BOLD, Align::Center, if on { t.bg } else if hot { self.accent } else { t.dim });
+                    }
+                    None => self.g.text(&np.artist, Rect::new(i.l, i.t + 30.0, i.r, i.t + 54.0), 15.0, SEMIBOLD, Align::Center, self.accent),
+                }
                 let mut alb = np.album.clone();
                 if !np.year.is_empty() {
                     alb = format!("{alb}  ·  {}", np.year);
@@ -463,7 +476,7 @@ impl App {
             }
         }
         let lr = self.lyrics_rect();
-        if dirty.intersects(&lr) {
+        if dirty.intersects(&lr) && !self.bio_view(lr) {
             self.lyrics_view(lr);
         }
     }

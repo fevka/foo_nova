@@ -27,6 +27,11 @@ impl Drop for H {
 /// One request to `https://host/path`. `headers` are "Name: value\r\n" lines (may be empty).
 /// Returns the status code and the body (at most 2 MB); None when the server was not reached.
 pub fn request(method: &str, host: &str, path: &str, headers: &str, body: &[u8]) -> Option<(u32, String)> {
+    request_bytes(method, host, path, headers, body).map(|(s, b)| (s, String::from_utf8_lossy(&b).into_owned()))
+}
+
+/// `request` with the body as bytes (pictures). WinHTTP follows redirects, except from https to http.
+pub fn request_bytes(method: &str, host: &str, path: &str, headers: &str, body: &[u8]) -> Option<(u32, Vec<u8>)> {
     let w = |s: &str| crate::gfx::utf16(&format!("{s}\0"));
     unsafe {
         let agent = w(&format!("Nova/{} (https://github.com/fevka/foo_nova)", crate::VERSION));
@@ -63,6 +68,6 @@ pub fn request(method: &str, host: &str, path: &str, headers: &str, body: &[u8])
                 return None;
             }
         }
-        Some((status, String::from_utf8_lossy(&out).into_owned()))
+        Some((status, out))
     }
 }

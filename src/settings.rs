@@ -105,6 +105,7 @@ pub enum Key {
     Discord,
     Scrobble,
     UpdateCheck,
+    ArtistBio,
 }
 
 pub struct Settings {
@@ -252,6 +253,7 @@ impl App {
             Key::Discord => self.stream.discord_on,
             Key::Scrobble => self.svc.lb_on,
             Key::UpdateCheck => self.svc.update_on,
+            Key::ArtistBio => self.bio_on,
         }
     }
 
@@ -280,7 +282,7 @@ impl App {
     }
 
     fn settings_paint(&mut self) {
-        const ALL_KEYS: [Key; 25] = [Key::Scrobble, Key::UpdateCheck, Key::WebOn, Key::Spectrum, Key::Waveform, Key::LyricsOnline, Key::Hub, Key::HubPop, Key::HubCloseMin, Key::HubFullscreen, Key::Lan, Key::Requests, Key::Safe, Key::NpFile, Key::OvCover, Key::OvProgress, Key::OvAlbum, Key::OvTime, Key::AccentCover, Key::OvLyric, Key::OvNext, Key::OvBy, Key::Moderate, Key::History, Key::Discord];
+        const ALL_KEYS: [Key; 26] = [Key::Scrobble, Key::UpdateCheck, Key::ArtistBio, Key::WebOn, Key::Spectrum, Key::Waveform, Key::LyricsOnline, Key::Hub, Key::HubPop, Key::HubCloseMin, Key::HubFullscreen, Key::Lan, Key::Requests, Key::Safe, Key::NpFile, Key::OvCover, Key::OvProgress, Key::OvAlbum, Key::OvTime, Key::AccentCover, Key::OvLyric, Key::OvNext, Key::OvBy, Key::Moderate, Key::History, Key::Discord];
         const ALL_PICKS: [Pick; 18] = [Pick::DCorners, Pick::DBars, Pick::LibMode, Pick::HubStyle, Pick::HubSize, Pick::HubPos, Pick::HubLayer, Pick::HubMode, Pick::HubAlign, Pick::OvStyle, Pick::OvPos, Pick::OvHide, Pick::OvScale, Pick::DStyle, Pick::DGlow, Pick::DBg, Pick::DDim, Pick::ReqMax];
         // only the Requests & Discord page reads these
         let on_requests = self.settings.as_ref().is_some_and(|st| st.section == SEC_REQUESTS);
@@ -521,8 +523,11 @@ impl App {
                     g.text(tr(name), Rect::new(cx, cy + ch + 5.0, cx + cw, cy + ch + 22.0), 11.5, if sel { SEMIBOLD } else { 400 }, Align::Left, if sel { t.text } else { t.dim });
                     add(r, act);
                 }
-                button!(Rect::xywh(x0, H - 52.0, 190.0, 32.0), "Open themes folder…", Act::Cmd(crate::ui::id::THEME_DIR));
-                button!(Rect::xywh(x0 + 200.0, H - 52.0, 190.0, 32.0), "Designer", Act::Section(2));
+                let bw = (x1 - x0 - 30.0) / 4.0;
+                button!(Rect::xywh(x0, H - 52.0, bw, 32.0), "Open themes folder…", Act::Cmd(crate::ui::id::THEME_DIR));
+                button!(Rect::xywh(x0 + bw + 10.0, H - 52.0, bw, 32.0), "Designer", Act::Section(2));
+                button!(Rect::xywh(x0 + (bw + 10.0) * 2.0, H - 52.0, bw, 32.0), "Export pack…", Act::Cmd(crate::ui::id::THEME_PACK_EXPORT));
+                button!(Rect::xywh(x0 + (bw + 10.0) * 3.0, H - 52.0, bw, 32.0), "Import pack…", Act::Cmd(crate::ui::id::THEME_PACK_IMPORT));
             }
             2 => {
                 let slots = [t.bg, t.panel, t.line, t.text, t.dim, t.faint, a];
@@ -712,6 +717,7 @@ impl App {
                     button!(Rect::xywh(x0, y, 230.0, 32.0), "Open release page", Act::Cmd(crate::services::id::UPDATE_PAGE));
                     y += 32.0;
                 }
+                switch!(Key::ArtistBio, "Artist info from Wikipedia", tr("An \"i\" next to the playing artist opens their Wikipedia summary and photo. Asked for only when you open it; kept in profile\\nova\\bio for 30 days."));
                 y += 20.0;
                 group!("BACKUP");
                 let bw = (x1 - x0 - 20.0) / 3.0;
@@ -944,6 +950,11 @@ impl App {
                 Key::UpdateCheck => {
                     self.svc.update_on = !self.svc.update_on;
                     self.update_check();
+                }
+                Key::ArtistBio => {
+                    self.bio_on = !self.bio_on;
+                    self.bio = None;
+                    self.invalidate_all(); // the "i" next to the artist comes and goes
                 }
                 Key::AccentCover => {
                     self.theme.accent = if self.theme.accent.is_some() { None } else { Some(self.accent) };

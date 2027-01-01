@@ -44,15 +44,21 @@ repaints only what changed.
   foobar2000 autoplaylist, marked ✦ in the playlist selector. Nova creates it only from queries it can verify
   itself; anything else is handed to foobar2000's own search window, which has "Create autoplaylist".
 - **Visualisations:** stereo spectrum, spectrogram, peak / RMS meters, oscilloscope, **Nova** (a
-  kaleidoscope round a pulsing orb), **Ridges** (the last seconds stacked into a mountain range) and
-  **Tunnel** (past spectra flying into the centre); spectrum style bars / thin / LED / peaks. The bands come
+  kaleidoscope round a pulsing orb), **Ridges** (the last seconds stacked into a mountain range),
+  **Tunnel** (past spectra flying into the centre) and **Loudness**; spectrum style bars / thin / LED / peaks. The bands come
   from a filter bank, one band-pass filter per band instead of an FFT, so bass notes show as they are
   played; it runs only while a spectrum is on screen.
+- **Loudness meter** (Visual > *Loudness*): momentary (400 ms) and short-term (3 s) loudness in LUFS after
+  ITU-R BS.1770, integrated loudness of the track (with both gates; it covers the part played while this view
+  is open), true peak of the left and right channel (4x oversampling with Nova's own filter, so a reading can
+  be a few tenths of a dB off a certified meter) and a pair of analogue VU needles (0 VU = -18 dBFS).
+- **Artist info** (off by default): an **i** next to the playing artist opens their Wikipedia summary and
+  photo in place of the lyrics (see [Services and privacy](#services-and-privacy)).
 - **Window modes:** full window, always-on-top mini player, TV mode (F11).
 - **Hub:** a small floating strip at the screen edge (Island / Compact / Control modes) that opens into a
   player card on hover; can stay below other windows.
 - **Themes:** 9 built-in themes, a live designer (colours, flat / glass / cyber style, corners, glow,
-  background picture or blurred cover) and your own `.ini` themes.
+  background picture or blurred cover), your own `.ini` themes, and theme packs to share them.
 - **Streamer kit** (off until you switch on the web server):
   - OBS overlay with 5 styles, configurable live from the settings.
   - Phone / tablet remote in the browser.
@@ -145,7 +151,7 @@ Uninstall: remove Nova on the Components page and choose another interface modul
 ### Settings (☰ > Settings)
 
 - **Appearance:** language, spectrum, waveform seek bar, window mode, library layout.
-- **Themes:** click a card to apply; *Open themes folder…*.
+- **Themes:** click a card to apply; *Open themes folder…*, *Export pack…*, *Import pack…*.
 - **Designer:** colours, style, corners, spectrum, glow, background; *Save as theme…*.
 - **Hub:** on/off, mode, position (bottom / top), style, size, alignment, layer, close to the taskbar.
 - **Streamer kit:** network access, song requests, stream-safe mode, `nowplaying.json`, copy buttons.
@@ -154,7 +160,7 @@ Uninstall: remove Nova on the Components page and choose another interface modul
 - **Requests & Discord:** approve requests first, longest requested track, banned users, banned words
   and tracks, save play history, Discord Rich Presence and its application ID, the list of requests
   waiting for approval. Text rows open an edit box when clicked (Enter keeps, Esc cancels).
-- **Services:** ListenBrainz scrobbling and token, update check, settings backup, crash report.
+- **Services:** ListenBrainz scrobbling and token, update check, artist info from Wikipedia, settings backup, crash report.
 
 Each visual option is picked from a small drawing of what it changes:
 
@@ -223,6 +229,7 @@ or your own network.
 | Lyrics download | on | Settings > Appearance > Download lyrics | Artist and title of a track that has no lyrics, to `lrclib.net`. |
 | Scrobbling | off | Settings > Services > Scrobble to ListenBrainz | Artist, title, album and length of the track, the time it started and your token, to `api.listenbrainz.org`. |
 | Update check | off | Settings > Services > Check for updates | One request a day at start-up to `api.github.com` for Nova's newest release tag. No data about you or your music. |
+| Artist info | off | Settings > Services > Artist info from Wikipedia | The name of the playing artist, to `en.wikipedia.org`, only when you press the **i**; the photo comes from `thumb.wikimedia.org` or `upload.wikimedia.org`. |
 
 **Scrobbling (ListenBrainz).** Copy your user token from <https://listenbrainz.org/settings/>, then
 **Settings > Services > Paste token from clipboard** and switch scrobbling on. The token is kept in `nova.cfg` and never shown.
@@ -234,6 +241,11 @@ component, and a browser sign-in flow.
 
 **Update check.** When a newer release exists, the ☰ > Nova menu and the Services page show
 *Update available: vX*; clicking it opens the release page. Nova never downloads or installs anything.
+
+**Artist info.** Nova looks for an article with the artist's name (then "(band)", "(musician)" and so on) and
+shows it only when it is about a musical act; disambiguation pages are skipped. A wrong match is still possible
+for common names. Text and photo are kept in `profile\nova\bio` and asked for again after 30 days. The text is
+from Wikipedia under CC BY-SA; the line under it opens the article.
 
 **Backup.** *Export settings…* writes one `.novabackup` file with `nova.cfg`, your themes (with their
 pictures) and your language files. *Import settings…* restores it after a confirmation, without a restart;
@@ -273,6 +285,11 @@ bars = led               ; bars | thin | led | peaks
 Built-in: Midnight, Light, AMOLED, Vinyl, Neon, High contrast, Cyber, Hologram, Aurora.
 The Designer writes this file for you (*Save as theme…*).
 
+**Theme packs.** *Settings > Themes > Export pack…* writes the theme in use and its picture into one
+`.novatheme` file; *Import pack…* installs one and applies it. Only your own themes can be exported (save a
+built-in one from the Designer first). An import never overwrites: a name that is taken becomes
+*Name (2)*. Packs over 24 MB, with unsafe file names or with anything but one theme and one picture are refused.
+
 ## Translations
 
 Copy `profile\nova\lang\_template.lang` to `<code>.lang` (e.g. `de.lang`), fill in the right-hand side and
@@ -287,6 +304,7 @@ pick it in **Settings > Appearance > Language**.
 | `nova\lang\_template.lang` | translation template |
 | `nova\stream\` | stream files, only when that option is on |
 | `nova\waveforms\` | waveforms of played tracks, only with the waveform seek bar on (at most 50 MB) |
+| `nova\bio\` | Wikipedia summaries and photos of artists you opened, only with artist info on |
 | `nova\scrobble-queue.txt` | listens not yet sent to ListenBrainz, only while scrobbling is on |
 | `nova-panic.log` | the reason of the last crash, if there was one |
 | `nova\history.txt` | the last played tracks (one tab-separated line each), only when *Save play history* is on |
@@ -302,7 +320,7 @@ powershell -File package.ps1   # builds and writes dist\foo_nova.fb2k-component
 
 Source map: `lib.rs` (component entry), `fb.rs` (foobar2000 services, hand-written vtables), `ui.rs`
 (user_interface, window procedure), `app.rs` (state and input), `draw.rs` / `gfx.rs` (Direct2D drawing),
-`vis.rs` (visualisations), `hub.rs`, `settings.rs`, `designer.rs`, `theme.rs`, `lang.rs`, `web.rs` / `api.rs`
+`vis.rs` (visualisations), `loud.rs` (loudness meter), `bio.rs` (artist info), `hub.rs`, `settings.rs`, `designer.rs`, `theme.rs`, `lang.rs`, `web.rs` / `api.rs`
 (HTTP server and API), `npfile.rs`, `net.rs` (HTTPS), `scrobble.rs`, `update.rs`, `backup.rs`, `services.rs`. The architecture notes are in [docs/MIMARI.md](docs/MIMARI.md) (Turkish).
 
 The foobar2000 SDK was used only as a reference for the binary interface; none of it is part of this code.

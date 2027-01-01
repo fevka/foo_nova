@@ -89,7 +89,7 @@ fn same(a: &str, b: &str) -> bool {
     a.contains(&b) || b.contains(&a)
 }
 
-fn enc(s: &str) -> String {
+pub(crate) fn enc(s: &str) -> String {
     let mut o = String::new();
     for b in s.bytes() {
         match b {

@@ -1,4 +1,5 @@
-//! The Visualizer view: stereo spectrum, spectrogram, peak/RMS meters, oscilloscope, Nova, ridges and tunnel.
+//! The Visualizer view: stereo spectrum, spectrogram, peak/RMS meters, oscilloscope, Nova, ridges, tunnel
+//! and loudness (the arithmetic is in loud.rs).
 //! Band modes read the filter bank (bank.rs) through `App::levels`.
 //! Data comes from foobar2000's visualisation stream on the 33 ms play timer; nothing runs when paused,
 //! stopped, minimised or when another view is shown.
@@ -11,7 +12,8 @@ use crate::lang::tr;
 pub const BANDS: usize = crate::bank::BANDS;
 const GRAM_W: usize = 240;
 const SCOPE_N: usize = 384;
-pub const MODES: [&str; 7] = ["Spectrum", "Spectrogram", "Meters", "Scope", "Nova", "Ridges", "Tunnel"];
+pub const MODES: [&str; 8] = ["Spectrum", "Spectrogram", "Meters", "Scope", "Nova", "Ridges", "Tunnel", "Loudness"];
+const LOUDNESS: u32 = 7;
 /// Echo rings the Nova mode keeps (one every 3 frames: ~1.3 s of trail).
 const RINGS: usize = 13;
 /// Ridges and tunnel: past spectra kept (one every 2 frames: ~2.4 s).
@@ -36,6 +38,9 @@ pub struct Vis {
     bass_avg: f32,
     seed: u32,
     tick: u32,
+    // Loudness mode, with its own cursor into the audio stream (the filter bank keeps its own)
+    pub loud: crate::loud::Loudness,
+    loud_last: f64,
 }
 
 impl Default for Vis {
@@ -58,6 +63,8 @@ impl Default for Vis {
             bass_avg: 0.0,
             seed: 0x9E37_79B9,
             tick: 0,
+            loud: Default::default(),
+            loud_last: -1.0,
         }
     }
 }
@@ -128,7 +135,9 @@ impl App {
     /// One segment of the mode switch; they sit side by side in one frame.
     pub fn vis_chip(&self, i: u32) -> Rect {
         let m = self.main();
-        Rect::xywh(m.r - 24.0 - (MODES.len() as u32 - i) as f32 * 84.0, m.t + 13.0, 84.0, 26.0)
+        let n = MODES.len() as f32;
+        let w = ((m.w() - 108.0) / n).clamp(64.0, 84.0); // eight chips: narrower before they run into the side panel
+        Rect::xywh(m.r - 24.0 - (n - i as f32) * w, m.t + 13.0, w, 26.0)
     }
 
     pub fn update_visual(&mut self, fed: bool) {
@@ -187,6 +196,14 @@ impl App {
                         }
                     }
                 }
+            }
+            LOUDNESS => {
+                let before = v.loud_last;
+                let Some((d, ch, sr)) = sp.pcm_since(&mut v.loud_last) else { return };
+                if !(0.0..crate::fb::PCM_GAP).contains(&(v.loud_last - before)) {
+                    v.loud.gap();
+                }
+                v.loud.feed(d, ch, sr);
             }
             _ => {
                 let Some((d, ch, _)) = sp.raw(0, 0.03) else { return };
@@ -302,6 +319,7 @@ impl App {
                 self.tunnel_vis(r);
                 self.g.unclip();
             }
+            LOUDNESS => self.loudness_vis(r),
             _ => {
                 let half = r.h() / 2.0;
                 for c in 0..2 {
@@ -317,6 +335,72 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Loudness: a pair of analogue VU needles over four read-outs (momentary, short-term, integrated, true peak).
+    fn loudness_vis(&mut self, r: Rect) {
+        use crate::draw::{BOLD, NORMAL, SEMIBOLD};
+        let t = self.theme();
+        let a = self.accent;
+        let red = Color::hex(0xFF4D4D);
+        let foot = 20.0;
+        let tiles_h = (r.h() * 0.26).clamp(64.0, 96.0);
+        let meters = Rect::new(r.l, r.t, r.r, r.b - tiles_h - foot - 16.0);
+        // VU scale: needle travel follows the voltage, as on the real dial
+        let pos = |db: f64| ((10f64.powf(db / 20.0) - 0.1) / (10f64.powf(0.15) - 0.1)).clamp(-0.02, 1.03) as f32;
+        let span = 48f32.to_radians();
+        for c in 0..2 {
+            let w = (meters.w() - 16.0) / 2.0;
+            let m = Rect::xywh(meters.l + c as f32 * (w + 16.0), meters.t, w, meters.h());
+            if m.h() < 60.0 {
+                break;
+            }
+            self.g.round(m, 10.0, t.panel);
+            let (px, py) = (m.cx(), m.b - 14.0);
+            let rad = ((m.w() - 40.0) / (2.0 * span.sin())).min(m.h() - 48.0).max(20.0);
+            let at = |f: f32, rr: f32| {
+                let ang = -span + 2.0 * span * f;
+                (px + ang.sin() * rr, py - ang.cos() * rr)
+            };
+            let arc = |f0: f32, f1: f32, rr: f32| -> Vec<(f32, f32)> { (0..=24).map(|k| at(f0 + (f1 - f0) * k as f32 / 24.0, rr)).collect() };
+            self.g.polyline(&arc(0.0, pos(0.0), rad), t.dim, 1.5);
+            self.g.polyline(&arc(pos(0.0), 1.0, rad), red, 4.0);
+            for db in [-20.0, -10.0, -7.0, -5.0, -3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0] {
+                let f = pos(db);
+                let (x0, y0) = at(f, rad);
+                let (x1, y1) = at(f, rad - if db == 0.0 { 12.0 } else { 7.0 });
+                self.g.line(x0, y0, x1, y1, if db > 0.0 { red } else { t.dim }, 1.5);
+                if [-20.0, -10.0, -5.0, -3.0, 0.0, 3.0].contains(&db) {
+                    let (lx, ly) = at(f, rad + 13.0);
+                    let s = if db > 0.0 { format!("+{db}") } else { format!("{db}") };
+                    self.g.text(&s, Rect::xywh(lx - 18.0, ly - 9.0, 36.0, 18.0), 11.0, NORMAL, Align::Center, if db > 0.0 { red } else { t.faint });
+                }
+            }
+            self.g.text(if c == 0 { "VU · L" } else { "VU · R" }, Rect::new(m.l, py - rad * 0.45, m.r, py - rad * 0.45 + 20.0), 12.0, SEMIBOLD, Align::Center, t.faint);
+            let (nx, ny) = at(pos(self.vis.loud.vu_db(c)), rad + 4.0);
+            self.g.line(px, py, nx, ny, a.mix(t.text, 0.35), 2.0);
+            self.g.circle(px, py, 6.0, t.text.alpha(0.85));
+        }
+        let l = &self.vis.loud;
+        let db = |v: f64| if v.is_finite() { format!("{v:.1}") } else { "–".to_string() };
+        let tiles = [
+            (tr("Momentary"), db(l.momentary), "LUFS"),
+            (tr("Short-term"), db(l.short), "LUFS"),
+            (tr("Integrated"), db(l.integrated), "LUFS"),
+            (tr("True peak"), format!("{} / {}", db(l.peak_db(0)), db(l.peak_db(1))), "dBTP"),
+        ];
+        let over = l.peak_db(0).max(l.peak_db(1)) > -1.0; // above the usual -1 dBTP ceiling
+        let ty = r.b - tiles_h - foot - 6.0;
+        let tw = (r.w() - 3.0 * 12.0) / 4.0;
+        for (i, (label, val, unit)) in tiles.into_iter().enumerate() {
+            let b = Rect::xywh(r.l + i as f32 * (tw + 12.0), ty, tw, tiles_h);
+            self.g.round(b, 10.0, t.panel);
+            self.g.text(label, Rect::new(b.l + 12.0, b.t + 8.0, b.r - 8.0, b.t + 26.0), 11.5, SEMIBOLD, Align::Left, t.faint);
+            let col = if i == 3 && over { red } else if i == 2 { a } else { t.text };
+            self.g.text(&val, Rect::new(b.l + 12.0, b.t + 26.0, b.r - 8.0, b.b - 18.0), if i == 3 { 18.0 } else { 24.0 }, BOLD, Align::Left, col);
+            self.g.text(unit, Rect::new(b.l + 12.0, b.b - 22.0, b.r - 8.0, b.b - 6.0), 11.0, NORMAL, Align::Left, t.faint);
+        }
+        self.g.text(tr("ITU-R BS.1770 · integrated: this track, while this view is shown · 0 VU = -18 dBFS"), Rect::new(r.l, r.b - foot, r.r, r.b), 11.0, NORMAL, Align::Left, t.faint);
     }
 
     /// Ridges: the last ~2.4 s of spectra stacked into a mountain range, newest at the front; each line

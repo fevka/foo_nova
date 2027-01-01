@@ -1416,6 +1416,8 @@ pub struct Spectrum {
     chunk: Box<Chunk>,
     last: f64, // end of the audio `pcm_new` handed out last, -1 before any
 }
+/// A reader this many seconds behind (or after a seek) starts fresh instead of getting the whole backlog.
+pub const PCM_GAP: f64 = 0.25;
 impl Spectrum {
     pub fn new() -> Option<Spectrum> {
         let m = get(&VISUALISATION_MANAGER)?;
@@ -1451,26 +1453,36 @@ impl Spectrum {
     /// Audio played since the last call, interleaved, with channels and sample rate. After a gap, a seek
     /// or the first call it is the last 33 ms; None when nothing new has played.
     pub fn pcm_new(&mut self) -> Option<(&[f64], usize, u32)> {
+        let mut last = self.last;
+        let ok = self.fetch_since(&mut last);
+        self.last = last;
+        if ok { self.filled() } else { None }
+    }
+
+    /// Like `pcm_new`, with the caller's own cursor: a second reader (the Loudness view) gets the same
+    /// contiguous audio without taking it from the filter bank.
+    pub fn pcm_since(&mut self, last: &mut f64) -> Option<(&[f64], usize, u32)> {
+        if self.fetch_since(last) { self.filled() } else { None }
+    }
+
+    fn fetch_since(&mut self, last: &mut f64) -> bool {
         unsafe {
             let mut t = 0.0f64;
             if !svc!(self.stream, 3, (*mut f64) -> bool, &mut t) {
-                self.last = -1.0;
-                return None;
+                *last = -1.0;
+                return false;
             }
-            if t == self.last {
-                return None;
+            if t == *last {
+                return false;
             }
-            let start = if self.last >= 0.0 && t > self.last && t - self.last < 0.25 { self.last } else { (t - 0.033).max(0.0) };
-            self.last = t;
+            let start = if *last >= 0.0 && t > *last && t - *last < PCM_GAP { *last } else { (t - 0.033).max(0.0) };
+            *last = t;
             if t <= start {
-                return None;
+                return false;
             }
             let c: *mut Chunk = &mut *self.chunk;
-            if !svc!(self.stream, 4, (*mut Chunk, f64, f64) -> bool, c, start, t - start) {
-                return None;
-            }
+            svc!(self.stream, 4, (*mut Chunk, f64, f64) -> bool, c, start, t - start)
         }
-        self.filled()
     }
 
     fn filled(&self) -> Option<(&[f64], usize, u32)> {
