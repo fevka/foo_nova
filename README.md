@@ -20,6 +20,14 @@ repaints only what changed.
   drop files from Explorer onto a row, cut / copy / paste, Delete, undo / redo, search (Enter plays the first
   match), right-click menu with foobar2000's full track menu, queue badges (Q or middle-click), tooltips on
   every icon button. foobar2000's own keyboard shortcuts (Ctrl+P, Alt+Enter, your own) work in Nova.
+- **Custom columns** (Settings > Columns): up to 4 extra playlist columns, each a name, a title formatting
+  pattern (`%bpm%`, `%mood%`, `%codec%`, `%play_count%`, anything foobar2000 formats) and a width (S / M / L).
+  A line above the rows shows their names; a click on a name sorts the playlist by that pattern (undo
+  with Ctrl+Z). Columns that do not fit a narrow window are hidden from the right.
+- **Find cover online** (off by default, Settings > Services): right-click an album without a cover in the
+  Library, or the empty now-playing cover. Nova looks the album up on MusicBrainz and saves its front
+  cover from the Cover Art Archive as `cover.jpg` in the album's folder. It never overwrites a file and
+  never writes into audio files; only on that click, one search at a time.
 - **Queue:** *Queue* at the top of the playlist list opens the play queue: remove (Delete), reorder (drag or
   Alt+↑ / Alt+↓), *Clear queue*, double-click to play a queued track now.
 - **Sleep timer:** in the playback order list and the ☰ menu: 15 to 90 minutes, the end of the current track,
@@ -154,7 +162,8 @@ Uninstall: remove Nova on the Components page and choose another interface modul
 - **Requests & Discord:** approve requests first, longest requested track, banned users, banned words
   and tracks, save play history, Discord Rich Presence and its application ID, the list of requests
   waiting for approval. Text rows open an edit box when clicked (Enter keeps, Esc cancels).
-- **Services:** ListenBrainz scrobbling and token, update check, settings backup, crash report.
+- **Services:** ListenBrainz scrobbling and token, update check, find covers online, settings backup, crash report.
+- **Columns:** custom playlist columns: add, remove, move up, width; click a name or pattern to edit it.
 
 Each visual option is picked from a small drawing of what it changes:
 
@@ -223,6 +232,7 @@ or your own network.
 | Lyrics download | on | Settings > Appearance > Download lyrics | Artist and title of a track that has no lyrics, to `lrclib.net`. |
 | Scrobbling | off | Settings > Services > Scrobble to ListenBrainz | Artist, title, album and length of the track, the time it started and your token, to `api.listenbrainz.org`. |
 | Update check | off | Settings > Services > Check for updates | One request a day at start-up to `api.github.com` for Nova's newest release tag. No data about you or your music. |
+| Cover search | off | Settings > Services > Find covers online | Only when you click *Find cover online*: the album artist and title to `musicbrainz.org` (at most one request a second), then the chosen release id to `coverartarchive.org`. |
 
 **Scrobbling (ListenBrainz).** Copy your user token from <https://listenbrainz.org/settings/>, then
 **Settings > Services > Paste token from clipboard** and switch scrobbling on. The token is kept in `nova.cfg` and never shown.
@@ -289,6 +299,7 @@ pick it in **Settings > Appearance > Language**.
 | `nova\waveforms\` | waveforms of played tracks, only with the waveform seek bar on (at most 50 MB) |
 | `nova\scrobble-queue.txt` | listens not yet sent to ListenBrainz, only while scrobbling is on |
 | `nova-panic.log` | the reason of the last crash, if there was one |
+| `cover.jpg` in an album folder (outside the profile) | a cover you asked for with *Find cover online*; never over an existing file |
 | `nova\history.txt` | the last played tracks (one tab-separated line each), only when *Save play history* is on |
 
 ## Building

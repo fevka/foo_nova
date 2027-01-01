@@ -580,9 +580,14 @@ impl App {
 /// The Library right-click menu: Play, Open, Play next, Add to playlist, then foobar2000's own track menu.
 /// Menus run their own message loop: call with the app NOT borrowed.
 pub unsafe fn menu(h: HWND, x: i32, y: i32, target: LibTarget) {
-    let Some((handles, lists)) = crate::ui::with_app(|a| {
+    let Some((handles, lists, find)) = crate::ui::with_app(|a| {
         let lists: Vec<(String, bool)> = a.pls.as_ref().map_or(Vec::new(), |p| (0..p.count().min(800)).map(|i| p.name(i)).zip(fb::autoplaylists(p.count())).collect());
-        (a.lib_handles(target), lists)
+        // "Find cover online" for an album whose tile shows no cover (artist, album, a track path)
+        let find = match target {
+            LibTarget::Album(ai) => a.lib.albums.get(ai).filter(|al| a.cover_findable(&std::path::Path::new(&al.path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())).map(|al| (al.artist.clone(), al.title.clone(), al.path.clone())),
+            _ => None,
+        };
+        (a.lib_handles(target), lists, find)
     }) else { return };
     if handles.is_empty() {
         return;
@@ -608,6 +613,9 @@ pub unsafe fn menu(h: HWND, x: i32, y: i32, target: LibTarget) {
         add(sub, if *auto { MF_GRAYED } else { MF_STRING }, 100 + i, &name.replace('&', "&&"));
     }
     add(m, MF_POPUP, sub as usize, tr("Add to playlist"));
+    if find.is_some() {
+        add(m, MF_STRING, 5, tr("Find cover online"));
+    }
     // foobar2000's track menu: Properties, Convert, File Operations (delete, move, rename)...
     let ctx = fb::ContextMenu::for_tracks(&handles);
     if let Some(c) = &ctx {
@@ -621,6 +629,11 @@ pub unsafe fn menu(h: HWND, x: i32, y: i32, target: LibTarget) {
         1000.. => {
             if let Some(c) = &ctx {
                 c.execute(id as u32 - 1000);
+            }
+        }
+        5 => {
+            if let Some((artist, album, path)) = &find {
+                crate::ui::with_app(|a| a.cover_find(artist, album, path));
             }
         }
         99.. => {

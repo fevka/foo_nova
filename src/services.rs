@@ -26,6 +26,8 @@ pub struct Svc {
     pub lb_on: bool,
     pub lb_token: String,
     pub update_on: bool,
+    /// "Find cover online" in the album and cover menus (cover.rs).
+    pub cover_on: bool,
     /// Day (days since 1970, UTC) of the last update check.
     pub update_day: u64,
     /// Time stamp of the newest nova-panic.log the user has dismissed.
@@ -44,6 +46,7 @@ impl Svc {
             "scrobble_lb" => self.lb_on = v == "1",
             "lb_token" => self.lb_token = crate::scrobble::clean_token(v),
             "update_check" => self.update_on = v == "1",
+            "cover_online" => self.cover_on = v == "1",
             "update_day" => self.update_day = v.parse().unwrap_or(0),
             "update_new" => crate::update::remember(v),
             "crash_ack" => self.crash_ack = v.parse().unwrap_or(0),
@@ -52,10 +55,11 @@ impl Svc {
     }
     pub fn save(&self) -> String {
         format!(
-            "scrobble_lb={}\nlb_token={}\nupdate_check={}\nupdate_day={}\nupdate_new={}\ncrash_ack={}\n",
+            "scrobble_lb={}\nlb_token={}\nupdate_check={}\ncover_online={}\nupdate_day={}\nupdate_new={}\ncrash_ack={}\n",
             self.lb_on as u8,
             self.lb_token,
             self.update_on as u8,
+            self.cover_on as u8,
             self.update_day,
             crate::update::available().unwrap_or_default(),
             self.crash_ack
@@ -197,12 +201,12 @@ mod tests {
     #[test]
     fn cfg_roundtrip() {
         let mut s = Svc::default();
-        assert_eq!(s.save(), "scrobble_lb=0\nlb_token=\nupdate_check=0\nupdate_day=0\nupdate_new=\ncrash_ack=0\n"); // every service off by default
-        for (k, v) in [("scrobble_lb", "1"), ("lb_token", "0123abcd-45ef"), ("update_check", "1"), ("update_day", "20000"), ("crash_ack", "17"), ("theme", "Neon")] {
+        assert_eq!(s.save(), "scrobble_lb=0\nlb_token=\nupdate_check=0\ncover_online=0\nupdate_day=0\nupdate_new=\ncrash_ack=0\n"); // every service off by default
+        for (k, v) in [("scrobble_lb", "1"), ("lb_token", "0123abcd-45ef"), ("update_check", "1"), ("cover_online", "1"), ("update_day", "20000"), ("crash_ack", "17"), ("theme", "Neon")] {
             s.load(k, v);
         }
-        assert!(s.lb_on && s.update_on && s.lb_token == "0123abcd-45ef" && s.update_day == 20000 && s.crash_ack == 17);
-        assert!(s.save().starts_with("scrobble_lb=1\nlb_token=0123abcd-45ef\nupdate_check=1\nupdate_day=20000\n"));
+        assert!(s.lb_on && s.update_on && s.cover_on && s.lb_token == "0123abcd-45ef" && s.update_day == 20000 && s.crash_ack == 17);
+        assert!(s.save().starts_with("scrobble_lb=1\nlb_token=0123abcd-45ef\nupdate_check=1\ncover_online=1\nupdate_day=20000\n"));
         s.load("lb_token", "bad token\r\nX: y");
         assert_eq!(s.lb_token, "");
     }

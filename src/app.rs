@@ -81,6 +81,8 @@ pub enum Hit {
     NpRate(u8),
     QueueRow(usize),
     QueueClear,
+    /// A custom column's name above the playlist rows (index into App::cols).
+    ColHead(usize),
 }
 impl Hit {
     pub fn clickable(self) -> bool {
@@ -133,6 +135,8 @@ pub enum Popup {
     AddMenu(i32, i32),
     /// Library right-click on an album, a track of the album page or a group.
     LibMenu(i32, i32, crate::library::LibTarget),
+    /// Right-click on the now-playing cover while it shows none: "Find cover online".
+    CoverMenu(i32, i32),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -258,6 +262,8 @@ pub struct PlRow {
     pub secs: f64,
     pub path: String,
     pub rating: u8,
+    /// Values of the custom columns, in App::cols order (empty without columns).
+    pub extra: Vec<String>,
 }
 
 pub struct Group {
@@ -372,7 +378,9 @@ pub struct App {
     pub accent: Color,
     pub pb: Option<Playback>,
     pub pls: Option<Playlists>,
-    row_tf: Option<Script>,
+    pub row_tf: Option<Script>,
+    /// Custom playlist columns (cols.rs); their patterns are part of row_tf.
+    pub cols: Vec<crate::cols::Col>,
     np_tf: Option<Script>,
     lib_tf: Option<Script>,
     pub np: NowPlaying,
@@ -475,9 +483,8 @@ impl App {
             accent: Color::hex(0xA77BFF), // logo violet until a cover gives its own colour
             pb: Playback::get(),
             pls: Playlists::get(),
-            row_tf: Script::compile(
-                "$if2(%album artist%,[%artist%])\t$if2(%album%,$directory(%path%))\t[%date%]\t$if($greater(%totaldiscs%,1),%discnumber%.)[$num(%tracknumber%,2)]\t$if2(%title%,%filename%)\t[%artist%]\t%length%\t%length_seconds_fp%\t%path%\t[%rating%]",
-            ),
+            row_tf: Script::compile(crate::cols::ROW_BASE),
+            cols: Vec::new(),
             np_tf: Script::compile(
                 "$if2(%title%,%filename%)\t[%artist%]\t$if2(%album%,$directory(%path%))\t$if2(%album artist%,[%artist%])\t[%date%]\t[%codec%]\t[%__bitspersample%]\t[%samplerate%]\t[%bitrate%]\t[%channels%]\t[%length_seconds_fp%]\t%path%\t[%rating%]\t[%lyrics%][%unsyncedlyrics%]",
             ),
@@ -612,7 +619,7 @@ impl App {
     }
     pub fn list(&self) -> Rect {
         let m = self.main();
-        let head = if self.view == View::Library { crate::library::HEAD } else { 48.0 };
+        let head = if self.view == View::Library { crate::library::HEAD } else if self.col_head() { 48.0 + crate::cols::HEAD_H } else { 48.0 };
         Rect::new(m.l + 8.0, m.t + head, m.r - 14.0, m.b)
     }
     pub fn scrollbar(&self) -> Rect {
@@ -1039,6 +1046,15 @@ impl App {
             self.invalidate_all();
         }
     }
+    /// A decoded cover is cached for `key` (a folder, or a track path for the now-playing cover).
+    pub fn has_cover(&self, key: &str) -> bool {
+        self.covers.iter().any(|((k, _), s)| k == key && s.bmp.is_some())
+    }
+    /// Forgets the covers of a folder and its tracks, so the next paint reads them again.
+    pub fn reload_covers(&mut self, dir: &str) {
+        self.covers.retain(|(k, _), _| !k.starts_with(dir));
+        self.invalidate_all();
+    }
     fn evict_covers(&mut self) {
         const MAX: usize = 400;
         if self.covers.len() <= MAX {
@@ -1079,7 +1095,7 @@ impl App {
             if let Some(tf) = &self.row_tf {
                 tf.format(&it.handle, &mut s);
             }
-            let f: Vec<&str> = s.as_str().splitn(10, '\t').collect();
+            let f: Vec<&str> = s.as_str().splitn(crate::cols::BASE_FIELDS + self.cols.len(), '\t').collect();
             let get = |i: usize| f.get(i).copied().unwrap_or("").to_string();
             let row = PlRow {
                 rating: crate::stats::stars(f.get(9).copied().unwrap_or("")),
@@ -1096,6 +1112,7 @@ impl App {
                 length: get(6),
                 secs: get(7).parse().unwrap_or(0.0),
                 path: get(8).strip_prefix("file://").map(str::to_string).unwrap_or(get(8)),
+                extra: (0..self.cols.len()).map(|i| get(crate::cols::BASE_FIELDS + i)).collect(),
             };
             if !needle.is_empty()
                 && ![&row.title, &row.artist, &row.album, &row.album_artist]
@@ -1642,6 +1659,9 @@ impl App {
             if self.queue.open && !self.queue.rows.is_empty() && self.queue_clear_rect().contains(x, y) {
                 return Hit::QueueClear;
             }
+            if let Some(h) = self.col_hit(x, y) {
+                return h;
+            }
         }
         if self.view == View::Visual {
             if let Some(i) = (0..crate::vis::MODES.len() as u32).find(|&i| self.vis_chip(i).contains(x, y)) {
@@ -1965,7 +1985,7 @@ impl App {
             Hit::NpRate(_) => self.invalidate(self.np_stars().unwrap_or_default()),
             Hit::Group(i) => self.invalidate(self.group_row_rect(i)),
             Hit::LibTab(_) | Hit::LibSort => self.invalidate(Rect::new(self.main().l, self.main().t, self.main().r, self.main().t + crate::library::HEAD)),
-            Hit::Album(_) | Hit::Scrollbar | Hit::PlTab(_) | Hit::NewPl | Hit::LibSetup | Hit::LibBack | Hit::AlbumPlay | Hit::AlbumTrack(_) | Hit::QueueRow(_) | Hit::QueueClear => self.invalidate(self.main()),
+            Hit::Album(_) | Hit::Scrollbar | Hit::PlTab(_) | Hit::NewPl | Hit::LibSetup | Hit::LibBack | Hit::AlbumPlay | Hit::AlbumTrack(_) | Hit::QueueRow(_) | Hit::QueueClear | Hit::ColHead(_) => self.invalidate(self.main()),
             Hit::None | Hit::Cover => {}
             Hit::Seek | Hit::Volume | Hit::Spectrum | Hit::Time => self.invalidate(self.bottom()),
             Hit::PopItem(_) => {
@@ -2077,6 +2097,7 @@ impl App {
             }
             Hit::PlTab(i) if dbl && !self.queue.open => self.pl_start_rename(i),
             Hit::PlTab(_) => self.open_pop(PopKind::Playlists),
+            Hit::ColHead(i) => self.col_sort(i),
             Hit::NewPl => {
                 let r = self.new_tab_rect();
                 return Some(Popup::AddMenu(r.l as i32, r.b as i32));
@@ -2378,6 +2399,7 @@ impl App {
                     return Some(Popup::LibMenu(p.x, p.y, LibTarget::Group(g)));
                 }
             }
+            Hit::Cover if self.np.valid && self.cover_findable(&self.np.path) => return Some(Popup::CoverMenu(p.x, p.y)),
             _ => {}
         }
         if let Hit::Line(i) = self.hit(x, y) {
@@ -2847,6 +2869,7 @@ impl App {
                 Some(("time_left", v)) => self.time_left = v == "1",
                 Some(("waveform", v)) => self.wave.on = v == "1",
                 Some(("sleep_fade", v)) => self.sleep.fade = v == "1",
+                Some(("columns", v)) => self.cols_set(crate::cols::load(v)),
                 Some((k, v)) => self.svc.load(k, v),
                 _ => {}
             }
@@ -2907,6 +2930,7 @@ impl App {
                 self.svc.save(),
                 self.window_cfg()
             ) + &self.stream.cfg()
+                + &format!("columns={}\n", crate::cols::save(&self.cols))
         }
     }
     fn window_cfg(&self) -> String {

@@ -80,7 +80,7 @@ pub fn pick(json: &str, artist: &str, title: &str, secs: f64) -> Option<String> 
 }
 
 /// Same name apart from case, punctuation and extras such as "(Remastered)" or "feat. X".
-fn same(a: &str, b: &str) -> bool {
+pub(crate) fn same(a: &str, b: &str) -> bool {
     let norm = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
     let (a, b) = (norm(a), norm(b));
     if a.is_empty() || b.is_empty() {
@@ -89,7 +89,7 @@ fn same(a: &str, b: &str) -> bool {
     a.contains(&b) || b.contains(&a)
 }
 
-fn enc(s: &str) -> String {
+pub(crate) fn enc(s: &str) -> String {
     let mut o = String::new();
     for b in s.bytes() {
         match b {
@@ -105,7 +105,7 @@ fn enc(s: &str) -> String {
 #[derive(Debug)]
 pub enum Json {
     Null,
-    Bool,
+    Bool(bool),
     Num(f64),
     Str(String),
     Arr(Vec<Json>),
@@ -118,7 +118,7 @@ impl Json {
     pub fn str(&self) -> Option<&str> {
         if let Json::Str(s) = self { Some(s) } else { None }
     }
-    fn num(&self) -> Option<f64> {
+    pub(crate) fn num(&self) -> Option<f64> {
         if let Json::Num(n) = self { Some(*n) } else { None }
     }
 }
@@ -191,11 +191,11 @@ fn value(b: &[u8], i: &mut usize, depth: u32) -> Option<Json> {
         b'"' => string(b, i).map(Json::Str),
         b't' if b[*i..].starts_with(b"true") => {
             *i += 4;
-            Some(Json::Bool)
+            Some(Json::Bool(true))
         }
         b'f' if b[*i..].starts_with(b"false") => {
             *i += 5;
-            Some(Json::Bool)
+            Some(Json::Bool(false))
         }
         b'n' if b[*i..].starts_with(b"null") => {
             *i += 4;

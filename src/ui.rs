@@ -38,7 +38,7 @@ const WM_DPI_SYNC: u32 = 0x8000 + 9; // WM_APP + 9: DPI change that hit a busy a
 /// Messages that must not be lost when they arrive while the app is busy (a menu or a foobar2000
 /// dialog opened from inside an app call). Each gets a one-shot 15 ms timer that posts it again:
 /// reposting at once would spin the message loop at 100% CPU for as long as the dialog is open.
-const RETRY: [u32; 7] = [WM_EVENTS, WM_REPAINT, WM_RESIZE, WM_DPI_SYNC, crate::web::WM_WEB, crate::lyrics::WM_LYRICS_READY, crate::img::WM_COVER_READY];
+const RETRY: [u32; 8] = [WM_EVENTS, WM_REPAINT, WM_RESIZE, WM_DPI_SYNC, crate::web::WM_WEB, crate::lyrics::WM_LYRICS_READY, crate::img::WM_COVER_READY, crate::cover::WM_COVER_FOUND];
 const RETRY_ID: usize = 100;
 unsafe fn retry(h: HWND, msg: u32) {
     if let Some(i) = RETRY.iter().position(|m| *m == msg) {
@@ -311,6 +311,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         crate::img::WM_COVER_READY => {
             if with_app(|a| a.on_covers_ready()).is_none() {
+                retry(h, msg);
+            }
+            0
+        }
+        crate::cover::WM_COVER_FOUND => {
+            if with_app(|a| a.on_cover_found()).is_none() {
                 retry(h, msg);
             }
             0
@@ -590,6 +596,19 @@ unsafe fn show_popup(h: HWND, p: Popup, scale: f32) {
             }
         }
         Popup::LibMenu(x, y, target) => crate::library::menu(h, x, y, target),
+        Popup::CoverMenu(x, y) => {
+            let m = CreatePopupMenu();
+            let l = utf16(&format!("{}\0", crate::lang::tr("Find cover online")));
+            AppendMenuW(m, MF_STRING, 1, l.as_ptr());
+            let id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, 0, h, std::ptr::null());
+            DestroyMenu(m);
+            if id == 1 {
+                with_app(|a| {
+                    let (artist, album, path) = (a.np.album_artist.clone(), a.np.album.clone(), a.np.path.clone());
+                    a.cover_find(&artist, &album, &path);
+                });
+            }
+        }
         Popup::RowMenu(x, y) => {
             let m = CreatePopupMenu();
             for (id, label) in [(1usize, "Play"), (4, "Add to queue\tQ"), (5, "Remove from queue"), (0, ""), (3, "Remove from playlist\tDel")] {

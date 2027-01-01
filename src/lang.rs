@@ -537,6 +537,21 @@ pub static TR: &[(&str, &str)] = &[
     ("Open log", "Günlüğü aç"),
     ("Copy report", "Raporu kopyala"),
     ("Dismiss", "Yoksay"),
+    ("Columns", "Sütunlar"),
+    ("Pattern", "Desen"),
+    ("Add column", "Sütun ekle"),
+    ("Extra playlist columns, each a foobar2000 title formatting pattern such as %bpm%, %mood%, %codec%, %play_count% or %genre%.", "Çalma listesine ek sütunlar; her biri %bpm%, %mood%, %codec%, %play_count% ya da %genre% gibi bir foobar2000 başlık biçimlendirme desenidir."),
+    ("A click on a column name above the playlist sorts the playlist by it. Columns that do not fit the window are hidden from the right.", "Listenin üstündeki bir sütun adına tıklamak listeyi o sütuna göre sıralar. Pencereye sığmayan sütunlar sağdan başlayarak gizlenir."),
+    ("Find covers online", "Kapakları internette bul"),
+    ("Adds \"Find cover online\" to the menu of an album without a cover: it asks MusicBrainz and saves the picture as cover.jpg in the album's folder.", "Kapaksız bir albümün menüsüne \"Kapağı internette bul\" ekler: MusicBrainz'e sorar ve resmi albümün klasörüne cover.jpg olarak kaydeder."),
+    ("Find cover online", "Kapağı internette bul"),
+    ("Cover saved: ", "Kapak kaydedildi: "),
+    ("This album already has a cover file", "Bu albümün zaten bir kapak dosyası var"),
+    ("No cover found online for this album", "Bu albüm için internette kapak bulunamadı"),
+    ("Cover search failed: MusicBrainz or the Cover Art Archive could not be reached", "Kapak araması başarısız: MusicBrainz'e ya da Cover Art Archive'a ulaşılamadı"),
+    ("Could not save the cover in the album's folder", "Kapak albümün klasörüne kaydedilemedi"),
+    ("Looking for a cover online…", "Kapak internette aranıyor…"),
+    ("A cover search is already running", "Zaten bir kapak araması sürüyor"),
 ];
 
 #[cfg(test)]

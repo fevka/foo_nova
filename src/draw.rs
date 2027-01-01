@@ -579,6 +579,9 @@ impl App {
             return self.queue_paint(dirty);
         }
         self.header_row();
+        if self.col_head() {
+            self.col_head_paint();
+        }
         let l = self.list();
         if self.pl.rows.is_empty() {
             let msg = if self.search.is_empty() { tr("This playlist is empty — drag files or folders here or add them from the ☰ menu") } else { tr("No tracks match the search") };
@@ -619,7 +622,9 @@ impl App {
                     // position in the playback queue; the core is only asked while there is a queue
                     let queued = if self.pl.queue_n > 0 { self.pls.as_ref().and_then(|p| p.queue_find(&row.handle, self.pl.playlist, row.index)) } else { None };
                     let (track, title, artist, length, aa) = (row.track.clone(), row.title.clone(), row.artist.clone(), row.length.clone(), row.album_artist.clone());
-                    let stars = self.row_stars(r, row.rating).map(|s| (s, row.rating));
+                    // with columns the star cell is only kept where ratings can be set: columns use its place otherwise
+                    let stars = self.row_stars(r, if self.cols.is_empty() { row.rating } else { 0 }).map(|s| (s, row.rating));
+                    let extra = if self.cols.is_empty() { Vec::new() } else { row.extra.clone() };
                     if playing {
                         let icon = if self.paused { Icon::Pause } else { Icon::Play };
                         self.g.icon(icon, Rect::xywh(r.l + 18.0, r.cy() - 6.0, 12.0, 12.0), a);
@@ -635,6 +640,13 @@ impl App {
                         };
                         self.draw_stars(s, rating, preview, t.dim);
                         right = s.l - 8.0;
+                    }
+                    if !extra.is_empty() {
+                        let cells = self.col_cells(r);
+                        for (v, (cl, cr)) in extra.iter().zip(cells).filter_map(|(v, c)| c.map(|c| (v, c))) {
+                            self.g.text(v, Rect::new(cl + 4.0, r.t, cr - 4.0, r.b), 12.5, NORMAL, Align::Left, t.dim);
+                        }
+                        right = cells.iter().flatten().next().map_or(right, |c| c.0 - 4.0);
                     }
                     if let Some(q) = queued {
                         let b = Rect::xywh(right - 30.0, r.cy() - 9.0, 26.0, 18.0);

@@ -40,6 +40,8 @@ mod lang;
 mod library;
 mod smart;
 mod stats;
+mod cols;
+mod cover;
 mod lyrics;
 mod net;
 mod scrobble;

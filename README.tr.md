@@ -21,6 +21,14 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
   geri al / yinele, arama (Enter ilk eşleşmeyi çalar), foobar2000'in tam parça menüsüyle sağ tık, sıra
   işaretleri (Q ya da orta tık), her simge düğmesinde ipucu. foobar2000'in kendi kısayolları (Ctrl+P,
   Alt+Enter, kendi tanımladıkların) Nova'da da çalışır.
+- **Özel sütunlar** (Ayarlar > Sütunlar): çalma listesine en çok 4 ek sütun; her biri bir ad, bir başlık
+  biçimlendirme deseni (`%bpm%`, `%mood%`, `%codec%`, `%play_count%`, foobar2000'in biçimlendirdiği her şey)
+  ve bir genişlik (S / M / L). Satırların üstündeki çizgi sütun adlarını gösterir; bir ada tıklamak listeyi o
+  desene göre sıralar (Ctrl+Z geri alır). Dar pencereye sığmayan sütunlar sağdan başlayarak gizlenir.
+- **Kapağı internette bul** (kapalı gelir, Ayarlar > Servisler): Kütüphane'de kapaksız bir albüme ya da boş
+  çalan parça kapağına sağ tıkla. Nova albümü MusicBrainz'de arar ve ön kapağını Cover Art Archive'dan
+  albümün klasörüne `cover.jpg` olarak kaydeder. Hiçbir dosyanın üstüne yazmaz, ses dosyalarına yazmaz;
+  yalnızca o tıklamada, aynı anda tek arama.
 - **Sıra (kuyruk):** playlist listesinin başındaki *Sıra* çalma kuyruğunu açar: kaldır (Delete), sırala (sürükle ya da
   Alt+↑ / Alt+↓), *Sırayı temizle*, çift tıkla kuyruktaki parçayı hemen çal.
 - **Uyku zamanlayıcısı:** çalma sırası listesinde ve ☰ menüsünde: 15 - 90 dakika, çalan parçanın sonu ya da
@@ -157,7 +165,8 @@ Kaldırma: Components sayfasında Nova'yı kaldır ve başka bir arayüz modül�
 - **İstekler ve Discord:** istekleri önce onayla, istenebilecek en uzun parça, yasaklı kullanıcılar,
   yasaklı kelimeler ve parçalar, çalma geçmişini kaydet, Discord Rich Presence ve uygulama kimliği,
   onay bekleyen istekler listesi. Yazı satırları tıklanınca düzenleme kutusu açar (Enter kaydeder, Esc vazgeçer).
-- **Servisler:** ListenBrainz scrobble ve anahtarı, güncelleme denetimi, ayar yedeği, çökme raporu.
+- **Servisler:** ListenBrainz scrobble ve anahtarı, güncelleme denetimi, kapakları internette bulma, ayar yedeği, çökme raporu.
+- **Sütunlar:** özel liste sütunları: ekle, sil, yukarı taşı, genişlik; düzenlemek için ada ya da desene tıkla.
 
 Görsel ayarların her biri, neyi değiştirdiğini gösteren küçük bir çizimden seçilir (görüntülerdeki arayüz İngilizce):
 
@@ -227,6 +236,7 @@ kumanda) bilgisayarında ya da kendi ağında kalır.
 | Şarkı sözü indirme | açık | Ayarlar > Görünüm > Şarkı sözlerini indir | Sözü olmayan parçanın sanatçısı ve adı, `lrclib.net` adresine. |
 | Scrobble | kapalı | Ayarlar > Servisler > ListenBrainz'e scrobble et | Parçanın sanatçısı, adı, albümü, süresi, başladığı an ve anahtarın, `api.listenbrainz.org` adresine. |
 | Güncelleme denetimi | kapalı | Ayarlar > Servisler > Güncellemeleri denetle | Günde bir kez, açılışta `api.github.com` adresine Nova'nın en yeni sürüm etiketi sorulur. Sen ya da müziğin hakkında veri gitmez. |
+| Kapak arama | kapalı | Ayarlar > Servisler > Kapakları internette bul | Yalnızca *Kapağı internette bul*'a tıkladığında: albüm sanatçısı ve albüm adı `musicbrainz.org` adresine (saniyede en çok bir istek), sonra seçilen sürüm kimliği `coverartarchive.org` adresine. |
 
 **Scrobble (ListenBrainz).** Kullanıcı anahtarını (token) <https://listenbrainz.org/settings/> sayfasından
 kopyala, **Ayarlar > Servisler > Anahtarı panodan yapıştır** de ve scrobble'ı aç. Anahtar `nova.cfg` içinde durur ve hiç gösterilmez.
@@ -292,6 +302,7 @@ ve **Ayarlar > Görünüm > Dil**'den seç.
 | `nova\waveforms\` | çalınan parçaların dalga biçimleri, yalnızca dalga biçimli seekbar açıksa (en çok 50 MB) |
 | `nova\scrobble-queue.txt` | ListenBrainz'e henüz gönderilmemiş dinlemeler, yalnızca scrobble açıkken |
 | `nova-panic.log` | varsa son çökmenin nedeni |
+| Albüm klasöründe `cover.jpg` (profilin dışında) | *Kapağı internette bul* ile istediğin kapak; var olan bir dosyanın üstüne asla yazılmaz |
 | `nova\history.txt` | son çalınan parçalar (her biri sekmeyle ayrılmış bir satır), yalnızca *Çalma geçmişini kaydet* açıksa |
 
 ## Derleme

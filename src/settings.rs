@@ -23,9 +23,10 @@ const RETRY_MS: u32 = 15;
 static REGISTERED: AtomicBool = AtomicBool::new(false);
 static CLASS: [u16; 13] = wide("NovaSettings");
 
-pub const SECTIONS: [&str; 10] = ["Appearance", "Themes", "Designer", "Hub", "Streamer kit", "Overlay", "Stream Deck", "Requests & Discord", "Services", "About"];
+pub const SECTIONS: [&str; 11] = ["Appearance", "Themes", "Designer", "Hub", "Streamer kit", "Overlay", "Stream Deck", "Requests & Discord", "Services", "Columns", "About"];
 const SEC_REQUESTS: usize = 7;
 const SEC_SERVICES: usize = 8;
+const SEC_COLUMNS: usize = 9;
 const WM_FIELD_DONE: u32 = 0x8000 + 21; // WM_APP + 21: a text field's edit box asks to close (wp 1 = keep the text)
 static FIELD_PROC: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
@@ -35,6 +36,17 @@ pub enum Field {
     BanUsers,
     BanWords,
     DiscordId,
+    /// Name / title-formatting pattern of custom column n.
+    ColName(usize),
+    ColPattern(usize),
+}
+/// Settings > Columns buttons.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum ColOp {
+    Add,
+    Up,
+    Remove,
+    Size(u8),
 }
 /// Designer colour slots, in the order of ui::id::DESIGN_COLOR0..
 pub const COLOR_SLOTS: [&str; 7] = ["Background", "Panels", "Lines", "Text", "Secondary", "Faint", "Accent"];
@@ -53,6 +65,8 @@ pub enum Act {
     /// Approve (true) or reject the pending song request with this id.
     Req(u32, bool),
     Field(Field),
+    /// Column n (ignored for Add).
+    Col(usize, ColOp),
 }
 
 /// Chip rows that choose one value.
@@ -105,6 +119,7 @@ pub enum Key {
     Discord,
     Scrobble,
     UpdateCheck,
+    CoverOnline,
 }
 
 pub struct Settings {
@@ -252,6 +267,7 @@ impl App {
             Key::Discord => self.stream.discord_on,
             Key::Scrobble => self.svc.lb_on,
             Key::UpdateCheck => self.svc.update_on,
+            Key::CoverOnline => self.svc.cover_on,
         }
     }
 
@@ -280,7 +296,7 @@ impl App {
     }
 
     fn settings_paint(&mut self) {
-        const ALL_KEYS: [Key; 25] = [Key::Scrobble, Key::UpdateCheck, Key::WebOn, Key::Spectrum, Key::Waveform, Key::LyricsOnline, Key::Hub, Key::HubPop, Key::HubCloseMin, Key::HubFullscreen, Key::Lan, Key::Requests, Key::Safe, Key::NpFile, Key::OvCover, Key::OvProgress, Key::OvAlbum, Key::OvTime, Key::AccentCover, Key::OvLyric, Key::OvNext, Key::OvBy, Key::Moderate, Key::History, Key::Discord];
+        const ALL_KEYS: [Key; 26] = [Key::Scrobble, Key::UpdateCheck, Key::CoverOnline,Key::WebOn, Key::Spectrum, Key::Waveform, Key::LyricsOnline, Key::Hub, Key::HubPop, Key::HubCloseMin, Key::HubFullscreen, Key::Lan, Key::Requests, Key::Safe, Key::NpFile, Key::OvCover, Key::OvProgress, Key::OvAlbum, Key::OvTime, Key::AccentCover, Key::OvLyric, Key::OvNext, Key::OvBy, Key::Moderate, Key::History, Key::Discord];
         const ALL_PICKS: [Pick; 18] = [Pick::DCorners, Pick::DBars, Pick::LibMode, Pick::HubStyle, Pick::HubSize, Pick::HubPos, Pick::HubLayer, Pick::HubMode, Pick::HubAlign, Pick::OvStyle, Pick::OvPos, Pick::OvHide, Pick::OvScale, Pick::DStyle, Pick::DGlow, Pick::DBg, Pick::DDim, Pick::ReqMax];
         // only the Requests & Discord page reads these
         let on_requests = self.settings.as_ref().is_some_and(|st| st.section == SEC_REQUESTS);
@@ -297,6 +313,7 @@ impl App {
         let cur = |p: Pick| picks.iter().find(|(k, _)| *k == p).map_or(0, |(_, v)| *v);
         let cooldown = self.req_cooldown_s;
         let np_dir = self.np_dir.clone();
+        let cols = self.cols.clone();
         let lang = self.lang.clone();
         let image = self.theme_image.clone();
         let port = crate::web::port();
@@ -712,6 +729,7 @@ impl App {
                     button!(Rect::xywh(x0, y, 230.0, 32.0), "Open release page", Act::Cmd(crate::services::id::UPDATE_PAGE));
                     y += 32.0;
                 }
+                switch!(Key::CoverOnline, "Find covers online", tr("Adds \"Find cover online\" to the menu of an album without a cover: it asks MusicBrainz and saves the picture as cover.jpg in the album's folder."));
                 y += 20.0;
                 group!("BACKUP");
                 let bw = (x1 - x0 - 20.0) / 3.0;
@@ -727,6 +745,34 @@ impl App {
                     button!(Rect::xywh(x0 + bw + 10.0, y, bw, 32.0), "Copy report", Act::Cmd(crate::services::id::CRASH_COPY));
                     button!(Rect::xywh(x0 + (bw + 10.0) * 2.0, y, bw, 32.0), "Dismiss", Act::Cmd(crate::services::id::CRASH_DISMISS));
                 }
+            }
+            SEC_COLUMNS => {
+                g.para(tr("Extra playlist columns, each a foobar2000 title formatting pattern such as %bpm%, %mood%, %codec%, %play_count% or %genre%."), Rect::new(x0, y, x1, y + 36.0), 11.5, 400, Align::Left, t.dim);
+                y += 46.0;
+                for (i, c) in cols.iter().enumerate() {
+                    rh = 58.0;
+                    let cells = [(Field::ColName(i), "Name", &c.name, Rect::new(x0 - 10.0, y, x0 + 150.0, y + rh)), (Field::ColPattern(i), "Pattern", &c.pattern, Rect::new(x0 + 160.0, y, x1 - 250.0, y + rh))];
+                    for (f, cap, v, r) in cells {
+                        let act = Act::Field(f);
+                        if hot.as_ref() == Some(&act) {
+                            g.round(r.inset(0.0, 2.0), 8.0, t.text.alpha(0.04));
+                        }
+                        g.text(tr(cap), Rect::new(r.l + 10.0, y + 8.0, r.r, y + 24.0), 10.5, BOLD, Align::Left, t.faint);
+                        g.text(v, Rect::new(r.l + 10.0, y + 28.0, r.r - 6.0, y + 48.0), 13.0, 400, Align::Left, t.text);
+                        add(r, act);
+                    }
+                    if i > 0 {
+                        button!(Rect::xywh(x1 - 184.0, y + rh / 2.0 - 14.0, 34.0, 28.0), "↑", Act::Col(i, ColOp::Up));
+                    }
+                    button!(Rect::xywh(x1 - 144.0, y + rh / 2.0 - 14.0, 34.0, 28.0), "✕", Act::Col(i, ColOp::Remove));
+                    seg_acts!((0..3u8).map(|s| (Act::Col(i, ColOp::Size(s)), ["S", "M", "L"][s as usize].to_string(), c.size == s)).collect());
+                    next!();
+                }
+                if cols.len() < crate::cols::MAX {
+                    y += 14.0;
+                    button!(Rect::xywh(x0, y, 190.0, 32.0), "Add column", Act::Col(0, ColOp::Add));
+                }
+                g.para(tr("A click on a column name above the playlist sorts the playlist by it. Columns that do not fit the window are hidden from the right."), Rect::new(x0, H - 56.0, x1, H - 18.0), 11.5, 400, Align::Left, t.faint);
             }
             _ => {
                 g.text(&format!("Nova {}", crate::VERSION), Rect::new(x0, y, x1, y + 24.0), 16.0, SEMIBOLD, Align::Left, t.text);
@@ -763,8 +809,12 @@ impl App {
             Field::BanUsers => &self.stream.banned_users,
             Field::BanWords => &self.stream.banned_words,
             Field::DiscordId => &self.stream.discord_id,
+            Field::ColName(i) => self.cols.get(i).map_or("", |c| &c.name),
+            Field::ColPattern(i) => self.cols.get(i).map_or("", |c| &c.pattern),
         };
         let text = utf16(&format!("{text}\0"));
+        // a column cell has its value under a caption, over the cell's width
+        let col = matches!(f, Field::ColName(_) | Field::ColPattern(_));
         let font = self.edit_font_handle();
         let Some(st) = self.settings.as_mut() else { return };
         let Some(r) = st.items.iter().find(|(_, a)| *a == Act::Field(f)).map(|(r, _)| *r) else { return };
@@ -774,7 +824,7 @@ impl App {
             // shortcut: a plain system edit box (white, also on dark themes); theme it via WM_CTLCOLOREDIT if it bothers
             let e = CreateWindowExW(
                 0, cls.as_ptr(), text.as_ptr(), WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | 0x0080_0000 /*WS_BORDER*/,
-                ((r.l + 10.0) * s) as i32, ((r.t + 26.0) * s) as i32, ((r.w() - 84.0) * s) as i32, (23.0 * s) as i32,
+                ((r.l + 10.0) * s) as i32, ((r.t + 26.0) * s) as i32, ((r.w() - if col { 16.0 } else { 84.0 }) * s) as i32, (23.0 * s) as i32,
                 st.hwnd, null_mut(), GetModuleHandleW(std::ptr::null()), null_mut(),
             );
             if e.is_null() {
@@ -818,6 +868,16 @@ impl App {
                     if self.stream.discord_on {
                         self.discord_update();
                     }
+                }
+                Field::ColName(i) | Field::ColPattern(i) => {
+                    let mut cols = self.cols.clone();
+                    match (f, cols.get_mut(i)) {
+                        (Field::ColName(_), Some(c)) => c.name = crate::cols::clean(&v),
+                        (_, Some(c)) if !v.is_empty() => c.pattern = crate::cols::clean(&v), // an empty pattern keeps the old one
+                        _ => {}
+                    }
+                    self.cols_set(cols);
+                    self.invalidate_all();
                 }
             }
             self.save_config();
@@ -880,6 +940,21 @@ impl App {
             Act::Field(f) => {
                 self.settings_field_start(f);
                 return None;
+            }
+            Act::Col(i, op) => {
+                if op == ColOp::Add {
+                    self.col_add();
+                } else if i < self.cols.len() {
+                    let mut cols = self.cols.clone();
+                    match op {
+                        ColOp::Up if i > 0 => cols.swap(i, i - 1),
+                        ColOp::Remove => drop(cols.remove(i)),
+                        ColOp::Size(s) => cols[i].size = s.min(2),
+                        _ => {}
+                    }
+                    self.cols_set(cols);
+                }
+                self.invalidate_all();
             }
             Act::Section(i) => {
                 if let Some(st) = self.settings.as_mut() {
@@ -945,6 +1020,7 @@ impl App {
                     self.svc.update_on = !self.svc.update_on;
                     self.update_check();
                 }
+                Key::CoverOnline => self.svc.cover_on = !self.svc.cover_on,
                 Key::AccentCover => {
                     self.theme.accent = if self.theme.accent.is_some() { None } else { Some(self.accent) };
                     designed = true;
