@@ -940,7 +940,7 @@ impl App {
         let or = self.btn(Hit::Order);
         self.g.round(or, 9.0, if self.hover == Hit::Order { t.panel.mix(t.text, 0.08) } else { t.panel });
         let name = self.order_name.clone();
-        self.g.text(&order_label(&name), or.inset(10.0, 0.0), 12.0, SEMIBOLD, Align::Center, if name == "Default" { t.dim } else { a });
+        self.g.text(&order_label(&name), or.inset(3.0, 0.0), 12.0, SEMIBOLD, Align::Center, if name == "Default" { t.dim } else { a });
         if let Some(left) = self.sleep_label() {
             self.g.text(&left, Rect::new(or.l - 20.0, or.t - 18.0, or.r + 20.0, or.t - 3.0), 10.5, NORMAL, Align::Center, t.dim.mix(a, 0.4));
         }

@@ -59,7 +59,6 @@ pub enum Act {
     Toggle(Key),
     Cooldown(u64),
     Pick(Pick, u32),
-    Lang(String),
     /// A Nova menu command, run after the app borrow ends (see ui::nova_command).
     Cmd(u32),
     /// Approve (true) or reject the pending song request with this id.
@@ -515,7 +514,10 @@ impl App {
         match sec {
             0 => {
                 label!("Language", "");
-                seg_acts!(langs.iter().map(|(c, l)| (Act::Lang(c.clone()), tr(l).to_string(), *c == lang)).collect());
+                let name = langs.iter().find(|(c, _)| *c == lang).map_or(lang.as_str(), |(_, l)| tr(l));
+                let r = Rect::xywh(x1 - 200.0, y + rh / 2.0 - 15.0, 200.0, 30.0);
+                button!(r, name, Act::Cmd(crate::ui::id::LANG_MENU));
+                g.text("▾", Rect::new(r.r - 28.0, r.t, r.r - 10.0, r.b), 12.0, 400, Align::Center, t.dim);
                 next!();
                 switch!(Key::Spectrum, "Spectrum", tr("Live frequency bars in the bottom bar, drawn only while playing."));
                 switch!(Key::Waveform, "Waveform seek bar", tr("Draws the track's waveform as the seek bar. It fills in as the track plays and is remembered for next time."));
@@ -1003,7 +1005,6 @@ impl App {
                     unsafe { InvalidateRect(hub.hwnd, std::ptr::null(), 0) };
                 }
             }
-            Act::Lang(code) => self.set_lang(&code),
             Act::Mode(m) => self.set_mode(m),
             Act::Toggle(k) => match k {
                 Key::Spectrum => {

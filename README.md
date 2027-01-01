@@ -83,7 +83,8 @@ repaints only what changed.
   - Play history (last 100 tracks) for `!last` / `!queue` chat commands and the remote's *History* tab.
 - **Discord Rich Presence** (off by default): "Listening to" title / artist / album with elapsed and
   remaining time. Needs your own Discord application ID (see [Streaming](#streaming)).
-- **Languages:** English (source) and Turkish built in; add more with a `.lang` file.
+- **Languages:** English (source), German, Spanish, French, Italian, Polish, Brazilian Portuguese, Russian, Turkish,
+  Japanese, Korean and Simplified Chinese built in; *Auto* follows Windows. Add more, or change a line, with a `.lang` file.
 - **Services** (each off until you switch it on): scrobbling to ListenBrainz, a daily update check,
   settings backup / restore / reset, and a notice with the log after a crash.
 
@@ -308,8 +309,9 @@ built-in one from the Designer first). An import never overwrites: a name that i
 
 ## Translations
 
-Copy `profile\nova\lang\_template.lang` to `<code>.lang` (e.g. `de.lang`), fill in the right-hand side and
-pick it in **Settings > Appearance > Language**.
+Copy `profile\nova\lang\_template.lang` to `<code>.lang` (e.g. `nl.lang`), fill in the right-hand side and
+pick it in **Settings > Appearance > Language**. A file named like a built-in language (`de`, `es`, `fr`, `it`, `ja`,
+`ko`, `pl`, `pt`, `ru`, `tr`, `zh`) needs only the lines you want to change.
 
 ## Files Nova writes
 

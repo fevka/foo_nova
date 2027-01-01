@@ -240,6 +240,7 @@ pub struct Gfx {
     rt: Option<Com>,
     brush: Option<Com>,
     fonts: Vec<(FontKey, Com)>,
+    fonts_lang: u32, // lang::generation() the fonts were made for
     bevel: Option<Com>, // stroke style with bevel joins for polyline()
     gen: u32,           // counts lost devices: bitmaps kept across frames belong to one generation
     pub dpi: f32,
@@ -266,7 +267,7 @@ impl Gfx {
             let props: [u32; 7] = [0, 0, 0, 1, 10f32.to_bits(), 0, 0];
             let mut ss = null_mut();
             vcall!(d2d, 11, (*const u32, *const f32, u32, *mut *mut c_void) -> HRESULT, props.as_ptr(), std::ptr::null(), 0, &mut ss);
-            Some(Gfx { d2d, dw: Com(dw), rt: None, brush: None, fonts: Vec::new(), bevel: Com::from(ss), gen: 0, dpi: 96.0, corners: 1.0 })
+            Some(Gfx { d2d, dw: Com(dw), rt: None, brush: None, fonts: Vec::new(), fonts_lang: 0, bevel: Com::from(ss), gen: 0, dpi: 96.0, corners: 1.0 })
         }
     }
 
@@ -497,6 +498,10 @@ impl Gfx {
     fn font(&mut self, size: f32, weight: u32, align: Align, wrap: bool) -> *mut c_void {
         let size = (size * 2.0).round() / 2.0; // 0.5 DIP steps: animated sizes share formats
         let key = FontKey { size, weight, align, wrap };
+        if self.fonts_lang != crate::lang::generation() {
+            self.fonts_lang = crate::lang::generation();
+            self.fonts.clear();
+        }
         if let Some((_, f)) = self.fonts.iter().find(|(k, _)| *k == key) {
             return f.raw();
         }
@@ -505,7 +510,8 @@ impl Gfx {
         }
         unsafe {
             let face = utf16("Segoe UI Variable Text\0");
-            let loc = utf16("\0");
+            // the language picks the Han glyph shapes (Chinese, Japanese and Korean draw some differently)
+            let loc = utf16(&format!("{}\0", crate::lang::tr("en")));
             let mut f = null_mut();
             let hr = vcall!(self.dw, 15, (*const u16, *mut c_void, u32, u32, u32, f32, *const u16, *mut *mut c_void) -> HRESULT,
                 face.as_ptr(), null_mut(), weight, 0, 5, size, loc.as_ptr(), &mut f);

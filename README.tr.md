@@ -85,7 +85,9 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
   - Çalma geçmişi (son 100 parça): `!last` / `!queue` sohbet komutları ve kumandadaki *Geçmiş* sekmesi için.
 - **Discord Rich Presence** (varsayılan kapalı): "Dinliyor" başlık / sanatçı / albüm, geçen ve kalan
   süreyle. Kendi Discord uygulama kimliğini ister ([Yayın](#yayın) bölümüne bak).
-- **Diller:** İngilizce (asıl dil) ve Türkçe içinde; başka diller `.lang` dosyasıyla eklenir.
+- **Diller:** İngilizce (asıl dil), Almanca, İspanyolca, Fransızca, İtalyanca, Lehçe, Portekizce (Brezilya), Rusça, Türkçe,
+  Japonca, Korece ve Basitleştirilmiş Çince içinde; *Otomatik* Windows'un dilini izler. Başka diller ve satır
+  düzeltmeleri `.lang` dosyasıyla eklenir.
 - **Servisler** (her biri sen açana kadar kapalı): ListenBrainz'e scrobble, günlük güncelleme denetimi,
   ayar yedeği / geri yükleme / sıfırlama ve çökmeden sonra günlüğü gösteren bildirim.
 
@@ -312,7 +314,7 @@ paketler reddedilir.
 
 ## Çeviri
 
-`profile\nova\lang\_template.lang` dosyasını `<kod>.lang` adıyla kopyala (örn. `de.lang`), sağ tarafları doldur
+`profile\nova\lang\_template.lang` dosyasını `<kod>.lang` adıyla kopyala (örn. `nl.lang`), sağ tarafları doldur
 ve **Ayarlar > Görünüm > Dil**'den seç.
 
 ## Nova'nın yazdığı dosyalar

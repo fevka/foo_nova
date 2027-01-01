@@ -688,6 +688,7 @@ pub(crate) mod id {
     pub const DESIGN_SAVE: u32 = 511;
     pub const THEME_PACK_EXPORT: u32 = 512;
     pub const THEME_PACK_IMPORT: u32 = 513;
+    pub const LANG_MENU: u32 = 514;
 }
 const OVERLAY_STYLES: [(&str, &str); 4] = [("card", "Card"), ("bar", "Bottom band"), ("minimal", "Minimal"), ("vinyl", "Vinyl")];
 
@@ -770,7 +771,37 @@ pub(crate) fn open(h: HWND, target: &str) {
 
 /// Runs a Nova menu command from another window (settings); the app must not be borrowed.
 pub(crate) fn run_command(cmd: u32) {
+    if cmd == id::LANG_MENU {
+        return language_menu();
+    }
     nova_command(cmd, &[]);
+}
+
+/// The language list, as a menu at the mouse over the settings window.
+fn language_menu() {
+    let Some((h, cur)) = with_app(|a| (a.settings_hwnd(), a.lang.clone())) else { return };
+    let langs = crate::lang::choices();
+    let i = unsafe {
+        let m = CreatePopupMenu();
+        for (i, (code, name)) in langs.iter().enumerate() {
+            item(m, i as u32 + 1, name, *code == cur);
+            if i == 0 {
+                AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
+            }
+        }
+        let mut pt = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut pt);
+        let i = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, h, std::ptr::null());
+        DestroyMenu(m);
+        i as usize
+    };
+    if let Some((code, _)) = i.checked_sub(1).and_then(|i| langs.get(i)) {
+        with_app(|a| {
+            a.set_lang(code);
+            a.publish_web();
+            a.save_config();
+        });
+    }
 }
 
 pub(crate) fn open_settings() {

@@ -1,10 +1,45 @@
 //! UI language. English is the source text: every visible string goes through `tr()`.
-//! Turkish is built in; `profile\nova\lang\<code>.lang` files ("English = Translation" per line) add
-//! languages or override built-in lines. Web pages mark text as {{English}} and are translated when served.
+//! The languages of `BUILTIN` are compiled in (Turkish below, the others in `lang/<code>.rs`);
+//! `profile\nova\lang\<code>.lang` files ("English = Translation" per line) add languages or override
+//! built-in lines. Web pages mark text as {{English}} and are translated when served.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::RwLock;
+
+mod de;
+mod es;
+mod fr;
+mod it;
+mod ja;
+mod ko;
+mod pl;
+mod pt;
+mod ru;
+mod zh;
+
+/// Code, own name, Windows primary language id, table. Every table has every key of `TR` (tested).
+type Table = &'static [(&'static str, &'static str)];
+static BUILTIN: [(&str, &str, u16, Table); 11] = [
+    ("de", "Deutsch", 0x07, de::T),
+    ("es", "Español", 0x0A, es::T),
+    ("fr", "Français", 0x0C, fr::T),
+    ("it", "Italiano", 0x10, it::T),
+    ("ja", "日本語", 0x11, ja::T),
+    ("ko", "한국어", 0x12, ko::T),
+    ("pl", "Polski", 0x15, pl::T),
+    ("pt", "Português (Brasil)", 0x16, pt::T),
+    ("ru", "Русский", 0x19, ru::T),
+    ("tr", "Türkçe", 0x1F, TR),
+    ("zh", "简体中文", 0x04, zh::T),
+];
+
+/// Counts language switches, so a window can drop fonts made for the old language.
+static GEN: AtomicU32 = AtomicU32::new(0);
+pub fn generation() -> u32 {
+    GEN.load(Ordering::Relaxed)
+}
 
 type Map = HashMap<&'static str, &'static str>;
 static CUR: RwLock<Option<Map>> = RwLock::new(None);
@@ -24,20 +59,21 @@ pub fn dir() -> Option<PathBuf> {
     crate::fb::profile_path().map(|p| PathBuf::from(p).join("nova").join("lang"))
 }
 
-fn system_is_turkish() -> bool {
-    (unsafe { crate::win::GetUserDefaultUILanguage() } & 0x3FF) == 0x1F
+/// The built-in language for a Windows UI language id, else English.
+fn for_langid(id: u16) -> &'static str {
+    if id & 0x3FF == 0x04 && !matches!(id, 0x0804 | 0x1004) {
+        return "en"; // Taiwan, Hong Kong, Macau read traditional characters; the table is simplified
+    }
+    BUILTIN.iter().find(|b| b.2 == id & 0x3FF).map_or("en", |b| b.0)
 }
 
-/// Switches the language: "auto" (Windows UI language), "en", "tr" or the name of a .lang file.
+/// Switches the language: "auto" (Windows UI language), "en", a built-in code or the name of a .lang file.
 pub fn set(code: &str) {
     let code = match code {
-        "auto" | "" => if system_is_turkish() { "tr" } else { "en" },
+        "auto" | "" => for_langid(unsafe { crate::win::GetUserDefaultUILanguage() }),
         c => c,
     };
-    let mut map: Option<Map> = None;
-    if code == "tr" {
-        map = Some(TR.iter().copied().collect());
-    }
+    let mut map: Option<Map> = BUILTIN.iter().find(|b| b.0 == code).map(|b| b.3.iter().copied().collect());
     if code != "en" {
         if let Some(text) = dir().and_then(|d| std::fs::read(d.join(format!("{code}.lang"))).ok()) {
             // shortcut: the file text is leaked so its slices can live in the 'static map; one small leak per language switch
@@ -54,6 +90,7 @@ pub fn set(code: &str) {
     if let Ok(mut c) = CODE.write() {
         *c = code.to_string();
     }
+    GEN.fetch_add(1, Ordering::Relaxed);
 }
 
 fn parse(text: &str) -> impl Iterator<Item = (&str, &str)> {
@@ -65,16 +102,17 @@ fn parse(text: &str) -> impl Iterator<Item = (&str, &str)> {
         .filter(|(k, v)| !k.is_empty() && !v.is_empty())
 }
 
-/// Choices for the settings page: auto, English, Turkish, then every other .lang file. Writes the
+/// Choices for the settings page: auto, English, the built-in ones, then every other .lang file. Writes the
 /// translation template the first time so anyone can start a new language from it.
 pub fn choices() -> Vec<(String, String)> {
-    let mut v = vec![("auto".to_string(), "Auto".to_string()), ("en".into(), "English".into()), ("tr".into(), "Türkçe".into())];
+    let mut v = vec![("auto".to_string(), "Auto".to_string()), ("en".into(), "English".into())];
+    v.extend(BUILTIN.iter().map(|b| (b.0.to_string(), b.1.to_string())));
     let Some(d) = dir() else { return v };
     if !d.exists() && std::fs::create_dir_all(&d).is_ok() {
         let mut t = String::from(
-            "; Nova translation template. Copy this file to <language>.lang (for example de.lang),\r\n\
+            "; Nova translation template. Copy this file to <language>.lang (for example nl.lang),\r\n\
              ; write the translation after each '=' and pick the language in Settings > Appearance.\r\n\
-             ; Lines left empty stay English. A tr.lang file overrides lines of the built-in Turkish.\r\n",
+             ; Lines left empty stay English. A file named like a built-in language (de.lang) overrides its lines.\r\n",
         );
         for (en, _) in TR {
             t.push_str(&format!("{en} = \r\n"));
@@ -88,7 +126,7 @@ pub fn choices() -> Vec<(String, String)> {
         .filter_map(|e| {
             let p = e.path();
             let stem = p.file_stem()?.to_string_lossy().into_owned();
-            (p.extension()?.eq_ignore_ascii_case("lang") && !stem.starts_with('_') && stem != "tr" && stem != "en").then_some(stem)
+            (p.extension()?.eq_ignore_ascii_case("lang") && !stem.starts_with('_') && stem != "en" && !BUILTIN.iter().any(|b| b.0 == stem)).then_some(stem)
         })
         .collect();
     files.sort();
@@ -609,5 +647,25 @@ mod tests {
         let keys: std::collections::HashSet<_> = TR.iter().map(|(k, _)| *k).collect();
         assert_eq!(keys.len(), TR.len(), "duplicate key in TR");
         assert_eq!(localize("<b>{{Nowhere text}}</b> x"), "<b>Nowhere text</b> x");
+    }
+    #[test]
+    fn built_in_tables_are_complete() {
+        // placeholders and the shortcut after a tab: what the program fills in or Windows aligns
+        let fixed = |s: &str| {
+            let mut v: Vec<String> = s.split('{').skip(1).filter_map(|p| p.split_once('}')).map(|p| p.0.to_string()).collect();
+            v.sort();
+            v.extend(s.split_once('\t').map(|p| p.1.to_string()));
+            v
+        };
+        for (code, _, _, table) in BUILTIN {
+            let map: HashMap<&str, &str> = table.iter().copied().collect();
+            assert_eq!(map.len(), TR.len(), "{code}: key count");
+            for (en, _) in TR {
+                let v = map.get(en).unwrap_or_else(|| panic!("{code}: no translation of {en:?}"));
+                assert!(!v.trim().is_empty() && fixed(en) == fixed(v), "{code}: {en:?} -> {v:?}");
+                assert_eq!((en.starts_with(' '), en.ends_with(' ')), (v.starts_with(' '), v.ends_with(' ')), "{code}: spaces of {en:?}");
+            }
+        }
+        assert_eq!([for_langid(0x0407), for_langid(0x0416), for_langid(0x0804), for_langid(0x0404), for_langid(0x0409)], ["de", "pt", "zh", "en", "en"]);
     }
 }
