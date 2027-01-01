@@ -49,6 +49,10 @@ repaints only what changed.
 - **Ratings and statistics:** with foo_playcount installed, a five-star column in the playlist and under the
   now-playing text (hover previews, click sets, click the same star again clears) and two more Library tabs,
   **Most played** and **Recently added** (top 100). Without it a `RATING` tag is shown read-only.
+- **Play counter:** Nova counts plays itself: a track counts once half of it or 4 minutes were heard. The count
+  is `%play_count%` everywhere in foobar2000: a column, **Most played**, smart playlists. It is kept in
+  `profile\nova\plays.txt`, never in the music files; a renamed or moved file starts again from zero. With
+  foo_playcount installed, that component's numbers are shown instead.
 - **Smart playlists:** playlist "+" menu > *New smart playlist…* takes a name and a foobar2000 query
   (`%rating% GREATER 3`, `genre HAS rock AND %date% GREATER 1999 SORT BY %album%`) and creates a real
   foobar2000 autoplaylist, marked ✦ in the playlist selector. Nova creates it only from queries it can verify
@@ -325,6 +329,7 @@ pick it in **Settings > Appearance > Language**. A file named like a built-in la
 | `nova\stream\` | stream files, only when that option is on |
 | `nova\waveforms\` | waveforms of played tracks, only with the waveform seek bar on (at most 50 MB) |
 | `nova\bio\` | Wikipedia summaries and photos of artists you opened, only with artist info on |
+| `nova\plays.txt` | how often each track was played (count and file path) |
 | `nova\scrobble-queue.txt` | listens not yet sent to ListenBrainz, only while scrobbling is on |
 | `nova-panic.log` | the reason of the last crash, if there was one |
 | `cover.jpg` in an album folder (outside the profile) | a cover you asked for with *Find cover online*; never over an existing file |

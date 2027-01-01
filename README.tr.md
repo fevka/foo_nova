@@ -51,6 +51,10 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
 - **Puanlar ve istatistikler:** foo_playcount kuruluysa playlist'te ve çalan parçanın altında beş yıldız
   (üzerine gelince önizler, tık puanlar, aynı yıldıza tekrar tık siler) ve Kütüphane'de iki sekme daha:
   **En çok çalınan** ve **Son eklenen** (ilk 100). Kurulu değilse `RATING` etiketi salt okunur gösterilir.
+- **Çalma sayacı:** Nova çalmaları kendisi sayar: parçanın yarısı ya da 4 dakikası dinlenince sayı bir artar. Sayı
+  foobar2000'in her yerinde `%play_count%` olarak görünür: sütun, **En çok çalınan**, akıllı listeler.
+  `profile\nova\plays.txt` içinde tutulur, müzik dosyalarına yazılmaz; adı ya da yeri değişen dosya sıfırdan
+  başlar. foo_playcount kuruluysa onun sayıları gösterilir.
 - **Akıllı listeler:** playlist "+" menüsü > *Yeni akıllı liste…* bir ad ve bir foobar2000 sorgusu alır
   (`%rating% GREATER 3`, `genre HAS rock AND %date% GREATER 1999 SORT BY %album%`) ve gerçek bir foobar2000
   autoplaylist'i oluşturur; liste seçicide ✦ ile işaretlenir. Nova yalnızca kendi doğrulayabildiği sorgulardan
@@ -330,6 +334,7 @@ ve **Ayarlar > Görünüm > Dil**'den seç.
 | `nova\stream\` | yayın dosyaları, yalnızca o seçenek açıksa |
 | `nova\waveforms\` | çalınan parçaların dalga biçimleri, yalnızca dalga biçimli seekbar açıksa (en çok 50 MB) |
 | `nova\bio\` | açtığın sanatçıların Wikipedia özetleri ve fotoğrafları, yalnızca sanatçı bilgisi açıksa |
+| `nova\plays.txt` | her parçanın kaç kez çalındığı (sayı ve dosya yolu) |
 | `nova\scrobble-queue.txt` | ListenBrainz'e henüz gönderilmemiş dinlemeler, yalnızca scrobble açıkken |
 | `nova-panic.log` | varsa son çökmenin nedeni |
 | Albüm klasöründe `cover.jpg` (profilin dışında) | *Kapağı internette bul* ile istediğin kapak; var olan bir dosyanın üstüne asla yazılmaz |

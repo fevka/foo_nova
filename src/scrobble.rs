@@ -26,7 +26,11 @@ pub struct Track {
 /// The standard scrobble rule: heard for half the track or 4 minutes, and the track is at least 30 s long.
 /// shortcut: radio streams have no length and are never scrobbled; scrobble per stream title if wanted.
 pub fn eligible(played: f64, length: f64) -> bool {
-    length >= 30.0 && (played >= length / 2.0 || played >= 240.0)
+    length >= 30.0 && heard(played, length)
+}
+/// Half the track or 4 minutes: counts as a play (plays.rs), also for short tracks.
+pub fn heard(played: f64, length: f64) -> bool {
+    length > 0.0 && (played >= length / 2.0 || played >= 240.0)
 }
 
 /// One queue line: start time (unix), length in seconds, artist, title, album; tab separated.
@@ -217,7 +221,10 @@ pub fn configure(on: bool, token: &str, queue: Option<PathBuf>) {
 // ---------- the track being heard ----------
 
 pub struct Listening {
+    handle: crate::fb::Ptr,
     track: Track,
+    /// Goes to ListenBrainz; the play counter counts it either way.
+    scrobble: bool,
     started: u64,
     played: Duration,
     /// Since when it has been playing without a pause; None while paused.
@@ -234,10 +241,15 @@ impl Listening {
             _ => {}
         }
     }
-    /// The queue line when the track was heard long enough.
-    fn done(self) -> Option<String> {
-        let played = self.played + self.since.map_or(Duration::ZERO, |s| s.elapsed());
-        eligible(played.as_secs_f64(), self.track.secs).then(|| line(&self.track, self.started))
+    /// Counts the play when the track was heard long enough; the track when it was, and the queue line to scrobble.
+    fn done(self) -> (Option<crate::fb::Ptr>, Option<String>) {
+        let played = (self.played + self.since.map_or(Duration::ZERO, |s| s.elapsed())).as_secs_f64();
+        let l = (self.scrobble && eligible(played, self.track.secs)).then(|| line(&self.track, self.started));
+        let counted = heard(played, self.track.secs).then_some(self.handle);
+        if let Some(h) = &counted {
+            crate::plays::add(h);
+        }
+        (counted, l)
     }
 }
 
@@ -246,15 +258,25 @@ impl App {
     pub fn scrobble_events(&mut self, flags: u32) {
         use crate::ui::ev::*;
         if flags & (NEW_TRACK | STOP) != 0 {
-            if let Some(l) = self.svc.listening.take().and_then(Listening::done) {
+            let (counted, l) = self.svc.listening.take().map_or((None, None), Listening::done);
+            if let Some(l) = l {
                 send(Job::Listen(l));
             }
             let np = &self.np;
-            if flags & NEW_TRACK != 0 && self.playing && self.svc.lb_on && !self.svc.lb_token.is_empty() && !np.artist.trim().is_empty() && !np.title.trim().is_empty() {
+            let handle = self.pb.as_ref().and_then(|p| p.now_playing());
+            if let (true, Some(handle)) = (flags & NEW_TRACK != 0 && self.playing, handle) {
                 let track = Track { artist: np.artist.clone(), title: np.title.clone(), album: np.album.clone(), secs: np.length };
-                send(Job::Now(track.clone()));
+                let scrobble = self.svc.lb_on && !self.svc.lb_token.is_empty() && !track.artist.trim().is_empty() && !track.title.trim().is_empty();
+                if scrobble {
+                    send(Job::Now(track.clone()));
+                }
                 let started = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-                self.svc.listening = Some(Listening { track, started, played: Duration::ZERO, since: (!self.paused).then(Instant::now) });
+                self.svc.listening = Some(Listening { handle, track, scrobble, started, played: Duration::ZERO, since: (!self.paused).then(Instant::now) });
+            }
+            if let Some(h) = counted {
+                crate::fb::refresh_track(&h);
+                self.pl.dirty = true; // the rows cache their columns
+                self.invalidate(self.main());
             }
         } else if flags & PAUSE != 0 {
             let paused = self.paused;
@@ -266,15 +288,15 @@ impl App {
 
     /// foobar2000 is closing: the sender thread will not live to send, so the listen goes to the queue file.
     pub fn scrobble_shutdown(&mut self) {
-        if let Some(l) = self.svc.listening.take().and_then(Listening::done) {
+        if let Some(l) = self.svc.listening.take().and_then(|l| l.done().1) {
             enqueue(&l);
         }
     }
 
     /// Applies the switch and token to the sender.
     pub fn scrobble_configure(&mut self) {
-        if !self.svc.lb_on {
-            self.svc.listening = None;
+        if let (false, Some(l)) = (self.svc.lb_on, self.svc.listening.as_mut()) {
+            l.scrobble = false;
         }
         configure(self.svc.lb_on, &self.svc.lb_token, crate::ui::nova_dir("scrobble-queue.txt"));
     }
@@ -293,6 +315,7 @@ mod tests {
         assert!(!eligible(29.0, 29.0)); // under 30 s never counts
         assert!(eligible(15.0, 30.0));
         assert!(!eligible(500.0, 0.0)); // a stream without a length
+        assert!(heard(10.0, 20.0) && !heard(9.0, 20.0) && !heard(500.0, 0.0)); // a short track counts as a play
     }
 
     #[test]

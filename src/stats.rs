@@ -1,6 +1,6 @@
-//! Ratings and play statistics. Nova stores none of this itself: the values are read through title
-//! formatting (%rating%, %play_count%, %added%), which foo_playcount answers when it is installed and a
-//! RATING tag answers otherwise. A rating is set with foo_playcount's own context menu commands, so its
+//! Ratings and play statistics, read through title formatting (%rating%, %play_count%, %added%).
+//! foo_playcount answers them when it is installed; otherwise Nova's own counter (plays.rs) answers
+//! %play_count% and a RATING tag answers %rating%. A rating is set with foo_playcount's own context menu commands, so its
 //! database, its tag writing option and other components all see the change.
 
 use crate::app::{App, Hit, LineKind};
@@ -12,7 +12,7 @@ const RATE_MENU: [&str; 2] = ["Playback Statistics", "Rating"];
 pub const STAR_W: f32 = 15.0;
 
 pub struct Stats {
-    /// %play_count% and %added% come from a component (the Library's "Most played" and "Recently added").
+    /// %play_count% and %added% are answered (the Library's "Most played" and "Recently added").
     pub plays: bool,
     pub added: bool,
     /// The rating commands exist; None until a track was there to ask the context menu with.

@@ -48,6 +48,7 @@ mod scrobble;
 mod services;
 mod update;
 mod hub;
+mod plays;
 mod plman;
 mod queue;
 mod sleep;
@@ -213,9 +214,15 @@ static LIB_CB_FACTORY: Shared<UnsafeCell<Factory>> = Shared(UnsafeCell::new(Fact
 }));
 static QUEUE_CB_FACTORY: Shared<UnsafeCell<Factory>> = Shared(UnsafeCell::new(Factory {
     vtbl: &FACTORY_VTBL,
-    next: std::ptr::null(),
+    next: &raw const PLAYS_FACTORY as *const Factory,
     guid: &fb::PLAYBACK_QUEUE_CALLBACK,
     instance: &fb::QUEUE_CB_OBJ.0,
+}));
+static PLAYS_FACTORY: Shared<UnsafeCell<Factory>> = Shared(UnsafeCell::new(Factory {
+    vtbl: &FACTORY_VTBL,
+    next: std::ptr::null(),
+    guid: &fb::DISPLAY_FIELD_PROVIDER,
+    instance: &plays::OBJ.0,
 }));
 
 // ---------- foobar2000_client ----------
@@ -316,8 +323,10 @@ mod tests {
             let l = (*u).next;
             assert!(*(*l).guid == fb::LIBRARY_CALLBACK);
             let q = (*l).next;
-            assert!(*(*q).guid == fb::PLAYBACK_QUEUE_CALLBACK && (*q).next.is_null());
-            for f in [l, q] {
+            assert!(*(*q).guid == fb::PLAYBACK_QUEUE_CALLBACK);
+            let p = (*q).next;
+            assert!(*(*p).guid == fb::DISPLAY_FIELD_PROVIDER && (*p).next.is_null());
+            for f in [l, q, p] {
                 let mut o: *mut Service = std::ptr::null_mut();
                 ((*(*f).vtbl).instance_create)(f, &mut o);
                 let mut out: *mut Service = std::ptr::null_mut();

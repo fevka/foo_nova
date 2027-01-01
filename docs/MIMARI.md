@@ -177,6 +177,7 @@ Bu tablo 2026-12-17'de, v0.1.6 koduna (ve `feat-services` dalına) göre yeniden
 ### Servisler (ağ ve yedek): mimari notu
 
 - `net.rs`: tek bir `request(method, host, path, headers, body)` fonksiyonu (WinHTTP, sistem proxy'si ve sertifikaları). Bloklar; yalnızca arka plan iş parçacıklarından çağrılır. `lyrics.rs` de bunu kullanır.
+- `plays.rs`: çalma sayacı. `metadb_display_field_provider` olarak `%play_count%` alanını foobar2000'e verir; foo_playcount yüklüyse alan verilmez, sayma sürer. `plays.txt` sona eklenir, açılışta gerekirse sıkıştırılır.
 - `scrobble.rs`: "nova-scrobble" iş parçacığı ilk işte başlar, kanal üzerinde uyur (zamanlayıcı yok). Dinleme süresi olaylardan (yeni parça, duraklat, dur) duvar saatiyle hesaplanır; pencere simge durumundayken de doğrudur. Kapanışta bekleyen dinleme kuyruk dosyasına ana iş parçacığında yazılır.
 - `update.rs`: "nova-update" iş parçacığı günde en çok bir kez, tek istek. Sonuç bir `Mutex<String>` içinde durur; menü açılırken okunur, pencereye mesaj gönderilmez.
 - `backup.rs`: kendi arşiv biçimi; geri yüklemede adlar beyaz listeden geçer (`nova.cfg`, `nova/themes/*`, `nova/lang/*.lang`). Geri yükleme ve sıfırlama `App::apply_config(varsayılanlar)` + `apply_config(yedek)` ile yeniden başlatmadan uygulanır; varsayılan metin `App::new` içinde, ayar dosyası okunmadan önce `config_text()` ile alınır.

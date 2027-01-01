@@ -210,6 +210,7 @@ impl PfcStr {
 }
 
 // ---------- GUIDs (SDK guids.cpp) ----------
+const METADB_IO: Guid = Guid::new(0x64d18b80, 0x5e97, 0x40e4, [0xa3, 0x0c, 0xa4, 0x64, 0x0c, 0x60, 0xbc, 0xe5]);
 const PLAYBACK_CONTROL: Guid = Guid::new(0xbf803668, 0x2977, 0x4c71, [0xb9, 0xab, 0x5c, 0x77, 0xc3, 0x38, 0xc9, 0x70]);
 const PLAY_CALLBACK_MANAGER: Guid = Guid::new(0x78bcbfa1, 0xdfb9, 0x487f, [0xab, 0x16, 0xcd, 0x82, 0xbf, 0x90, 0xcc, 0xf7]);
 const TITLEFORMAT_COMPILER: Guid = Guid::new(0x3f7674ab, 0x044c, 0x4796, [0x88, 0x01, 0x6c, 0x44, 0x3c, 0x24, 0x4d, 0x88]);
@@ -229,7 +230,7 @@ const INCOMING_ITEM_FILTER_V2: Guid = Guid::new(0xf335802b, 0xa522, 0x434d, [0xb
 const PROCESS_LOCATIONS_NOTIFY: Guid = Guid::new(0x7d7eddac, 0xf93e, 0x4707, [0x96, 0x9b, 0xcf, 0x44, 0xa9, 0xe1, 0xfb, 0x78]);
 const AUTOPLAYLIST_MANAGER: Guid = Guid::new(0x01571d0d, 0xc1e1, 0x44bf, [0xb5, 0x29, 0x7a, 0x0e, 0x4e, 0x89, 0x15, 0xbc]);
 const LIBRARY_SEARCH_UI: Guid = Guid::new(0xe5eb14fa, 0xbb08, 0x4564, [0xaf, 0xfa, 0x6f, 0x27, 0x3f, 0x37, 0xbd, 0x3d]);
-const DISPLAY_FIELD_PROVIDER: Guid = Guid::new(0x5923fa2a, 0x504b, 0x4022, [0xb2, 0x86, 0x00, 0x22, 0x75, 0x38, 0x45, 0x5e]);
+pub const DISPLAY_FIELD_PROVIDER: Guid = Guid::new(0x5923fa2a, 0x504b, 0x4022, [0xb2, 0x86, 0x00, 0x22, 0x75, 0x38, 0x45, 0x5e]);
 pub const LIBRARY_CALLBACK: Guid = Guid::new(0x9a08b50f, 0xe8c6, 0x40c0, [0x88, 0xc3, 0x75, 0x30, 0xcf, 0x2c, 0x31, 0x15]);
 pub const PLAYBACK_QUEUE_CALLBACK: Guid = Guid::new(0xa49e087e, 0xd064, 0x4b2e, [0xa0, 0x8d, 0x11, 0x26, 0x4f, 0x69, 0x1f, 0xfe]);
 
@@ -684,6 +685,37 @@ impl Script {
 }
 
 /// Path of a track (metadb_handle slot 3 -> playable_location slot 0).
+/// Path (as the core spells it) and subsong of a metadb_handle: get_location is slot 3, and
+/// playable_location.h:14-17 has get_path at 0 and get_subsong at 2.
+/// # Safety
+/// `track` is null or a live metadb_handle; the path lives as long as it does.
+pub unsafe fn raw_location(track: *mut Service) -> Option<(*const c_char, u32)> {
+    if track.is_null() {
+        return None;
+    }
+    let get_location: unsafe extern "system" fn(*mut Service) -> *mut Service = std::mem::transmute(*((*track).vtbl as *const usize).add(3));
+    let loc = get_location(track);
+    if loc.is_null() {
+        return None;
+    }
+    let v = (*loc).vtbl as *const usize;
+    let get_path: unsafe extern "system" fn(*mut Service) -> *const c_char = std::mem::transmute(*v);
+    let get_subsong: unsafe extern "system" fn(*mut Service) -> u32 = std::mem::transmute(*v.add(2));
+    let p = get_path(loc);
+    (!p.is_null()).then(|| (p, get_subsong(loc)))
+}
+pub fn track_location(track: &Ptr) -> Option<(String, u32)> {
+    unsafe { raw_location(track.0).map(|(p, n)| (cstr(p), n)) }
+}
+/// Tells the whole player that what Nova's %play_count% says about `track` changed (metadb.h:63,
+/// metadb_io slot 15: dispatch_refresh).
+pub fn refresh_track(track: &Ptr) {
+    if let Some(io) = get(&METADB_IO) {
+        let list = HandleList { vtbl: &HL_VTBL, items: std::slice::from_ref(track) };
+        unsafe { svc!(io, 15, (*const HandleList) -> (), &list) }
+    }
+}
+
 pub fn track_path(track: &Ptr) -> String {
     if track.is_null() {
         return String::new();
