@@ -3015,6 +3015,28 @@ pub fn decode_text(b: &[u8]) -> String {
 
 /// LRC: "[mm:ss.xx]text" (several tags per line allowed), "[offset:+/-ms]".
 /// Returns (synced, lines); unsynced text yields one entry per line with time 0.
+/// Enhanced LRC puts word times like `<00:12.34>` inside a line; drop them, keeping the words.
+/// shortcut: word times are dropped, not used for word-by-word highlighting; keep them if karaoke highlighting is added.
+fn strip_word_times(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('<') {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i + 1..];
+        match tail.find('>') {
+            Some(j) if j > 0 && tail[..j].contains(':') && tail[..j].bytes().all(|b| b.is_ascii_digit() || b == b':' || b == b'.') => {
+                rest = &tail[j + 1..];
+            }
+            _ => {
+                out.push('<');
+                rest = tail;
+            }
+        }
+    }
+    out.push_str(rest);
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 pub fn parse_lrc(text: &str) -> (bool, Vec<(f64, String)>) {
     let mut out = Vec::new();
     let mut offset = 0.0;
@@ -3039,8 +3061,9 @@ pub fn parse_lrc(text: &str) -> (bool, Vec<(f64, String)>) {
                 plain.push(raw.trim().to_string());
             }
         } else {
+            let text = strip_word_times(rest);
             for t in times {
-                out.push((t, rest.to_string()));
+                out.push((t, text.clone()));
             }
         }
     }
@@ -3069,6 +3092,9 @@ mod tests {
         assert_eq!(l[0], (1.0, "Hello".to_string()));
         assert_eq!(l[1].1, "World");
         assert!((l[2].0 - 9.5).abs() < 1e-9);
+        let (_, e) = parse_lrc("[00:12.00]<00:12.00>Hello <00:12.50>big <00:13.10>world<00:14.00>\n[00:15.00]a <b> c\n");
+        assert_eq!(e[0], (12.0, "Hello big world".to_string()));
+        assert_eq!(e[1].1, "a <b> c");
         let (s2, p) = parse_lrc("line one\nline two\n\n");
         assert!(!s2);
         assert_eq!(p.len(), 2);
