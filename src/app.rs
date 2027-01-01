@@ -1126,7 +1126,7 @@ impl App {
                 length: get(6),
                 secs: get(7).parse().unwrap_or(0.0),
                 path: get(8).strip_prefix("file://").map(str::to_string).unwrap_or(get(8)),
-                extra: (0..self.cols.len()).map(|i| get(crate::cols::BASE_FIELDS + i)).collect(),
+                extra: (0..self.cols.len()).map(|i| get(crate::cols::BASE_FIELDS + i)).map(|v| if v == "?" { String::new() } else { v }).collect(), // "?" is foobar2000 for "no such tag"
             };
             if !needle.is_empty()
                 && ![&row.title, &row.artist, &row.album, &row.album_artist]

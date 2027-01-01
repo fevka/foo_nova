@@ -717,13 +717,12 @@ impl App {
             SEC_SERVICES => {
                 switch!(Key::Scrobble, "Scrobble to ListenBrainz", tr("Sends the artist, title, album and length of what you play to listenbrainz.org. Off: nothing is sent."));
                 label!("ListenBrainz token", if has_token { tr("Saved. It is never shown and is left out of backups.") } else { tr("Not set. Copy your user token from listenbrainz.org/settings, then paste it here.") });
-                next!();
-                y += 10.0;
-                button!(Rect::xywh(x0, y, 230.0, 32.0), "Paste token from clipboard", Act::Cmd(crate::services::id::LB_PASTE));
+                // in the row itself: with the update button and a crash notice the page is full
+                button!(Rect::xywh(x1 - 200.0, y + 3.0, 200.0, 25.0), "Paste token from clipboard", Act::Cmd(crate::services::id::LB_PASTE));
                 if has_token {
-                    button!(Rect::xywh(x0 + 240.0, y, 150.0, 32.0), "Remove token", Act::Cmd(crate::services::id::LB_CLEAR));
+                    button!(Rect::xywh(x1 - 340.0, y + 3.0, 130.0, 25.0), "Remove token", Act::Cmd(crate::services::id::LB_CLEAR));
                 }
-                y += 42.0;
+                next!();
                 let up_desc = match &new_version {
                     Some(v) => tr("Update available: {v}").replace("{v}", v),
                     None => tr("Once a day at start-up Nova asks GitHub for the newest release. Nothing is downloaded or installed.").to_string(),
