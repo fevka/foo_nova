@@ -62,6 +62,8 @@ mod bio;
 mod bank;
 mod fb;
 mod gfx;
+mod qr;
+mod taskbar;
 mod img;
 mod theme;
 mod ui;

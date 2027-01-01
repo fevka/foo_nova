@@ -96,8 +96,14 @@ impl App {
                 self.g.line(x - 4.0, y, x - 1.0, y + 3.5, a, 1.8);
                 self.g.line(x - 1.0, y + 3.5, x + 5.0, y - 3.5, a, 1.8);
             }
-            // "name\tcount": the count goes right, faint
             let (main, side) = label.split_once('\t').unwrap_or((label.as_str(), ""));
+            if p.kind == crate::app::PopKind::Signal {
+                // "label\tvalue": a faint label column, the value after it
+                self.g.text(main, Rect::new(r.l + 10.0, r.t, r.l + 104.0, r.b), 11.5, NORMAL, Align::Left, t.faint);
+                self.g.text(side, Rect::new(r.l + 108.0, r.t, r.r - 10.0, r.b), 12.5, NORMAL, Align::Left, t.text);
+                continue;
+            }
+            // "name\tcount": the count goes right, faint
             self.g.text(main, Rect::new(r.l + 30.0, r.t, r.r - 60.0, r.b), 12.5, if on { SEMIBOLD } else { NORMAL }, Align::Left, if on { t.text } else { t.dim });
             self.g.text(side, Rect::new(r.r - 60.0, r.t, r.r - 10.0, r.b), 11.5, NORMAL, Align::Right, t.faint);
         }
@@ -465,7 +471,22 @@ impl App {
                     alb = format!("{alb}  ·  {}", np.year);
                 }
                 self.g.text(&alb, Rect::new(i.l, i.t + 54.0, i.r, i.t + 76.0), 13.0, NORMAL, Align::Center, t.dim);
-                self.g.text(&np.tech, Rect::new(i.l, i.t + 76.0, i.r, i.t + 96.0), 11.5, NORMAL, Align::Center, t.faint);
+                if np.tech.is_empty() {
+                    self.sig_btn = Rect::default();
+                } else {
+                    // format line and the signal path icon after it, centred together
+                    self.g.text(&np.tech, Rect::new(i.l, i.t + 76.0, i.r - 24.0, i.t + 96.0), 11.5, NORMAL, Align::Center, t.faint);
+                    let tw = self.g.measure(&np.tech, 11.5, NORMAL, i.w(), false).0;
+                    let b = Rect::xywh((i.cx() - 12.0 + tw / 2.0 + 6.0).min(i.r - 18.0), i.t + 79.0, 18.0, 14.0);
+                    self.sig_btn = b;
+                    let open = self.pop.as_ref().is_some_and(|p| p.kind == crate::app::PopKind::Signal);
+                    let c = if open || self.hover == Hit::Signal { t.text } else { t.faint };
+                    // three stages joined by a line: source, processing, output
+                    self.g.line(b.l + 2.0, b.cy(), b.r - 2.0, b.cy(), c, 1.2);
+                    for k in 0..3 {
+                        self.g.circle(b.l + 2.0 + k as f32 * 7.0, b.cy(), 2.0, c);
+                    }
+                }
                 if let Some(sr) = self.np_stars() {
                     let preview = if let Hit::NpRate(n) = self.hover { Some(n) } else { None };
                     self.draw_stars(sr, np.rating, preview, t.dim);

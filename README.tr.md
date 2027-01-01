@@ -15,6 +15,8 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
 - **Şimdi çalıyor:** büyük kapak, başlık / sanatçı / albüm / yıl, biçim satırı (örn. FLAC · 24-bit · 44.1 kHz),
   `.lrc` dosyalarından ve etiketlerden senkron şarkı sözü; eksik olanlar LRCLIB'den (lrclib.net) bir kez indirilip
   `profile\lyrics` klasörüne kaydedilir (anahtar: Ayarlar > Görünüm > Şarkı sözlerini indir), seekbar, ses, çalma sırası.
+- **Sinyal yolu:** biçim satırının yanındaki küçük simge, dosyadan aygıta giden yolu açar: kaynak biçimi, dosyanın
+  kazanç etiketleri, ReplayGain modu, etkin DSP'ler ve çıkış aygıtı.
 - **Playlist'ler:** liste seçici (çift tık yeniden adlandırır) ve yanında **+** düğmesi: dosya / klasör /
   konum ekleme, liste yükleme / kaydetme, yeni (akıllı) liste; çoklu seçim (Ctrl / Shift), satırları
   sürükleyerek sıralama, Explorer'dan bir satırın üstüne dosya bırakma, kes / kopyala / yapıştır, Delete,
@@ -67,11 +69,13 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
 - **Pencere modları:** tam pencere, her zaman üstte mini oynatıcı, TV modu (F11).
 - **Hub:** ekran kenarında küçük yüzen bir şerit (Ada / Kompakt / Kontrol modları); üstüne gelince oynatıcı
   kartına dönüşür, istenirse diğer pencerelerin altında kalır.
+- **Görev çubuğu:** önizlemenin altında önceki / oynat-duraklat / sonraki düğmeleri, görev çubuğu simgesinde parçanın
+  ilerlemesi (duraklatınca sarı).
 - **Temalar:** 9 hazır tema, canlı tasarım ekranı (renkler, düz / cam / siber stil, köşeler, ışıltı, arka plan
   resmi ya da bulanık kapak), kendi `.ini` temaların ve onları paylaşmak için tema paketleri.
 - **Yayıncı kiti** (web sunucusu açılana kadar kapalı):
   - 5 stilli OBS overlay'i, ayarlardan canlı değişir.
-  - Tarayıcıda telefon / tablet kumandası.
+  - Tarayıcıda telefon / tablet kumandası; adresi ayarlardaki QR koddan taranır.
   - Stream Deck: Beefweb API'sini konuşur, Beefweb Stream Deck eklentileri doğrudan bağlanır.
   - Sohbet botu şarkı istekleri (`!sr`) ve bekleme süresi, yayın güvenli mod (`NOSTREAM` etiketli parçaları
     atlar), dosya okuyan overlay'ler için isteğe bağlı `nowplaying.json`.
@@ -165,7 +169,8 @@ Kaldırma: Components sayfasında Nova'yı kaldır ve başka bir arayüz modül�
 - **Temalar:** karta tıklayınca uygulanır; *Tema klasörünü aç…*, *Paketi dışa aktar…*, *Paket içe aktar…*.
 - **Tasarım:** renkler, stil, köşeler, spektrum, ışıltı, arka plan; *Tema olarak kaydet…*.
 - **Hub:** aç/kapa, mod, konum (alt / üst), stil, boyut, hiza, katman, kapatınca görev çubuğuna küçült.
-- **Yayıncı kiti:** ağdan erişim, şarkı istekleri, yayın güvenli mod, `nowplaying.json`, kopyalama düğmeleri.
+- **Yayıncı kiti:** ağdan erişim, şarkı istekleri, yayın güvenli mod, `nowplaying.json`, kopyalama düğmeleri,
+  telefon kumandasının QR kodu.
 - **Overlay:** stil, köşe, gösterilen bilgiler, ekler (söz satırı, sıradaki, isteyen), otomatik gizleme, boyut.
 - **Stream Deck:** web sunucusunu açma/kapama ve bağlantı durumu.
 - **İstekler ve Discord:** istekleri önce onayla, istenebilecek en uzun parça, yasaklı kullanıcılar,
@@ -195,8 +200,9 @@ Görsel ayarların her biri, neyi değiştirdiğini gösteren küçük bir çizi
 
 2. **OBS:** *Tarayıcı kaynağı* ekle, adres `http://127.0.0.1:8880/overlay`. Stil ve konum
    **Ayarlar > Overlay**'den gelir ve anında değişir; adres hiç değişmez.
-3. **Telefon kumandası:** **Yayıncı kiti > Ağdan erişime izin ver**, sonra *Kumanda adresi* bağlantıyı
-   (anahtarıyla) panoya kopyalar. Windows Güvenlik Duvarı bir kez sorar.
+3. **Telefon kumandası:** **Yayıncı kiti > Ağdan erişime izin ver**, sonra o sayfadaki QR kodu telefonla
+   tara ya da *Kumanda adresi* ile bağlantıyı kopyala. İkisi de erişim anahtarını içerir: yayında gösterme.
+   Windows Güvenlik Duvarı bir kez sorar.
 4. **Stream Deck:** Beefweb tabanlı bir foobar2000 Stream Deck eklentisi kur ve `http://127.0.0.1:8880`
    adresine yönlendir. Başka foobar bileşeni gerekmez.
 5. **Sohbet botu:** *Şarkı isteği (!sr)* ve *Şimdi çalıyor (!song)* hazır bot komutlarını kopyalar.
@@ -335,7 +341,7 @@ powershell -File package.ps1   # derler ve dist\foo_nova.fb2k-component dosyası
 
 Kaynak haritası: `lib.rs` (bileşen girişi), `fb.rs` (foobar2000 servisleri, elle yazılmış vtable'lar), `ui.rs`
 (user_interface, pencere işlemcisi), `app.rs` (durum ve girdi), `draw.rs` / `gfx.rs` (Direct2D çizimi),
-`vis.rs` (görselleştirmeler), `loud.rs` (gürlük ölçer), `bio.rs` (sanatçı bilgisi), `hub.rs`, `settings.rs`, `designer.rs`, `theme.rs`, `lang.rs`, `web.rs` / `api.rs`
+`vis.rs` (görselleştirmeler), `loud.rs` (gürlük ölçer), `bio.rs` (sanatçı bilgisi), `taskbar.rs`, `qr.rs`, `hub.rs`, `settings.rs`, `designer.rs`, `theme.rs`, `lang.rs`, `web.rs` / `api.rs`
 (HTTP sunucusu ve API), `npfile.rs`, `net.rs` (HTTPS), `scrobble.rs`, `update.rs`, `backup.rs`, `services.rs`. Mimari notları: [docs/MIMARI.md](docs/MIMARI.md).
 
 foobar2000 SDK'sı yalnızca ikili arayüz için başvuru olarak kullanıldı; hiçbir parçası bu kodda yok.

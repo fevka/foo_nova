@@ -86,6 +86,8 @@ pub enum Hit {
     QueueClear,
     /// A custom column's name above the playlist rows (index into App::cols).
     ColHead(usize),
+    /// The signal path icon next to the format line.
+    Signal,
 }
 impl Hit {
     pub fn clickable(self) -> bool {
@@ -103,6 +105,8 @@ pub enum PopKind {
     Playlists,
     LibSort,
     Sleep,
+    /// Source, ReplayGain, DSPs and output of the playing track (read only).
+    Signal,
 }
 
 pub struct Pop {
@@ -468,6 +472,10 @@ pub struct App {
     pub stats: crate::stats::Stats,
     pub queue: crate::queue::QueueView,
     pub sleep: crate::sleep::Sleep,
+    /// Taskbar thumbnail buttons and progress; made when Explorer reports the button.
+    pub taskbar: Option<crate::taskbar::Taskbar>,
+    /// Signal path icon next to the format line, where it was last drawn.
+    pub sig_btn: Rect,
     pub wave: crate::wave::Wave,
     /// Keyboard focus: index into a11y::STOPS, None until Tab is used.
     pub kfocus: Option<usize>,
@@ -577,6 +585,8 @@ impl App {
             stats: crate::stats::Stats::detect(),
             queue: Default::default(),
             sleep: Default::default(),
+            taskbar: None,
+            sig_btn: Rect::default(),
             wave: Default::default(),
             kfocus: None,
             svc: Default::default(),
@@ -753,12 +763,16 @@ impl App {
         if flags & NEW_TRACK != 0 {
             self.vis.loud.reset(); // integrated loudness and peaks belong to one track
         }
+        if flags & (NEW_TRACK | STOP) != 0 && self.pop.as_ref().is_some_and(|p| p.kind == PopKind::Signal) {
+            self.close_pop(); // it describes the previous track
+        }
         if flags & (NEW_TRACK | STOP | PAUSE) != 0 {
             self.refresh_state();
             self.update_playing_row(flags & NEW_TRACK != 0);
         }
         if flags & SEEK != 0 {
             self.pos = self.pb.as_ref().map_or(0.0, |p| p.position());
+            self.taskbar_sync();
             self.update_lyric_line(true);
             self.invalidate(self.bottom());
         }
@@ -822,6 +836,79 @@ impl App {
         !s.as_str().is_empty()
     }
 
+    /// Rows of the signal path popover ("label\tvalue"; an empty string is a separator). Read once
+    /// when it opens: the playing file's format and gain tags, the core's ReplayGain mode, the
+    /// DSP chain and the output device.
+    fn signal_rows(&mut self) -> Vec<(String, bool)> {
+        use crate::lang::tr;
+        let pb = self.pb.as_ref().map(|p| p as *const Playback);
+        let mut s = PfcStr::new();
+        if let (Some(pb), Some(tf)) = (pb, self.script("[%codec%]\t[%__bitspersample%]\t[%samplerate%]\t[%channels%]\t[%bitrate%]\t[%replaygain_track_gain%]\t[%replaygain_album_gain%]")) {
+            unsafe { (*pb).format(tf, &mut s) };
+        }
+        let f: Vec<&str> = s.as_str().split('\t').collect();
+        let get = |i: usize| f.get(i).copied().unwrap_or("");
+        let mut src: Vec<String> = Vec::new();
+        if !get(0).is_empty() {
+            src.push(get(0).to_string());
+        }
+        if !get(1).is_empty() {
+            src.push(format!("{}-bit", get(1)));
+        }
+        if let Ok(sr) = get(2).parse::<f32>() {
+            src.push(format!("{} kHz", (sr / 100.0).round() / 10.0));
+        }
+        if !get(3).is_empty() {
+            src.push(get(3).to_string());
+        }
+        if !get(4).is_empty() {
+            src.push(format!("{} kbps", get(4)));
+        }
+        let row = |label: &str, value: &str| (format!("{}\t{value}", tr(label)), false);
+        let sep = || (String::new(), false);
+        let mut rows = vec![row("Source", &src.join(" · "))];
+        let gains: Vec<String> = [("Track", get(5)), ("Album", get(6))].iter().filter(|(_, v)| !v.is_empty()).map(|(l, v)| format!("{} {v}", tr(l))).collect();
+        rows.push(row("Gain tags", &if gains.is_empty() { tr("Not scanned").to_string() } else { gains.join(" · ") }));
+        if let Some((source, processing)) = fb::replaygain_mode() {
+            let mode = match (source, processing) {
+                (_, 0) | (0, _) => tr("Off").to_string(),
+                (s, p) => {
+                    let s = match s {
+                        1 => "Track gain",
+                        2 => "Album gain",
+                        _ => "By playback order",
+                    };
+                    let p = match p {
+                        1 => "apply gain",
+                        2 => "apply gain, prevent clipping",
+                        _ => "prevent clipping only",
+                    };
+                    format!("{} · {}", tr(s), tr(p))
+                }
+            };
+            rows.push(row("ReplayGain", &mode));
+        }
+        if let Some(names) = fb::dsp_chain_names() {
+            rows.push(sep());
+            if names.is_empty() {
+                rows.push(row("DSP", tr("None")));
+            }
+            for (i, n) in names.iter().enumerate() {
+                rows.push(row(if i == 0 { "DSP" } else { "" }, n));
+            }
+        }
+        let (devs, cur) = fb::output_devices();
+        if let Some(name) = cur.and_then(|i| devs.get(i)).map(|d| d.0.clone()) {
+            rows.push(sep());
+            rows.push(row("Output", &name));
+            // the device list names exclusive-mode entries; nothing else tells
+            if name.to_lowercase().contains("exclusive") {
+                rows.push(row("", tr("Exclusive mode: the Windows mixer is bypassed")));
+            }
+        }
+        rows
+    }
+
     fn refresh_all(&mut self) {
         self.vol_db = self.pb.as_ref().map_or(0.0, |p| p.volume());
         self.order_name = self.pls.as_ref().map(|p| p.order_name(p.order())).unwrap_or_default();
@@ -839,14 +926,41 @@ impl App {
             self.vis.clear();
         }
         self.update_timer();
+        self.taskbar_sync();
         self.invalidate(self.bottom());
     }
 
+    /// Explorer made (or remade) the taskbar button: add the thumbnail buttons.
+    pub fn taskbar_created(&mut self) {
+        self.taskbar = None; // drop the old icons first
+        self.taskbar = crate::taskbar::Taskbar::new(self.hwnd, self.playing && !self.paused);
+        self.taskbar_sync();
+        self.update_timer();
+    }
+    fn taskbar_sync(&mut self) {
+        let (playing, paused, pos, len) = (self.playing, self.paused, self.pos, self.np.length);
+        if let Some(tb) = self.taskbar.as_mut() {
+            tb.update(playing, paused, pos, len);
+        }
+    }
+    /// A thumbnail toolbar button under the taskbar preview.
+    pub fn thumb_click(&mut self, id: u32) {
+        use crate::taskbar::*;
+        match id {
+            ID_PREV => self.pb.as_ref().map_or((), |p| p.start(fb::CMD_PREV)),
+            ID_NEXT => self.pb.as_ref().map_or((), |p| p.start(fb::CMD_NEXT)),
+            ID_PLAY => self.play_pause(),
+            _ => {}
+        }
+    }
+
     pub fn update_timer(&mut self) {
-        let run = self.playing && !self.paused && !unsafe { IsIconic(self.hwnd) != 0 };
-        // 30 fps only while bars are on screen; position, seekbar and lyrics are fine at 4 per second
+        let iconic = unsafe { IsIconic(self.hwnd) != 0 };
+        let run = self.playing && !self.paused;
+        // 30 fps only while bars are on screen; position, seekbar and lyrics are fine at 4 per second;
+        // minimized, only the taskbar progress moves, once a second
         let fast = self.mode == Mode::Full && (self.show_spectrum || self.view == View::Visual);
-        let want = if !run { 0 } else if fast { 33 } else { 250 };
+        let want = if !run || (iconic && self.taskbar.is_none()) { 0 } else if iconic { 1000 } else if fast { 33 } else { 250 };
         if want != self.timer {
             self.timer = want;
             unsafe {
@@ -903,6 +1017,7 @@ impl App {
             Hit::LibMode(_) => "List",
             Hit::Time => "Remaining time / track length",
             Hit::NpArtist => "Artist info",
+            Hit::Signal => "Signal path",
             _ => return None,
         })
     }
@@ -911,6 +1026,7 @@ impl App {
         let b = match h {
             Hit::NewPl => self.new_tab_rect(),
             Hit::Time => self.time_rect(),
+            Hit::Signal => self.sig_btn,
             _ => self.btn(h),
         };
         const W: f32 = 240.0;
@@ -1570,6 +1686,13 @@ impl App {
         let Some(pb) = &self.pb else { return };
         let old = self.pos;
         self.pos = pb.position();
+        if unsafe { IsIconic(self.hwnd) != 0 } {
+            self.taskbar_sync(); // nothing else is on screen
+            return;
+        }
+        if old.floor() != self.pos.floor() {
+            self.taskbar_sync();
+        }
         if old.floor() != self.pos.floor() || self.seek_moved(old) {
             self.invalidate(Rect::new(self.side_w(), self.h - 34.0, self.w, self.h));
         }
@@ -1686,6 +1809,9 @@ impl App {
             if let Some(h) = self.lib_head_hit(x, y) {
                 return h;
             }
+        }
+        if self.np.valid && self.sig_btn.w() > 0.0 && self.side().contains(x, y) && self.sig_btn.inset(-4.0, -4.0).contains(x, y) {
+            return Hit::Signal;
         }
         if let Some(r) = self.np_stars().filter(|r| self.stats.can_rate() && r.contains(x, y)) {
             return Hit::NpRate(crate::stats::star_at(r, x));
@@ -1895,6 +2021,7 @@ impl App {
                 let n = if self.stats.added { 4 } else { 3 };
                 items = (0..n).map(|i| (crate::lang::tr(crate::library::SORTS[i]).to_string(), i as u32 == self.lib.sort)).collect();
             }
+            PopKind::Signal => items = self.signal_rows(),
             PopKind::Device => {
                 let (list, cur) = fb::output_devices();
                 for (i, (name, o, d)) in list.into_iter().enumerate() {
@@ -1915,6 +2042,11 @@ impl App {
         } else if kind == PopKind::LibSort {
             let b = self.lib_sort_rect();
             Rect::new(b.l, b.b + 6.0, b.l + 200.0, b.b + 6.0 + h)
+        } else if kind == PopKind::Signal {
+            // drops down from the icon, over the lyrics
+            let (b, w) = (self.sig_btn, 450.0f32);
+            let l = (b.cx() - w / 2.0).clamp(8.0, (self.w - w - 8.0).max(8.0));
+            Rect::new(l, b.b + 8.0, l + w, (b.b + 8.0 + h).min(self.h - BOTTOM - 6.0))
         } else {
             let order = kind != PopKind::Device; // the sleep list opens from the order list, above the same button
             let b = self.btn(if order { Hit::Order } else { Hit::Device });
@@ -1934,6 +2066,9 @@ impl App {
         if let Some(p) = self.pop.take() {
             self.invalidate(p.rect.inset(-2.0, -2.0));
             self.invalidate(self.bottom());
+            if p.kind == PopKind::Signal {
+                self.invalidate_hit(Hit::Signal);
+            }
         }
     }
     fn pop_pick(&mut self, i: usize) {
@@ -1964,6 +2099,7 @@ impl App {
                     fb::set_output_device(&o, &d);
                 }
             }
+            PopKind::Signal => {}
             PopKind::LibSort => {
                 self.lib.sort = i as u32;
                 self.lib.sel = None;
@@ -2005,6 +2141,7 @@ impl App {
             Hit::NpRate(_) => self.invalidate(self.np_stars().unwrap_or_default()),
             Hit::NpArtist => self.invalidate(self.bio_chip().unwrap_or_default().inset(-6.0, -6.0)),
             Hit::BioLink => self.invalidate(self.lyrics_rect()),
+            Hit::Signal => self.invalidate(self.sig_btn.inset(-6.0, -6.0)),
             Hit::Group(i) => self.invalidate(self.group_row_rect(i)),
             Hit::LibTab(_) | Hit::LibSort => self.invalidate(Rect::new(self.main().l, self.main().t, self.main().r, self.main().t + crate::library::HEAD)),
             Hit::Album(_) | Hit::Scrollbar | Hit::PlTab(_) | Hit::NewPl | Hit::LibSetup | Hit::LibBack | Hit::AlbumPlay | Hit::AlbumTrack(_) | Hit::QueueRow(_) | Hit::QueueClear | Hit::ColHead(_) => self.invalidate(self.main()),
@@ -2080,7 +2217,7 @@ impl App {
                 self.pl_start_rename(i); // the first click of the double-click opened the list
                 return None;
             }
-            if matches!((h, was), (Hit::Order, Some(PopKind::Order | PopKind::Sleep)) | (Hit::Device, Some(PopKind::Device)) | (Hit::PlTab(_), Some(PopKind::Playlists)) | (Hit::LibSort, Some(PopKind::LibSort))) || !h.clickable() {
+            if matches!((h, was), (Hit::Order, Some(PopKind::Order | PopKind::Sleep)) | (Hit::Device, Some(PopKind::Device)) | (Hit::PlTab(_), Some(PopKind::Playlists)) | (Hit::LibSort, Some(PopKind::LibSort)) | (Hit::Signal, Some(PopKind::Signal))) || !h.clickable() {
                 return None;
             }
         }
@@ -2135,6 +2272,7 @@ impl App {
             Hit::Play => self.play_pause(),
             Hit::Order => self.open_pop(PopKind::Order),
             Hit::Device => self.open_pop(PopKind::Device),
+            Hit::Signal => self.open_pop(PopKind::Signal),
             Hit::Eq => {
                 fb::run_menu_path(&["View", "DSP", "Equalizer"]);
             }

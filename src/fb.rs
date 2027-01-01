@@ -509,6 +509,152 @@ pub fn set_output_device(o: &Guid, d: &Guid) {
     }
 }
 
+// ---------- signal path: ReplayGain mode, DSP chain ----------
+
+const REPLAYGAIN_MANAGER: Guid = Guid::new(0xa00cb77d, 0xed72, 0x4031, [0x80, 0x6b, 0x4e, 0x45, 0xaf, 0x99, 0x52, 0x41]);
+const DSP_CONFIG_MANAGER: Guid = Guid::new(0xee65d408, 0x70d6, 0x40f6, [0x94, 0x0d, 0xd9, 0xf5, 0x37, 0xf1, 0xbe, 0xf1]);
+const DSP_ENTRY: Guid = Guid::new(0x0d048731, 0x8aa8, 0x4704, [0x8a, 0xd6, 0x18, 0x9e, 0x24, 0xd4, 0x8c, 0x88]);
+
+/// Every instance of a service class (service_enum_create with an index).
+fn all(class: &Guid) -> Vec<Ptr> {
+    let Some(api) = api() else { return Vec::new() };
+    let api = api as *const Api as *mut Api;
+    unsafe {
+        let v = &*(*api).vtbl;
+        let cls = (v.find_class)(api, class);
+        (0..(v.get_count)(api, cls))
+            .filter_map(|i| {
+                let mut out: *mut Service = std::ptr::null_mut();
+                ((v.create)(api, &mut out, cls, i) && !out.is_null()).then(|| Ptr(out))
+            })
+            .collect()
+    }
+}
+
+/// Core playback ReplayGain settings (replaygain_manager slot 3 get_core_settings, replaygain.h:53):
+/// (source mode, processing mode), t_replaygain_config's first two fields.
+pub fn replaygain_mode() -> Option<(u32, u32)> {
+    let m = get(&REPLAYGAIN_MANAGER)?;
+    let mut cfg = [0u32; 4]; // source, processing, preamp without RG, preamp with RG (floats)
+    unsafe { svc!(m, 3, (*mut u32) -> (), cfg.as_mut_ptr()) };
+    Some((cfg[0], cfg[1]))
+}
+
+// dsp_chain_config and dsp_preset written in Rust (dsp.h:629 and :238, no service_base, no
+// virtual destructor): the core copies its chain into ours through insert_item / remove_mask.
+#[repr(C)]
+struct Preset {
+    vtbl: *const PresetVtbl,
+    owner: Guid,
+}
+#[repr(C)]
+struct PresetVtbl {
+    get_owner: unsafe extern "system" fn(*const Preset, *mut Guid) -> *mut Guid,
+    set_owner: unsafe extern "system" fn(*mut Preset, *const Guid),
+    get_data: unsafe extern "system" fn(*const Preset) -> *const c_void,
+    get_data_size: unsafe extern "system" fn(*const Preset) -> usize,
+    set_data: unsafe extern "system" fn(*mut Preset, *const c_void, usize),
+    set_data_from_stream: unsafe extern "system" fn(*mut Preset, *mut c_void, usize, *mut c_void),
+}
+#[repr(C)]
+struct Chain {
+    vtbl: *const ChainVtbl,
+    items: Vec<Box<Preset>>,
+}
+#[repr(C)]
+struct ChainVtbl {
+    get_count: unsafe extern "system" fn(*const Chain) -> usize,
+    get_item: unsafe extern "system" fn(*const Chain, usize) -> *const Preset,
+    replace_item: unsafe extern "system" fn(*mut Chain, *const c_void, usize),
+    insert_item: unsafe extern "system" fn(*mut Chain, *const c_void, usize),
+    remove_mask: unsafe extern "system" fn(*mut Chain, *const c_void),
+}
+unsafe extern "system" fn pr_get_owner(p: *const Preset, out: *mut Guid) -> *mut Guid {
+    *out = (*p).owner;
+    out
+}
+unsafe extern "system" fn pr_set_owner(p: *mut Preset, g: *const Guid) {
+    (*p).owner = *g;
+}
+unsafe extern "system" fn pr_get_data(_: *const Preset) -> *const c_void {
+    std::ptr::null() // shortcut: only the owner is kept (names are all Nova shows); keep data if presets are ever edited
+}
+unsafe extern "system" fn pr_get_size(_: *const Preset) -> usize {
+    0
+}
+unsafe extern "system" fn pr_set_data(_: *mut Preset, _: *const c_void, _: usize) {}
+unsafe extern "system" fn pr_set_stream(_: *mut Preset, _: *mut c_void, _: usize, _: *mut c_void) {}
+static PRESET_VT: PresetVtbl = PresetVtbl { get_owner: pr_get_owner, set_owner: pr_set_owner, get_data: pr_get_data, get_data_size: pr_get_size, set_data: pr_set_data, set_data_from_stream: pr_set_stream };
+
+/// Owner GUID of a foreign `const dsp_preset&` (slot 0 get_owner, GUID through a hidden pointer).
+unsafe fn preset_owner(p: *const c_void) -> Guid {
+    let f: unsafe extern "system" fn(*const c_void, *mut Guid) -> *mut Guid = std::mem::transmute(**(p as *const *const usize));
+    let mut g = Guid::new(0, 0, 0, [0; 8]);
+    f(p, &mut g);
+    g
+}
+unsafe extern "system" fn ch_count(c: *const Chain) -> usize {
+    (*c).items.len()
+}
+unsafe extern "system" fn ch_get(c: *const Chain, i: usize) -> *const Preset {
+    let items = &(*c).items;
+    &*items[i.min(items.len().saturating_sub(1))] // the core asks only below get_count
+}
+unsafe extern "system" fn ch_replace(c: *mut Chain, p: *const c_void, i: usize) {
+    let g = preset_owner(p);
+    if let Some(it) = (&mut (*c).items).get_mut(i) {
+        it.owner = g;
+    }
+}
+unsafe extern "system" fn ch_insert(c: *mut Chain, p: *const c_void, i: usize) {
+    let g = preset_owner(p);
+    let items = &mut (*c).items;
+    items.insert(i.min(items.len()), Box::new(Preset { vtbl: &PRESET_VT, owner: g }));
+}
+unsafe extern "system" fn ch_remove_mask(c: *mut Chain, mask: *const c_void) {
+    // foreign bit_array: slot 0 is get(n)
+    let get: unsafe extern "system" fn(*const c_void, usize) -> bool = std::mem::transmute(**(mask as *const *const usize));
+    let mut i = 0;
+    (*c).items.retain(|_| {
+        i += 1;
+        !get(mask, i - 1)
+    });
+}
+static CHAIN_VT: ChainVtbl = ChainVtbl { get_count: ch_count, get_item: ch_get, replace_item: ch_replace, insert_item: ch_insert, remove_mask: ch_remove_mask };
+
+/// Names of the DSPs in the core playback chain, in order (dsp_config_manager slot 3
+/// get_core_settings; names from dsp_entry slot 6 get_guid and slot 3 get_name, dsp.h:364-367).
+pub fn dsp_chain_names() -> Option<Vec<String>> {
+    let m = get(&DSP_CONFIG_MANAGER)?;
+    let mut chain = Chain { vtbl: &CHAIN_VT, items: Vec::new() };
+    unsafe { svc!(m, 3, (*mut Chain) -> (), &mut chain) };
+    if chain.items.is_empty() {
+        return Some(Vec::new());
+    }
+    let entries: Vec<(Guid, Ptr)> = all(&DSP_ENTRY)
+        .into_iter()
+        .map(|e| {
+            let mut g = Guid::new(0, 0, 0, [0; 8]);
+            unsafe { svc!(e, 6, (*mut Guid) -> *mut Guid, &mut g) };
+            (g, e)
+        })
+        .collect();
+    Some(
+        chain
+            .items
+            .iter()
+            .map(|p| match entries.iter().find(|(g, _)| *g == p.owner) {
+                Some((_, e)) => {
+                    let mut s = PfcStr::new();
+                    unsafe { svc!(e, 3, (*mut c_void) -> (), s.ptr()) };
+                    s.as_str().to_string()
+                }
+                None => "?".to_string(),
+            })
+            .collect(),
+    )
+}
+
 // ---------- titleformat ----------
 
 pub struct Script(Ptr);
@@ -1573,6 +1719,28 @@ mod tests {
             assert_eq!(bits_find(&b, true, 2, 2), 3);
             assert_eq!(bits_find(&b, true, 3, -3), 3);
             assert_eq!(bits_find(&b, false, 1, 0), 1);
+        }
+    }
+
+    /// The core fills a dsp_chain_config through its vtable: remove_mask(all), then insert_item at the end.
+    #[test]
+    fn dsp_chain_through_vtable() {
+        let g = |n: u32| Guid::new(n, 0, 0, [0; 8]);
+        let mut c = Chain { vtbl: &CHAIN_VT, items: Vec::new() };
+        unsafe {
+            let vt = &*c.vtbl;
+            (vt.remove_mask)(&mut c, &Bits::new(BitsKind::All(true)) as *const Bits as *const c_void);
+            for n in 1..=3 {
+                let src = Preset { vtbl: &PRESET_VT, owner: g(n) }; // stands in for the core's preset
+                let at = (vt.get_count)(&c);
+                (vt.insert_item)(&mut c, &src as *const Preset as *const c_void, at);
+            }
+            (vt.remove_mask)(&mut c, &Bits::new(BitsKind::One(1)) as *const Bits as *const c_void);
+            assert_eq!((vt.get_count)(&c), 2);
+            let mut out = g(0);
+            let item = (vt.get_item)(&c, 1);
+            ((*(*item).vtbl).get_owner)(item, &mut out);
+            assert!(out == g(3));
         }
     }
 }

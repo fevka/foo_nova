@@ -135,6 +135,8 @@ pub struct Settings {
     langs: Vec<(String, String)>,
     /// LAN address for the Stream Deck page: finding it opens a socket, so it is looked up once per visit.
     lan_ip: Option<Option<std::net::IpAddr>>,
+    /// QR code of the phone remote address (Streamer kit page), made again only when the address changes.
+    qr: Option<(String, crate::qr::Qr)>,
 }
 
 impl Drop for Settings {
@@ -193,7 +195,7 @@ impl Settings {
             return None;
         };
         g.dpi = GetDpiForWindow(hwnd).max(96) as f32;
-        Some(Settings { field: None, hwnd, g, section: 0, hot: None, items: Vec::new(), themes: crate::theme::all(), langs: crate::lang::choices(), lan_ip: None })
+        Some(Settings { field: None, hwnd, g, section: 0, hot: None, items: Vec::new(), themes: crate::theme::all(), langs: crate::lang::choices(), lan_ip: None, qr: None })
     }
 }
 
@@ -321,8 +323,16 @@ impl App {
         let port = crate::web::port();
         let corners = self.theme.corners;
         let (has_token, new_version, crash) = (!self.svc.lb_token.is_empty(), crate::update::available(), self.svc.crash_pending);
+        let web_key = self.web_key.clone();
         let Some(st) = self.settings.as_mut() else { return };
-        let lan_ip = if st.section == 6 && on(Key::Lan) { *st.lan_ip.get_or_insert_with(crate::web::lan_ip) } else { None };
+        let lan_ip = if (st.section == 4 || st.section == 6) && on(Key::Lan) { *st.lan_ip.get_or_insert_with(crate::web::lan_ip) } else { None };
+        if st.section == 4 {
+            // the phone can only open the remote while the server listens on the LAN
+            let url = lan_ip.filter(|_| on(Key::WebOn) && port != 0).map(|ip| crate::web::lan_remote_url(ip, port, &web_key));
+            if st.qr.as_ref().map(|(u, _)| u) != url.as_ref() {
+                st.qr = url.and_then(|u| crate::qr::Qr::encode(&u).map(|q| (u, q)));
+            }
+        }
         st.g.corners = corners;
         if !st.g.begin(st.hwnd) {
             return;
@@ -334,6 +344,7 @@ impl App {
         let langs = st.langs.clone();
         let g = &mut st.g;
         let items = &mut st.items;
+        let qr = st.qr.as_ref().map(|(_, q)| q);
         let mut add = |r: Rect, act: Act| items.push((r, act));
         g.clear(t.bg);
         // sidebar
@@ -619,14 +630,29 @@ impl App {
                 next!();
                 y += 20.0;
                 group!("COPY TO CLIPBOARD");
-                let bw = (x1 - x0 - 10.0) / 2.0;
+                // the buttons leave the bottom-right corner to the phone remote's QR code
+                const QR: f32 = 164.0;
+                // in the corner, lower when two-line descriptions push the rows down
+                let qb = Rect::xywh(x1 - QR, (H - 30.0 - QR).max(y - 40.0), QR, QR);
+                let bw = (x1 - x0 - QR - 30.0) / 2.0;
                 button!(Rect::xywh(x0, y, bw, 32.0), "Now playing (!song)", Act::Cmd(crate::ui::id::COPY_NP));
                 button!(Rect::xywh(x0 + bw + 10.0, y, bw, 32.0), "Song request (!sr)", Act::Cmd(crate::ui::id::COPY_REQ));
                 y += 42.0;
                 button!(Rect::xywh(x0, y, bw, 32.0), "Remote address", Act::Cmd(crate::ui::id::COPY_REMOTE));
                 button!(Rect::xywh(x0 + bw + 10.0, y, bw, 32.0), "Stream files folder…", Act::Cmd(crate::ui::id::STREAM_DIR));
                 y += 42.0;
-                button!(Rect::xywh(x0, y, bw, 32.0), "Request moderation, history, Discord…", Act::Section(SEC_REQUESTS));
+                button!(Rect::xywh(x0, y, bw * 2.0 + 10.0, 32.0), "Request moderation, history, Discord…", Act::Section(SEC_REQUESTS));
+                match qr {
+                    Some(q) => {
+                        draw_qr(g, q, qb);
+                        g.text(tr("Scan with your phone"), Rect::new(qb.l - 30.0, qb.b + 2.0, qb.r + 30.0, qb.b + 18.0), 11.0, 400, Align::Center, t.faint);
+                    }
+                    None => {
+                        g.round_stroke(qb, 10.0, t.line, 1.0);
+                        let why = if on(Key::WebOn) && on(Key::Lan) && port != 0 { "No local network address was found." } else { "Turn on the web server and network access to get a QR code for your phone." };
+                        g.para(tr(why), qb.inset(16.0, 40.0), 11.5, 400, Align::Center, t.faint);
+                    }
+                }
             }
             5 => {
                 // the overlay is served by the web server, which is off by default: offer the switch here too
@@ -1171,6 +1197,32 @@ enum Mini {
     HubPos,
     OvStyle,
     OvPos,
+}
+
+/// A QR code centred in `r`: black on a white square in every theme (phone cameras expect dark on
+/// light), with a 4-module quiet zone, modules a whole number of
+/// device pixels (no blurred seams), each row's dark runs filled as one rectangle.
+fn draw_qr(g: &mut Gfx, q: &crate::qr::Qr, r: Rect) {
+    let s = g.scale();
+    let n = q.size + 8;
+    let m = ((r.w() * s) / n as f32).floor().max(1.0) / s;
+    let side = m * n as f32;
+    let snap = |v: f32| (v * s).round() / s;
+    let (l, t) = (snap(r.cx() - side / 2.0), snap(r.cy() - side / 2.0));
+    g.round(Rect::xywh(l, t, side, side), 6.0, Color::hex(0xFFFFFF));
+    for y in 0..q.size {
+        let mut x = 0;
+        while x < q.size {
+            let x0 = x;
+            while x < q.size && q.get(x, y) {
+                x += 1;
+            }
+            if x > x0 {
+                g.fill(Rect::xywh(l + (x0 + 4) as f32 * m, t + (y + 4) as f32 * m, (x - x0) as f32 * m, m), Color::hex(0));
+            }
+            x += 1;
+        }
+    }
 }
 
 /// Small drawn previews for the picture pickers, in the current theme's colours: each shows what
