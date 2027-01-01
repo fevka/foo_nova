@@ -34,11 +34,12 @@ const WM_SEARCH: u32 = 0x8000 + 3; // WM_APP + 3: search text changed
 const WM_REPAINT: u32 = 0x8000 + 4; // WM_APP + 4: paint that hit a busy app
 const WM_RESIZE: u32 = 0x8000 + 6; // WM_APP + 6: size change that hit a busy app (WM_APP + 5 is web)
 const WM_DPI_SYNC: u32 = 0x8000 + 9; // WM_APP + 9: DPI change that hit a busy app
+const WM_TASKBAR: u32 = 0x8000 + 11; // WM_APP + 11: "TaskbarButtonCreated" that hit a busy app
 
 /// Messages that must not be lost when they arrive while the app is busy (a menu or a foobar2000
 /// dialog opened from inside an app call). Each gets a one-shot 15 ms timer that posts it again:
 /// reposting at once would spin the message loop at 100% CPU for as long as the dialog is open.
-const RETRY: [u32; 7] = [WM_EVENTS, WM_REPAINT, WM_RESIZE, WM_DPI_SYNC, crate::web::WM_WEB, crate::lyrics::WM_LYRICS_READY, crate::img::WM_COVER_READY];
+const RETRY: [u32; 8] = [WM_EVENTS, WM_REPAINT, WM_RESIZE, WM_DPI_SYNC, WM_TASKBAR, crate::web::WM_WEB, crate::lyrics::WM_LYRICS_READY, crate::img::WM_COVER_READY];
 const RETRY_ID: usize = 100;
 unsafe fn retry(h: HWND, msg: u32) {
     if let Some(i) = RETRY.iter().position(|m| *m == msg) {
@@ -431,8 +432,18 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             0
         }
         WM_COMMAND => {
-            if (wp >> 16) as u32 == EN_CHANGE {
-                post(h, WM_SEARCH);
+            match (wp >> 16) as u32 & 0xFFFF {
+                EN_CHANGE => post(h, WM_SEARCH),
+                crate::taskbar::THBN_CLICKED => {
+                    with_app(|a| a.thumb_click(wp as u32 & 0xFFFF));
+                }
+                _ => {}
+            }
+            0
+        }
+        m if m == WM_TASKBAR || m == crate::taskbar::created_msg() => {
+            if with_app(|a| a.taskbar_created()).is_none() {
+                retry(h, WM_TASKBAR);
             }
             0
         }
@@ -782,7 +793,7 @@ fn nova_command(cmd: u32, themes: &[String]) {
             id::COPY_REQ => copy(a, format!("{local}/nova/request?user=$user&q=$msg")),
             id::COPY_REMOTE => {
                 let url = match crate::web::lan_ip().filter(|_| a.web_lan) {
-                    Some(ip) => format!("http://{ip}:{port}/remote?key={}", a.web_key),
+                    Some(ip) => crate::web::lan_remote_url(ip, port, &a.web_key),
                     None => format!("{local}/remote"),
                 };
                 copy(a, url);

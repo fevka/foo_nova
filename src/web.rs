@@ -127,6 +127,11 @@ pub fn lan_ip() -> Option<IpAddr> {
     Some(s.local_addr().ok()?.ip())
 }
 
+/// The phone remote's address on the LAN, with the key that lets it in.
+pub fn lan_remote_url(ip: IpAddr, port: u16, key: &str) -> String {
+    format!("http://{ip}:{port}/remote?key={key}")
+}
+
 /// Called by the UI thread whenever player state changes; wakes SSE clients and the file writer.
 pub fn publish(path: &str, line: &str) {
     let mut p = PUB.lock().unwrap();
