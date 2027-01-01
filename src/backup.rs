@@ -38,7 +38,7 @@ pub fn allowed(name: &str) -> bool {
     }
     let Some((dir, file)) = name.strip_prefix("nova/").and_then(|r| r.split_once('/')) else { return false };
     let Some((stem, ext)) = file.rsplit_once('.') else { return false };
-    let plain = !stem.is_empty() && !stem.ends_with(' ') && !file.chars().any(|c| c.is_control() || "/\\:\"<>|?*".contains(c));
+    let plain = !stem.is_empty() && !stem.ends_with(' ') && !device_name(file) && !file.chars().any(|c| c.is_control() || "/\\:\"<>|?*".contains(c));
     let ext = ext.to_ascii_lowercase();
     plain
         && match dir {
@@ -48,8 +48,18 @@ pub fn allowed(name: &str) -> bool {
         }
 }
 
+/// A file name Windows reads as a device (CON, NUL, COM1.txt...), whatever its extension.
+pub fn device_name(file: &str) -> bool {
+    let d = file.split('.').next().unwrap_or("").trim_end().to_ascii_lowercase();
+    ["con", "prn", "aux", "nul"].contains(&d.as_str()) || (d.len() == 4 && (d.starts_with("com") || d.starts_with("lpt")) && d.as_bytes()[3].is_ascii_digit())
+}
+
 pub fn pack(files: &[(String, Vec<u8>)]) -> Vec<u8> {
-    let mut out = format!("{MAGIC}\n").into_bytes();
+    pack_as(MAGIC, files)
+}
+/// The archive with another first line (theme packs use the same container).
+pub fn pack_as(magic: &str, files: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let mut out = format!("{magic}\n").into_bytes();
     for (name, data) in files {
         out.extend_from_slice(format!("file {} {name}\n", data.len()).as_bytes());
         out.extend_from_slice(data);
@@ -61,6 +71,10 @@ pub fn pack(files: &[(String, Vec<u8>)]) -> Vec<u8> {
 
 /// The files of a backup; None when it is damaged, cut short or holds a name that is not allowed.
 pub fn unpack(b: &[u8]) -> Option<Vec<(String, Vec<u8>)>> {
+    unpack_as(MAGIC, b, allowed)
+}
+/// `unpack` for an archive starting with `magic` whose names must pass `ok`.
+pub fn unpack_as(magic: &str, b: &[u8], ok: fn(&str) -> bool) -> Option<Vec<(String, Vec<u8>)>> {
     fn line<'a>(b: &'a [u8], i: &mut usize) -> Option<&'a str> {
         let rest = b.get(*i..)?;
         let n = rest.iter().take(600).position(|&c| c == b'\n')?;
@@ -68,7 +82,7 @@ pub fn unpack(b: &[u8]) -> Option<Vec<(String, Vec<u8>)>> {
         std::str::from_utf8(&rest[..n]).ok()
     }
     let mut i = 0;
-    if line(b, &mut i)? != MAGIC {
+    if line(b, &mut i)? != magic {
         return None;
     }
     let mut out = Vec::new();
@@ -80,7 +94,7 @@ pub fn unpack(b: &[u8]) -> Option<Vec<(String, Vec<u8>)>> {
         let (len, name) = l.strip_prefix("file ")?.split_once(' ')?;
         let end = i.checked_add(len.parse().ok()?)?;
         let data = b.get(i..end)?;
-        if b.get(end) != Some(&b'\n') || !allowed(name) || out.iter().any(|(n, _)| n == name) {
+        if b.get(end) != Some(&b'\n') || !ok(name) || out.iter().any(|(n, _)| n == name) {
             return None;
         }
         i = end + 1;
@@ -108,12 +122,12 @@ fn collect(cfg: &str) -> Vec<(String, Vec<u8>)> {
     v
 }
 
-fn message(owner: HWND, text: &str, flags: u32) -> i32 {
+pub(crate) fn message(owner: HWND, text: &str, flags: u32) -> i32 {
     let t = utf16(&format!("{text}\0"));
     unsafe { MessageBoxW(owner, t.as_ptr(), utf16("Nova\0").as_ptr(), flags) }
 }
-const MB_INFO: u32 = 0x40;
-const MB_ERROR: u32 = 0x10;
+pub(crate) const MB_INFO: u32 = 0x40;
+pub(crate) const MB_ERROR: u32 = 0x10;
 
 fn filter() -> String {
     format!("{}\0*.novabackup\0\0", tr("Nova settings backup (*.novabackup)"))
@@ -229,7 +243,7 @@ mod tests {
         }
         for bad in [
             "", "nova.cfg.bak", "foobar2000.cfg", "nova/themes/../x.ini", "nova/themes/..\\..\\x.ini", "nova/themes/a/b.ini", "nova/themes/x.exe", "nova/themes/x.ini:s.ini",
-            "nova/lang/x.ini", "nova/stream/x.ini", "nova/themes/.ini", "nova/themes/x", "/nova/themes/x.ini", "C:/x.ini", "nova/themes/x\n.ini", "nova\\themes\\x.ini",
+            "nova/lang/x.ini", "nova/stream/x.ini", "nova/themes/CON.ini", "nova/themes/nul.png", "nova/themes/com1.ini", "nova/lang/Lpt9.lang", "nova/themes/.ini", "nova/themes/x", "/nova/themes/x.ini", "C:/x.ini", "nova/themes/x\n.ini", "nova\\themes\\x.ini",
         ] {
             assert!(!allowed(bad), "{bad}");
         }

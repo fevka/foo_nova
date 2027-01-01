@@ -57,6 +57,8 @@ mod settings;
 mod app;
 mod draw;
 mod vis;
+mod loud;
+mod bio;
 mod bank;
 mod fb;
 mod gfx;

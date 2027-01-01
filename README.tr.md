@@ -55,14 +55,20 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
   oluşturur; diğerlerini foobar2000'in "Create autoplaylist" seçeneği olan kendi arama penceresine yollar.
 - **Görselleştirmeler:** stereo spektrum, spektrogram, tepe / RMS göstergeleri, osiloskop, **Nova**
   (nabız gibi atan bir kürenin çevresinde kaleydoskop), **Sırtlar** (son saniyeler üst üste dizilmiş bir
-  dağ silsilesi) ve **Tünel** (geçmiş spektrumlar merkeze doğru uçar); spektrum biçimi çubuk / ince / LED /
+  dağ silsilesi), **Tünel** (geçmiş spektrumlar merkeze doğru uçar) ve **Gürlük**; spektrum biçimi çubuk / ince / LED /
   tepe. Bantlar FFT yerine her bant için ayrı bir filtreyle hesaplanır, bu yüzden bas notaları çalındıkları
   anda görünür; yalnızca ekranda bir spektrum varken çalışır.
+- **Gürlük ölçer** (Görsel > *Gürlük*): ITU-R BS.1770'e göre LUFS olarak anlık (400 ms) ve kısa süreli (3 sn)
+  gürlük, parçanın bütünleşik gürlüğü (iki eşikle; bu görünüm açıkken çalan bölümü kapsar), sol ve sağ kanalın
+  gerçek tepesi (Nova'nın kendi filtresiyle 4 kat örnekleme; sertifikalı bir ölçerden birkaç ondalık dB
+  sapabilir) ve bir çift analog VU ibresi (0 VU = -18 dBFS).
+- **Sanatçı bilgisi** (varsayılan kapalı): çalan sanatçının yanındaki **i**, şarkı sözlerinin yerinde
+  sanatçının Wikipedia özetini ve fotoğrafını açar ([Servisler ve gizlilik](#servisler-ve-gizlilik)).
 - **Pencere modları:** tam pencere, her zaman üstte mini oynatıcı, TV modu (F11).
 - **Hub:** ekran kenarında küçük yüzen bir şerit (Ada / Kompakt / Kontrol modları); üstüne gelince oynatıcı
   kartına dönüşür, istenirse diğer pencerelerin altında kalır.
 - **Temalar:** 9 hazır tema, canlı tasarım ekranı (renkler, düz / cam / siber stil, köşeler, ışıltı, arka plan
-  resmi ya da bulanık kapak) ve kendi `.ini` temaların.
+  resmi ya da bulanık kapak), kendi `.ini` temaların ve onları paylaşmak için tema paketleri.
 - **Yayıncı kiti** (web sunucusu açılana kadar kapalı):
   - 5 stilli OBS overlay'i, ayarlardan canlı değişir.
   - Tarayıcıda telefon / tablet kumandası.
@@ -156,7 +162,7 @@ Kaldırma: Components sayfasında Nova'yı kaldır ve başka bir arayüz modül�
 ### Ayarlar (☰ > Ayarlar)
 
 - **Görünüm:** dil, spektrum, dalga biçimli seekbar, pencere modu, kütüphane görünümü.
-- **Temalar:** karta tıklayınca uygulanır; *Tema klasörünü aç…*.
+- **Temalar:** karta tıklayınca uygulanır; *Tema klasörünü aç…*, *Paketi dışa aktar…*, *Paket içe aktar…*.
 - **Tasarım:** renkler, stil, köşeler, spektrum, ışıltı, arka plan; *Tema olarak kaydet…*.
 - **Hub:** aç/kapa, mod, konum (alt / üst), stil, boyut, hiza, katman, kapatınca görev çubuğuna küçült.
 - **Yayıncı kiti:** ağdan erişim, şarkı istekleri, yayın güvenli mod, `nowplaying.json`, kopyalama düğmeleri.
@@ -165,7 +171,7 @@ Kaldırma: Components sayfasında Nova'yı kaldır ve başka bir arayüz modül�
 - **İstekler ve Discord:** istekleri önce onayla, istenebilecek en uzun parça, yasaklı kullanıcılar,
   yasaklı kelimeler ve parçalar, çalma geçmişini kaydet, Discord Rich Presence ve uygulama kimliği,
   onay bekleyen istekler listesi. Yazı satırları tıklanınca düzenleme kutusu açar (Enter kaydeder, Esc vazgeçer).
-- **Servisler:** ListenBrainz scrobble ve anahtarı, güncelleme denetimi, kapakları internette bulma, ayar yedeği, çökme raporu.
+- **Servisler:** ListenBrainz scrobble ve anahtarı, güncelleme denetimi, kapakları internette bulma, Wikipedia'dan sanatçı bilgisi, ayar yedeği, çökme raporu.
 - **Sütunlar:** özel liste sütunları: ekle, sil, yukarı taşı, genişlik; düzenlemek için ada ya da desene tıkla.
 
 Görsel ayarların her biri, neyi değiştirdiğini gösteren küçük bir çizimden seçilir (görüntülerdeki arayüz İngilizce):
@@ -237,6 +243,7 @@ kumanda) bilgisayarında ya da kendi ağında kalır.
 | Scrobble | kapalı | Ayarlar > Servisler > ListenBrainz'e scrobble et | Parçanın sanatçısı, adı, albümü, süresi, başladığı an ve anahtarın, `api.listenbrainz.org` adresine. |
 | Güncelleme denetimi | kapalı | Ayarlar > Servisler > Güncellemeleri denetle | Günde bir kez, açılışta `api.github.com` adresine Nova'nın en yeni sürüm etiketi sorulur. Sen ya da müziğin hakkında veri gitmez. |
 | Kapak arama | kapalı | Ayarlar > Servisler > Kapakları internette bul | Yalnızca *Kapağı internette bul*'a tıkladığında: albüm sanatçısı ve albüm adı `musicbrainz.org` adresine (saniyede en çok bir istek), sonra seçilen sürüm kimliği `coverartarchive.org` adresine. |
+| Sanatçı bilgisi | kapalı | Ayarlar > Servisler > Wikipedia'dan sanatçı bilgisi | Yalnızca **i** düğmesine basınca çalan sanatçının adı, `en.wikipedia.org` adresine; fotoğraf `thumb.wikimedia.org` ya da `upload.wikimedia.org` adresinden gelir. |
 
 **Scrobble (ListenBrainz).** Kullanıcı anahtarını (token) <https://listenbrainz.org/settings/> sayfasından
 kopyala, **Ayarlar > Servisler > Anahtarı panodan yapıştır** de ve scrobble'ı aç. Anahtar `nova.cfg` içinde durur ve hiç gösterilmez.
@@ -248,6 +255,11 @@ içinde güvenle saklanamaz) ve tarayıcıda oturum açma akışı gerektirir.
 
 **Güncelleme denetimi.** Daha yeni bir sürüm varsa ☰ > Nova menüsünde ve Servisler sayfasında
 *Güncelleme var: vX* görünür; tıklayınca sürüm sayfası açılır. Nova hiçbir şeyi kendiliğinden indirmez ya da kurmaz.
+
+**Sanatçı bilgisi.** Nova sanatçının adını taşıyan makaleyi arar (sonra "(band)", "(musician)" vb. ekleriyle) ve
+yalnızca bir müzisyen ya da grup hakkındaysa gösterir; anlam ayrımı sayfaları atlanır. Yaygın adlarda yanlış
+eşleşme yine de olabilir. Metin İngilizcedir; metin ve fotoğraf `profile\nova\bio` klasöründe saklanır, 30 gün
+sonra yeniden sorulur. Metin Wikipedia'dan, CC BY-SA lisansıyla gelir; altındaki satır makaleyi açar.
 
 **Yedek.** *Ayarları dışa aktar…* tek bir `.novabackup` dosyası yazar: `nova.cfg`, temaların (resimleriyle)
 ve dil dosyaların. *Ayarları içe aktar…* onay aldıktan sonra yeniden başlatmadan geri yükler; aynı adlı
@@ -286,6 +298,12 @@ bars = led               ; bars | thin | led | peaks
 Hazır temalar: Midnight, Light, AMOLED, Vinyl, Neon, High contrast, Cyber, Hologram, Aurora.
 Tasarım ekranı bu dosyayı senin yerine yazar (*Tema olarak kaydet…*).
 
+**Tema paketleri.** *Ayarlar > Temalar > Paketi dışa aktar…* kullanılan temayı ve resmini tek bir `.novatheme`
+dosyasına yazar; *Paket içe aktar…* bir paketi kurar ve uygular. Yalnızca kendi temaların dışa aktarılabilir
+(hazır bir temayı önce Tasarım sayfasından kaydet). İçe aktarma hiçbir şeyin üzerine yazmaz: alınmış bir ad
+*Ad (2)* olur. 24 MB'tan büyük, güvensiz dosya adı taşıyan ya da bir tema ve bir resimden başka şey içeren
+paketler reddedilir.
+
 ## Çeviri
 
 `profile\nova\lang\_template.lang` dosyasını `<kod>.lang` adıyla kopyala (örn. `de.lang`), sağ tarafları doldur
@@ -300,6 +318,7 @@ ve **Ayarlar > Görünüm > Dil**'den seç.
 | `nova\lang\_template.lang` | çeviri şablonu |
 | `nova\stream\` | yayın dosyaları, yalnızca o seçenek açıksa |
 | `nova\waveforms\` | çalınan parçaların dalga biçimleri, yalnızca dalga biçimli seekbar açıksa (en çok 50 MB) |
+| `nova\bio\` | açtığın sanatçıların Wikipedia özetleri ve fotoğrafları, yalnızca sanatçı bilgisi açıksa |
 | `nova\scrobble-queue.txt` | ListenBrainz'e henüz gönderilmemiş dinlemeler, yalnızca scrobble açıkken |
 | `nova-panic.log` | varsa son çökmenin nedeni |
 | Albüm klasöründe `cover.jpg` (profilin dışında) | *Kapağı internette bul* ile istediğin kapak; var olan bir dosyanın üstüne asla yazılmaz |
@@ -316,7 +335,7 @@ powershell -File package.ps1   # derler ve dist\foo_nova.fb2k-component dosyası
 
 Kaynak haritası: `lib.rs` (bileşen girişi), `fb.rs` (foobar2000 servisleri, elle yazılmış vtable'lar), `ui.rs`
 (user_interface, pencere işlemcisi), `app.rs` (durum ve girdi), `draw.rs` / `gfx.rs` (Direct2D çizimi),
-`vis.rs` (görselleştirmeler), `hub.rs`, `settings.rs`, `designer.rs`, `theme.rs`, `lang.rs`, `web.rs` / `api.rs`
+`vis.rs` (görselleştirmeler), `loud.rs` (gürlük ölçer), `bio.rs` (sanatçı bilgisi), `hub.rs`, `settings.rs`, `designer.rs`, `theme.rs`, `lang.rs`, `web.rs` / `api.rs`
 (HTTP sunucusu ve API), `npfile.rs`, `net.rs` (HTTPS), `scrobble.rs`, `update.rs`, `backup.rs`, `services.rs`. Mimari notları: [docs/MIMARI.md](docs/MIMARI.md).
 
 foobar2000 SDK'sı yalnızca ikili arayüz için başvuru olarak kullanıldı; hiçbir parçası bu kodda yok.

@@ -79,6 +79,9 @@ pub enum Hit {
     /// A star of a playlist line / of the now-playing panel (1..=5).
     Rate(usize, u8),
     NpRate(u8),
+    /// The "i" next to the playing artist: opens / closes the artist panel. The panel's Wikipedia link.
+    NpArtist,
+    BioLink,
     QueueRow(usize),
     QueueClear,
     /// A custom column's name above the playlist rows (index into App::cols).
@@ -451,6 +454,9 @@ pub struct App {
     pub hub_align: u32, // 0 left, 1 centre, 2 right
     pub close_min: bool, // hub on: X minimises instead of quitting
     pub lyrics_online: bool, // fetch missing lyrics from LRCLIB
+    pub bio_on: bool,        // artist info from Wikipedia (off by default)
+    /// The artist panel shown in place of the lyrics; None: lyrics.
+    pub bio: Option<crate::bio::Bio>,
     pub hub_top: bool,  // false: above the taskbar (default), true: hangs from the top edge
     pub ov: Overlay,
     pub req_cooldown_s: u64,
@@ -559,6 +565,8 @@ impl App {
             hub_align: 1,
             close_min: true,
             lyrics_online: true,
+            bio_on: false,
+            bio: None,
             ov: Overlay::default(),
             req_cooldown_s: 120,
             settings: None,
@@ -689,6 +697,7 @@ impl App {
             Hit::ViewTab(View::Visual) => Rect::xywh(304.0, 13.0, 100.0, 32.0),
             Hit::LibMode(i) => self.lib_mode_rect(i),
             Hit::VisMode(i) => self.vis_chip(i),
+            Hit::NpArtist => self.bio_chip().unwrap_or_default(),
             _ => Rect::default(),
         }
     }
@@ -740,6 +749,9 @@ impl App {
         }
         if flags & (NEW_TRACK | EDITED | DYN) != 0 {
             self.refresh_now_playing();
+        }
+        if flags & NEW_TRACK != 0 {
+            self.vis.loud.reset(); // integrated loudness and peaks belong to one track
         }
         if flags & (NEW_TRACK | STOP | PAUSE) != 0 {
             self.refresh_state();
@@ -890,6 +902,7 @@ impl App {
             Hit::LibMode(1) => "Small grid",
             Hit::LibMode(_) => "List",
             Hit::Time => "Remaining time / track length",
+            Hit::NpArtist => "Artist info",
             _ => return None,
         })
     }
@@ -950,6 +963,7 @@ impl App {
         let tag_lyrics = get(13);
         self.stats.probe(&handle);
         self.np = np;
+        self.bio_track_changed();
         if changed || self.lyrics.path != self.np.path {
             self.load_lyrics(&tag_lyrics);
         }
@@ -1676,6 +1690,12 @@ impl App {
         if let Some(r) = self.np_stars().filter(|r| self.stats.can_rate() && r.contains(x, y)) {
             return Hit::NpRate(crate::stats::star_at(r, x));
         }
+        if self.bio_chip().is_some_and(|r| r.inset(-4.0, -4.0).contains(x, y)) {
+            return Hit::NpArtist;
+        }
+        if self.bio_link().is_some_and(|r| r.contains(x, y)) {
+            return Hit::BioLink;
+        }
         if self.scrollbar().inset(-4.0, 0.0).contains(x, y) && self.content_h() > self.list().h() {
             return Hit::Scrollbar;
         }
@@ -1983,6 +2003,8 @@ impl App {
             }
             Hit::Rate(i, _) => self.invalidate_hit(Hit::Line(i)),
             Hit::NpRate(_) => self.invalidate(self.np_stars().unwrap_or_default()),
+            Hit::NpArtist => self.invalidate(self.bio_chip().unwrap_or_default().inset(-6.0, -6.0)),
+            Hit::BioLink => self.invalidate(self.lyrics_rect()),
             Hit::Group(i) => self.invalidate(self.group_row_rect(i)),
             Hit::LibTab(_) | Hit::LibSort => self.invalidate(Rect::new(self.main().l, self.main().t, self.main().r, self.main().t + crate::library::HEAD)),
             Hit::Album(_) | Hit::Scrollbar | Hit::PlTab(_) | Hit::NewPl | Hit::LibSetup | Hit::LibBack | Hit::AlbumPlay | Hit::AlbumTrack(_) | Hit::QueueRow(_) | Hit::QueueClear | Hit::ColHead(_) => self.invalidate(self.main()),
@@ -2178,6 +2200,8 @@ impl App {
             Hit::LibSort => self.open_pop(PopKind::LibSort),
             Hit::Rate(line, n) => self.rate_line(line, n),
             Hit::NpRate(n) => self.rate_playing(n),
+            Hit::NpArtist => self.bio_toggle(),
+            Hit::BioLink => self.bio_open_link(),
             Hit::AlbumPlay => {
                 if let Some(ai) = self.lib.open {
                     self.play_album(ai, 0);
@@ -2566,6 +2590,9 @@ impl App {
             return;
         }
         let lr = self.lyrics_rect();
+        if lr.contains(x, y) && self.bio_wheel(notches) {
+            return;
+        }
         if lr.contains(x, y) {
             // unsynced lyrics scroll by hand; from then on they stop following the song position
             if let (false, Some((_, th))) = (self.lyrics.synced, self.lyrics.height) {
@@ -2863,6 +2890,7 @@ impl App {
                 Some(("hub_align", v)) => self.hub_align = v.parse().unwrap_or(1).min(2),
                 Some(("close_min", v)) => self.close_min = v == "1",
                 Some(("lyrics_online", v)) => self.lyrics_online = v == "1",
+                Some(("artist_bio", v)) => self.bio_on = v == "1",
                 Some(("overlay", v)) => self.ov = Overlay::parse(v),
                 Some(("req_cooldown", v)) => self.req_cooldown_s = v.parse().unwrap_or(120).clamp(5, 3600),
                 Some(("np_json", v)) => self.np_dir = v.to_string(),
@@ -2873,6 +2901,9 @@ impl App {
                 Some((k, v)) => self.svc.load(k, v),
                 _ => {}
             }
+        }
+        if !self.bio_on {
+            self.bio = None;
         }
         // configs from before themes existed only knew dark/light
         if !text.contains("theme=") && !self.dark {
@@ -2931,6 +2962,7 @@ impl App {
                 self.window_cfg()
             ) + &self.stream.cfg()
                 + &format!("columns={}\n", crate::cols::save(&self.cols))
+                + &format!("artist_bio={}\n", self.bio_on as u8)
         }
     }
     fn window_cfg(&self) -> String {

@@ -19,8 +19,8 @@ pub enum Stop {
     Search,
     List,
 }
-/// Tab order: top bar left to right, the list, then the bottom bar left to right.
-pub const STOPS: [Stop; 18] = [
+/// Tab order: top bar left to right, the list, the artist info button, then the bottom bar left to right.
+pub const STOPS: [Stop; 19] = [
     Stop::Btn(Hit::Menu),
     Stop::Btn(Hit::ViewTab(View::Playlist)),
     Stop::Btn(Hit::ViewTab(View::Library)),
@@ -31,6 +31,7 @@ pub const STOPS: [Stop; 18] = [
     Stop::Btn(Hit::WinMax),
     Stop::Btn(Hit::WinClose),
     Stop::List,
+    Stop::Btn(Hit::NpArtist), // skipped while hidden
     Stop::Btn(Hit::Order),
     Stop::Btn(Hit::Prev),
     Stop::Btn(Hit::Play),
@@ -78,7 +79,10 @@ impl App {
         if unsafe { GetFocus() } == self.edit {
             self.kfocus = STOPS.iter().position(|s| *s == Stop::Search); // clicked into the search box, now tabbing on
         }
-        let i = next_stop(self.kfocus, back, STOPS.len());
+        let mut i = next_stop(self.kfocus, back, STOPS.len());
+        if STOPS[i] == Stop::Btn(Hit::NpArtist) && self.bio_chip().is_none() {
+            i = next_stop(Some(i), back, STOPS.len());
+        }
         self.kfocus = Some(i);
         self.focus_invalidate();
         unsafe {

@@ -38,7 +38,7 @@ const WM_DPI_SYNC: u32 = 0x8000 + 9; // WM_APP + 9: DPI change that hit a busy a
 /// Messages that must not be lost when they arrive while the app is busy (a menu or a foobar2000
 /// dialog opened from inside an app call). Each gets a one-shot 15 ms timer that posts it again:
 /// reposting at once would spin the message loop at 100% CPU for as long as the dialog is open.
-const RETRY: [u32; 8] = [WM_EVENTS, WM_REPAINT, WM_RESIZE, WM_DPI_SYNC, crate::web::WM_WEB, crate::lyrics::WM_LYRICS_READY, crate::img::WM_COVER_READY, crate::cover::WM_COVER_FOUND];
+const RETRY: [u32; 9] = [WM_EVENTS, WM_REPAINT, WM_RESIZE, WM_DPI_SYNC, crate::web::WM_WEB, crate::lyrics::WM_LYRICS_READY, crate::img::WM_COVER_READY, crate::cover::WM_COVER_FOUND, crate::bio::WM_BIO_READY];
 const RETRY_ID: usize = 100;
 unsafe fn retry(h: HWND, msg: u32) {
     if let Some(i) = RETRY.iter().position(|m| *m == msg) {
@@ -317,6 +317,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         crate::cover::WM_COVER_FOUND => {
             if with_app(|a| a.on_cover_found()).is_none() {
+                retry(h, msg);
+            }
+            0
+        }
+        crate::bio::WM_BIO_READY => {
+            if with_app(|a| a.on_bio_ready()).is_none() {
                 retry(h, msg);
             }
             0
@@ -669,6 +675,8 @@ pub(crate) mod id {
     pub const DESIGN_COLOR0: u32 = 500; // ..506
     pub const DESIGN_IMAGE: u32 = 510;
     pub const DESIGN_SAVE: u32 = 511;
+    pub const THEME_PACK_EXPORT: u32 = 512;
+    pub const THEME_PACK_IMPORT: u32 = 513;
 }
 const OVERLAY_STYLES: [(&str, &str); 4] = [("card", "Card"), ("bar", "Bottom band"), ("minimal", "Minimal"), ("vinyl", "Vinyl")];
 
@@ -744,7 +752,7 @@ pub(crate) fn nova_dir(sub: &str) -> Option<std::path::PathBuf> {
     fb::profile_path().map(|p| std::path::Path::new(&p).join("nova").join(sub))
 }
 
-fn open(h: HWND, target: &str) {
+pub(crate) fn open(h: HWND, target: &str) {
     let t = utf16(&format!("{target}\0"));
     unsafe { ShellExecuteW(h, std::ptr::null(), t.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
 }

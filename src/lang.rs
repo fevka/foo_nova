@@ -552,6 +552,32 @@ pub static TR: &[(&str, &str)] = &[
     ("Could not save the cover in the album's folder", "Kapak albümün klasörüne kaydedilemedi"),
     ("Looking for a cover online…", "Kapak internette aranıyor…"),
     ("A cover search is already running", "Zaten bir kapak araması sürüyor"),
+    // Visualizer > Loudness
+    ("Loudness", "Gürlük"),
+    ("Momentary", "Anlık"),
+    ("Short-term", "Kısa süreli"),
+    ("Integrated", "Bütünleşik"),
+    ("True peak", "Gerçek tepe"),
+    ("ITU-R BS.1770 · integrated: this track, while this view is shown · 0 VU = -18 dBFS", "ITU-R BS.1770 · bütünleşik: bu parça, bu görünüm açıkken · 0 VU = -18 dBFS"),
+    // artist info
+    ("Artist info", "Sanatçı bilgisi"),
+    ("Artist info from Wikipedia", "Wikipedia'dan sanatçı bilgisi"),
+    ("An \"i\" next to the playing artist opens their Wikipedia summary and photo. Asked for only when you open it; kept in profile\\nova\\bio for 30 days.", "Çalan sanatçının yanındaki \"i\" Wikipedia özetini ve fotoğrafını açar. Yalnızca sen açınca sorulur; 30 gün profile\\nova\\bio klasöründe saklanır."),
+    ("Loading artist info…", "Sanatçı bilgisi yükleniyor…"),
+    ("Wikipedia has no article about this artist", "Wikipedia'da bu sanatçı hakkında makale yok"),
+    ("Could not reach Wikipedia", "Wikipedia'ya ulaşılamadı"),
+    ("From Wikipedia, CC BY-SA · open article", "Wikipedia'dan, CC BY-SA · makaleyi aç"),
+    // theme packs
+    ("Export pack…", "Paketi dışa aktar…"),
+    ("Import pack…", "Paket içe aktar…"),
+    ("Nova theme pack (*.novatheme)", "Nova tema paketi (*.novatheme)"),
+    ("Only your own themes can be exported. Save this one with \"Save as theme…\" in the Designer first.", "Yalnızca kendi temaların dışa aktarılabilir. Önce bunu Tasarım sayfasında \"Tema olarak kaydet…\" ile kaydet."),
+    ("Theme pack saved to: ", "Tema paketi kaydedildi: "),
+    ("Could not write the theme pack.", "Tema paketi yazılamadı."),
+    ("This file is not a Nova theme pack.", "Bu dosya bir Nova tema paketi değil."),
+    ("Could not install the theme pack.", "Tema paketi kurulamadı."),
+    ("The theme's picture could not be added (missing, over 12 MB or an unsuitable file name); the pack has the colours and settings only.", "Temanın resmi eklenemedi (yok, 12 MB'tan büyük ya da dosya adı uygun değil); pakette yalnızca renkler ve ayarlar var."),
+    ("Theme installed: ", "Tema kuruldu: "),
 ];
 
 #[cfg(test)]
