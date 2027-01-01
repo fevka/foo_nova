@@ -204,7 +204,10 @@ Görsel ayarların her biri, neyi değiştirdiğini gösteren küçük bir çizi
    **Ayarlar > Overlay**'den gelir ve anında değişir; adres hiç değişmez.
 3. **Telefon kumandası:** **Yayıncı kiti > Ağdan erişime izin ver**, sonra o sayfadaki QR kodu telefonla
    tara ya da *Kumanda adresi* ile bağlantıyı kopyala. İkisi de erişim anahtarını içerir: yayında gösterme.
-   Windows Güvenlik Duvarı bir kez sorar.
+   Windows Güvenlik Duvarı bir kez sorar; *İzin ver*'i seç. Telefon sayfayı açamıyorsa güvenlik duvarı
+   foobar2000'i engelliyordur: *Windows Güvenliği > Güvenlik duvarı ve ağ koruması > Bir uygulamanın güvenlik
+   duvarını geçmesine izin ver* yolunda foobar2000'i kendi ağ türün için işaretle. Telefon ve bilgisayar aynı
+   ağda olmalı; modemde port açmak gerekmez.
 4. **Stream Deck:** Beefweb tabanlı bir foobar2000 Stream Deck eklentisi kur ve `http://127.0.0.1:8880`
    adresine yönlendir. Başka foobar bileşeni gerekmez.
 5. **Sohbet botu:** *Şarkı isteği (!sr)* ve *Şimdi çalıyor (!song)* hazır bot komutlarını kopyalar.

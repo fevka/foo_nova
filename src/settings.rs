@@ -615,7 +615,7 @@ impl App {
                 // remote, requests and Stream Deck all need the web server, which is off by default
                 let kit_desc = if !on(Key::WebOn) { tr("Off: remote, song requests and Stream Deck do not work until it is on.").to_string() } else if port != 0 { format!("{}http://127.0.0.1:{port}", tr("Listening: ")) } else { tr("Not running: another program holds the port, often the Beefweb plugin. Remove it: Nova has the same API.").to_string() };
                 switch!(Key::WebOn, "Web server", kit_desc);
-                y += 14.0;
+                y += 4.0;
                 switch!(Key::Lan, "Allow network access", tr("Phone and tablet remote, protected by a key. Windows Firewall may ask."));
                 switch!(Key::Requests, "Accept song requests", tr("A chat bot adds the track to the queue with !sr."));
                 switch!(Key::Safe, "Stream safe mode", tr("Tracks tagged NOSTREAM are skipped automatically."));
@@ -630,7 +630,7 @@ impl App {
                     })
                     .collect());
                 next!();
-                y += 20.0;
+                y += 8.0;
                 group!("COPY TO CLIPBOARD");
                 // the buttons leave the bottom-right corner to the phone remote's QR code
                 const QR: f32 = 164.0;
@@ -644,6 +644,9 @@ impl App {
                 button!(Rect::xywh(x0 + bw + 10.0, y, bw, 32.0), "Stream files folder…", Act::Cmd(crate::ui::id::STREAM_DIR));
                 y += 42.0;
                 button!(Rect::xywh(x0, y, bw * 2.0 + 10.0, 32.0), "Request moderation, history, Discord…", Act::Section(SEC_REQUESTS));
+                if qr.is_some() {
+                    g.para(tr("Phone does not open the page? Allow foobar2000 in Windows Firewall; phone and PC must be on the same network."), Rect::new(x0, y + 40.0, x0 + bw * 2.0 + 10.0, H - 4.0), 11.5, 400, Align::Left, t.dim);
+                }
                 match qr {
                     Some(q) => {
                         draw_qr(g, q, qb);
@@ -782,30 +785,40 @@ impl App {
             SEC_COLUMNS => {
                 g.para(tr("Extra playlist columns, each a foobar2000 title formatting pattern such as %bpm%, %mood%, %codec%, %play_count% or %genre%."), Rect::new(x0, y, x1, y + 36.0), 11.5, 400, Align::Left, t.dim);
                 y += 46.0;
+                // one caption line over the table, each caption at the left edge of its boxes
+                if !cols.is_empty() {
+                    for (cap, x) in [("Name", x0), ("Pattern", x0 + 150.0), ("Size", x1 - 96.0)] {
+                        g.text(tr(cap), Rect::new(x, y, x1, y + 16.0), 10.5, BOLD, Align::Left, t.dim);
+                    }
+                    y += 18.0;
+                }
                 for (i, c) in cols.iter().enumerate() {
-                    rh = 58.0;
-                    let cells = [(Field::ColName(i), "Name", &c.name, Rect::new(x0 - 10.0, y, x0 + 150.0, y + rh)), (Field::ColPattern(i), "Pattern", &c.pattern, Rect::new(x0 + 160.0, y, x1 - 250.0, y + rh))];
-                    for (f, cap, v, r) in cells {
+                    rh = 44.0;
+                    let cells = [(Field::ColName(i), &c.name, Rect::xywh(x0, y + 6.0, 140.0, 32.0)), (Field::ColPattern(i), &c.pattern, Rect::new(x0 + 150.0, y + 6.0, x1 - 196.0, y + 38.0))];
+                    for (f, v, r) in cells {
                         let act = Act::Field(f);
-                        if hot.as_ref() == Some(&act) {
-                            g.round(r.inset(0.0, 2.0), 8.0, t.text.alpha(0.04));
-                        }
-                        g.text(tr(cap), Rect::new(r.l + 10.0, y + 8.0, r.r, y + 24.0), 10.5, BOLD, Align::Left, t.faint);
-                        g.text(v, Rect::new(r.l + 10.0, y + 28.0, r.r - 6.0, y + 48.0), 13.0, 400, Align::Left, t.text);
+                        let h = hot.as_ref() == Some(&act);
+                        g.round(r, 8.0, t.text.alpha(if h { 0.08 } else { 0.05 }));
+                        g.round_stroke(r, 8.0, if h { a.alpha(0.6) } else { t.line }, 1.0);
+                        g.text(v, r.inset(10.0, 0.0), 13.0, 400, Align::Left, t.text);
                         add(r, act);
                     }
+                    let up = Rect::xywh(x1 - 184.0, y + rh / 2.0 - 14.0, 34.0, 28.0);
                     if i > 0 {
-                        button!(Rect::xywh(x1 - 184.0, y + rh / 2.0 - 14.0, 34.0, 28.0), "↑", Act::Col(i, ColOp::Up));
+                        button!(up, "↑", Act::Col(i, ColOp::Up));
+                    } else {
+                        g.text("↑", up, 12.5, SEMIBOLD, Align::Center, t.faint); // the first column cannot move up
                     }
                     button!(Rect::xywh(x1 - 144.0, y + rh / 2.0 - 14.0, 34.0, 28.0), "✕", Act::Col(i, ColOp::Remove));
                     seg_acts!((0..3u8).map(|s| (Act::Col(i, ColOp::Size(s)), ["S", "M", "L"][s as usize].to_string(), c.size == s)).collect());
-                    next!();
+                    y += rh;
                 }
+                y += 10.0;
                 if cols.len() < crate::cols::MAX {
-                    y += 14.0;
                     button!(Rect::xywh(x0, y, 190.0, 32.0), "Add column", Act::Col(0, ColOp::Add));
+                    y += 46.0;
                 }
-                g.para(tr("A click on a column name above the playlist sorts the playlist by it. Columns that do not fit the window are hidden from the right."), Rect::new(x0, H - 56.0, x1, H - 18.0), 11.5, 400, Align::Left, t.faint);
+                g.para(tr("A click on a column name above the playlist sorts the playlist by it. Columns that do not fit the window are hidden from the right."), Rect::new(x0, y, x1, y + 38.0), 11.5, 400, Align::Left, t.dim);
             }
             _ => {
                 g.text(&format!("Nova {}", crate::VERSION), Rect::new(x0, y, x1, y + 24.0), 16.0, SEMIBOLD, Align::Left, t.text);
@@ -846,7 +859,7 @@ impl App {
             Field::ColPattern(i) => self.cols.get(i).map_or("", |c| &c.pattern),
         };
         let text = utf16(&format!("{text}\0"));
-        // a column cell has its value under a caption, over the cell's width
+        // a column cell is a box of its own: the edit fills it
         let col = matches!(f, Field::ColName(_) | Field::ColPattern(_));
         let font = self.edit_font_handle();
         let Some(st) = self.settings.as_mut() else { return };
@@ -857,7 +870,7 @@ impl App {
             // shortcut: a plain system edit box (white, also on dark themes); theme it via WM_CTLCOLOREDIT if it bothers
             let e = CreateWindowExW(
                 0, cls.as_ptr(), text.as_ptr(), WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | 0x0080_0000 /*WS_BORDER*/,
-                ((r.l + 10.0) * s) as i32, ((r.t + 26.0) * s) as i32, ((r.w() - if col { 16.0 } else { 84.0 }) * s) as i32, (23.0 * s) as i32,
+                ((r.l + if col { 5.0 } else { 10.0 }) * s) as i32, ((r.t + if col { 4.5 } else { 26.0 }) * s) as i32, ((r.w() - if col { 10.0 } else { 84.0 }) * s) as i32, (23.0 * s) as i32,
                 st.hwnd, null_mut(), GetModuleHandleW(std::ptr::null()), null_mut(),
             );
             if e.is_null() {

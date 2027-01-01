@@ -412,6 +412,7 @@ pub static TR: &[(&str, &str)] = &[
     ("Song request (!sr)", "Şarkı isteği (!sr)"),
     ("Remote address", "Kumanda adresi"),
     ("Scan with your phone", "Telefonunla tara"),
+    ("Phone does not open the page? Allow foobar2000 in Windows Firewall; phone and PC must be on the same network.", "Telefon sayfayı açmıyor mu? Windows Güvenlik Duvarı'nda foobar2000'e izin ver; telefon ve bilgisayar aynı ağda olmalı."),
     ("Turn on the web server and network access to get a QR code for your phone.", "Telefonun için QR kod: web sunucusunu ve ağdan erişimi aç."),
     ("No local network address was found.", "Yerel ağ adresi bulunamadı."),
     ("Stream files folder…", "Yayın dosyaları klasörü…"),

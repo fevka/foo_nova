@@ -200,7 +200,9 @@ Each visual option is picked from a small drawing of what it changes:
    **Settings > Overlay** and change live; the address never changes.
 3. **Phone remote:** **Streamer kit > Allow network access**, then scan the QR code on that page with the
    phone, or copy the link with *Remote address*. Both hold the access key: do not show them on stream.
-   Windows Firewall will ask once.
+   Windows Firewall asks once; choose *Allow*. If the phone cannot open the page, the firewall is blocking
+   foobar2000: open *Windows Security > Firewall & network protection > Allow an app through firewall* and
+   tick foobar2000 for your network type. Phone and PC must be on the same network; the router needs no open port.
 4. **Stream Deck:** install a Beefweb-based foobar2000 Stream Deck plugin and point it at
    `http://127.0.0.1:8880`. No other foobar component is needed.
 5. **Chat bot:** *Song request (!sr)* and *Now playing (!song)* copy ready-made bot commands.

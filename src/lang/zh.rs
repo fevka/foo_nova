@@ -267,6 +267,7 @@ pub static T: &[(&str, &str)] = &[
     ("Song request (!sr)", "点歌 (!sr)"),
     ("Remote address", "遥控地址"),
     ("Scan with your phone", "用手机扫描"),
+    ("Phone does not open the page? Allow foobar2000 in Windows Firewall; phone and PC must be on the same network.", "手机打不开页面？请在 Windows 防火墙中允许 foobar2000；手机和电脑必须在同一网络中。"),
     ("Turn on the web server and network access to get a QR code for your phone.", "开启 Web 服务器和网络访问后，即可获得供手机扫描的二维码。"),
     ("No local network address was found.", "未找到本地网络地址。"),
     ("Stream files folder…", "直播文件夹…"),

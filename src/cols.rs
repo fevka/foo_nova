@@ -105,10 +105,12 @@ impl App {
         }
         self.col_cells(h).iter().position(|c| c.is_some_and(|(l, r)| x >= l && x < r)).map(Hit::ColHead)
     }
-    /// The column names; a click sorts by the column.
+    /// The header line: title, the column names (a click sorts by the column) and the length, each over its values.
     pub fn col_head_paint(&mut self) {
         let t = self.theme();
         let h = self.col_head_rect();
+        self.g.text(crate::lang::tr("Title"), Rect::new(h.l + 56.0, h.t, h.l + 200.0, h.b), 11.0, NORMAL, Align::Left, t.dim);
+        self.g.text(crate::lang::tr("Time"), Rect::new(h.r - 70.0, h.t, h.r - 14.0, h.b), 11.0, NORMAL, Align::Right, t.dim);
         for (i, c) in self.col_cells(h).into_iter().enumerate() {
             let Some((l, r)) = c else { continue };
             let cell = Rect::new(l, h.t, r, h.b);
@@ -118,7 +120,7 @@ impl App {
             }
             let col = &self.cols[i];
             let name = if col.name.is_empty() { col.pattern.clone() } else { col.name.clone() };
-            self.g.text(&name, Rect::new(l + 4.0, h.t, r - 4.0, h.b), 11.0, if hover { SEMIBOLD } else { NORMAL }, Align::Left, if hover { t.text } else { t.faint });
+            self.g.text(&name, Rect::new(l + 4.0, h.t, r - 4.0, h.b), 11.0, if hover { SEMIBOLD } else { NORMAL }, Align::Left, if hover { t.text } else { t.dim });
         }
         self.g.line(h.l + 8.0, h.b - 0.5, h.r - 8.0, h.b - 0.5, t.line, 1.0);
     }

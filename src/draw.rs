@@ -678,7 +678,9 @@ impl App {
                     if !extra.is_empty() {
                         let cells = self.col_cells(r);
                         for (v, (cl, cr)) in extra.iter().zip(cells).filter_map(|(v, c)| c.map(|c| (v, c))) {
-                            self.g.text(v, Rect::new(cl + 4.0, r.t, cr - 4.0, r.b), 12.5, NORMAL, Align::Left, t.dim);
+                            // a dash where the track has no such tag: the column stays readable as a column
+                            let (v, c) = if v.is_empty() { ("–", t.faint) } else { (v.as_str(), t.dim) };
+                            self.g.text(v, Rect::new(cl + 4.0, r.t, cr - 4.0, r.b), 12.5, NORMAL, Align::Left, c);
                         }
                         right = cells.iter().flatten().next().map_or(right, |c| c.0 - 4.0);
                     }

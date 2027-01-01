@@ -267,6 +267,7 @@ pub static T: &[(&str, &str)] = &[
     ("Song request (!sr)", "Pedido de música (!sr)"),
     ("Remote address", "Endereço do controle"),
     ("Scan with your phone", "Escaneie com o celular"),
+    ("Phone does not open the page? Allow foobar2000 in Windows Firewall; phone and PC must be on the same network.", "O celular não abre a página? Permita o foobar2000 no Firewall do Windows; celular e PC precisam estar na mesma rede."),
     ("Turn on the web server and network access to get a QR code for your phone.", "Ative o servidor web e o acesso pela rede para obter um QR code para o celular."),
     ("No local network address was found.", "Nenhum endereço de rede local foi encontrado."),
     ("Stream files folder…", "Pasta de arquivos da live…"),
