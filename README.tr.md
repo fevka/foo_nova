@@ -8,7 +8,7 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
 
 ![Bir FLAC albümünü çalan Nova: kapak, parça bilgisi ve playlist](docs/images/playlist.png)
 
-*Ana pencere. Solda: çalan parçanın kapağı, başlığı, sanatçısı, albümü ve biçimi; altında şarkı sözleri (burada bulanık). Sağda: **+** düğmeli liste seçici ve kapağıyla gruplanmış albüm. Altta: çalma sırası, oynatma düğmeleri, ses ve seekbar. Windows başlık çubuğu Nova'nın üst çubuğuna katıldı.*
+*Ana pencere. Solda: çalan parçanın kapağı, başlığı, sanatçısı, albümü ve biçimi; altında şarkı sözleri (burada bulanık). Sağda: **+** düğmeli liste seçici, kapağıyla gruplanmış albüm ve üç özel sütun (codec, bit hızı, örnekleme hızı). Altta: spektrum, çalma sırası, oynatma düğmeleri, ekolayzır, çıkış aygıtı, ses ve dalga biçimli seekbar. Windows başlık çubuğu Nova'nın üst çubuğuna katıldı.*
 
 ## Özellikler
 
@@ -49,10 +49,11 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
   açar; albüme, parçaya ya da bütün bir gruba sağ tıkla: **Oynat**, **Sıradaki olarak çal** (kuyruk),
   **Listeye ekle**.
 - **Puanlar ve istatistikler:** foo_playcount kuruluysa playlist'te ve çalan parçanın altında beş yıldız
-  (üzerine gelince önizler, tık puanlar, aynı yıldıza tekrar tık siler) ve Kütüphane'de iki sekme daha:
-  **En çok çalınan** ve **Son eklenen** (ilk 100). Kurulu değilse `RATING` etiketi salt okunur gösterilir.
+  (üzerine gelince önizler, tık puanlar, aynı yıldıza tekrar tık siler) ve Kütüphane'de
+  **Son eklenen** sekmesi (ilk 100). Kurulu değilse `RATING` etiketi salt okunur gösterilir.
 - **Çalma sayacı:** Nova çalmaları kendisi sayar: parçanın yarısı ya da 4 dakikası dinlenince sayı bir artar. Sayı
-  foobar2000'in her yerinde `%play_count%` olarak görünür: sütun, **En çok çalınan**, akıllı listeler.
+  foobar2000'in her yerinde `%play_count%` olarak görünür: sütun, Kütüphane'deki **En çok çalınan** sekmesi
+  (ilk 100), akıllı listeler.
   `profile\nova\plays.txt` içinde tutulur, müzik dosyalarına yazılmaz; adı ya da yeri değişen dosya sıfırdan
   başlar. foo_playcount kuruluysa onun sayıları gösterilir.
 - **Akıllı listeler:** playlist "+" menüsü > *Yeni akıllı liste…* bir ad ve bir foobar2000 sorgusu alır
@@ -99,8 +100,18 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
 
 | | |
 |---|---|
-| ![Kütüphane albüm duvarı](docs/images/library.png) | ![Görselleştirici, osiloskop modu](docs/images/visuals.png) |
-| **Kütüphane**: Albüm, Sanatçı, Tür, Yıl ve Klasör sekmeleri, sıralama listesi ve büyük ızgara / küçük ızgara / liste düğmeleri. Albüme çift tıklayınca açılır. | **Görsel**: spektrum, spektrogram, tepe / RMS göstergeleri ve osiloskop (görünen), sol ve sağ kanal. |
+| ![Görselleştirici, Sırtlar modu](docs/images/visuals.png) | ![Görselleştirici, Nova modu](docs/images/visuals-nova.png) |
+| **Görsel > Sırtlar**: spektrumun son saniyeleri üst üste dizilmiş bir dağ silsilesi. | **Görsel > Nova**: bas vuruşlarıyla atan bir kürenin çevresinde spektrum kaleydoskopu. |
+| ![Görselleştirici, Tünel modu](docs/images/visuals-tunnel.png) | ![Görselleştirici, Gürlük modu](docs/images/visuals-loudness.png) |
+| **Görsel > Tünel**: geçmiş spektrumlar merkeze doğru uçar. | **Görsel > Gürlük**: VU ibreleri, anlık / kısa süreli / bütünleşik LUFS ve gerçek tepe. |
+
+![Kütüphane albüm duvarı](docs/images/library.png)
+
+*Kütüphane: Albüm, Sanatçı, Tür, Yıl, Klasör ve En çok çalınan sekmeleri, sıralama listesi ve büyük ızgara / küçük ızgara / liste düğmeleri. Albüme çift tıklayınca açılır.*
+
+![Sinyal yolu](docs/images/signal-path.png)
+
+*Sinyal yolu: sesin dosyadan aygıta kadar nelerden geçtiği. Biçim satırının yanındaki küçük simgeden açılır.*
 
 ![Sıra görünümü](docs/images/queue.png)
 
@@ -143,8 +154,8 @@ Kaldırma: Components sayfasında Nova'yı kaldır ve başka bir arayüz modül�
 | Nerede | Ne |
 |---|---|
 | ☰ (sol üst) | foobar2000'in tam ana menüsü, temalar, pencere modları, **Ayarlar** |
-| Üst sekmeler | Şimdi çalıyor · Playlist · Kütüphane · Görsel |
-| Alt çubuk | önceki / oynat / sonraki / dur, çalma sırası, seekbar, ses, spektrum |
+| Üst sekmeler | Playlist · Kütüphane · Görsel |
+| Alt çubuk | spektrum, çalma sırası ve uyku zamanlayıcısı, önceki / oynat / sonraki / dur, ekolayzır, çıkış aygıtı, ses, seekbar |
 
 ### Klavye
 
@@ -194,7 +205,9 @@ Görsel ayarların her biri, neyi değiştirdiğini gösteren küçük bir çizi
 | ![Hub sayfası](docs/images/settings-hub.png) | ![Overlay sayfası](docs/images/settings-overlay.png) |
 | **Hub**: ekran kenarındaki yüzen şerit: mod, konum, stil, boyut, hiza ve diğer pencerelerin üstünde mi altında mı duracağı. | **Overlay**: OBS overlay'inin stili, köşesi, gösterdiği bilgiler, otomatik gizleme ve boyutu; ayrıca gerektirdiği web sunucusu anahtarı. |
 | ![İstekler ve Discord sayfası](docs/images/settings-requests.png) | ![Servisler sayfası](docs/images/settings-services.png) |
-| **İstekler ve Discord**: önce onayla modu, en uzun parça, yasaklı kullanıcılar ve kelimeler, çalma geçmişi, Discord Rich Presence ve uygulama kimliği, onay bekleyen istekler. | **Servisler**: ListenBrainz scrobble ve anahtarı, güncelleme denetimi, ayarları dışa / içe aktarma ve sıfırlama. Her servis açılana kadar kapalıdır. |
+| **İstekler ve Discord**: önce onayla modu, en uzun parça, yasaklı kullanıcılar ve kelimeler, çalma geçmişi, Discord Rich Presence ve uygulama kimliği, onay bekleyen istekler. | **Servisler**: ListenBrainz scrobble ve anahtarı, güncelleme denetimi, kapaklar, sanatçı bilgisi, ayarları dışa / içe aktarma ve sıfırlama. Her servis açılana kadar kapalıdır. |
+| ![Sütunlar sayfası](docs/images/settings-columns.png) | |
+| **Sütunlar**: çalma listesine en çok dört ek sütun; her biri bir ad, bir başlık biçimlendirme deseni ve bir genişlik. | |
 
 ## Yayın
 
@@ -210,8 +223,8 @@ Görsel ayarların her biri, neyi değiştirdiğini gösteren küçük bir çizi
    tara ya da *Kumanda adresi* ile bağlantıyı kopyala. İkisi de erişim anahtarını içerir: yayında gösterme.
    Windows Güvenlik Duvarı bir kez sorar; *İzin ver*'i seç. Telefon sayfayı açamıyorsa güvenlik duvarı
    foobar2000'i engelliyordur: *Windows Güvenliği > Güvenlik duvarı ve ağ koruması > Bir uygulamanın güvenlik
-   duvarını geçmesine izin ver* yolunda foobar2000'i kendi ağ türün için işaretle. Telefon ve bilgisayar aynı
-   ağda olmalı; modemde port açmak gerekmez.
+   duvarını geçmesine izin ver* yolunda foobar2000'i kendi ağ türün için işaretle. Evde Wi-Fi'ı Windows'ta
+   *Özel ağ* yapıp yalnızca *Özel* kutusunu işaretlemek yeterli. Telefon ve bilgisayar aynı ağda olmalı; modemde port açmak gerekmez.
 4. **Stream Deck:** Beefweb tabanlı bir foobar2000 Stream Deck eklentisi kur ve `http://127.0.0.1:8880`
    adresine yönlendir. Başka foobar bileşeni gerekmez.
 5. **Sohbet botu:** *Şarkı isteği (!sr)* ve *Şimdi çalıyor (!song)* hazır bot komutlarını kopyalar.
@@ -351,7 +364,7 @@ powershell -File package.ps1   # derler ve dist\foo_nova.fb2k-component dosyası
 
 Kaynak haritası: `lib.rs` (bileşen girişi), `fb.rs` (foobar2000 servisleri, elle yazılmış vtable'lar), `ui.rs`
 (user_interface, pencere işlemcisi), `app.rs` (durum ve girdi), `draw.rs` / `gfx.rs` (Direct2D çizimi),
-`vis.rs` (görselleştirmeler), `loud.rs` (gürlük ölçer), `bio.rs` (sanatçı bilgisi), `taskbar.rs`, `qr.rs`, `hub.rs`, `settings.rs`, `designer.rs`, `theme.rs`, `lang.rs`, `web.rs` / `api.rs`
+`vis.rs` / `bank.rs` (görselleştirmeler, filtre bankası), `library.rs`, `cols.rs` (özel sütunlar), `plays.rs` (çalma sayacı), `cover.rs` (kapak arama), `loud.rs` (gürlük ölçer), `bio.rs` (sanatçı bilgisi), `taskbar.rs`, `qr.rs`, `hub.rs`, `settings.rs`, `designer.rs`, `theme.rs`, `lang.rs`, `web.rs` / `api.rs`
 (HTTP sunucusu ve API), `npfile.rs`, `net.rs` (HTTPS), `scrobble.rs`, `update.rs`, `backup.rs`, `services.rs`. Mimari notları: [docs/MIMARI.md](docs/MIMARI.md).
 
 foobar2000 SDK'sı yalnızca ikili arayüz için başvuru olarak kullanıldı; hiçbir parçası bu kodda yok.

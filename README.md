@@ -8,7 +8,7 @@ repaints only what changed.
 
 ![Nova playing a FLAC album: cover, track info and the playlist](docs/images/playlist.png)
 
-*The main window. Left: the cover, title, artist, album and format of the playing track, with its lyrics under them (blurred here). Right: the playlist selector with its **+** button and the album, grouped with its cover. Bottom: playback order, transport buttons, volume and seek bar. The Windows title bar is folded into Nova's top bar.*
+*The main window. Left: the cover, title, artist, album and format of the playing track, with its lyrics under them (blurred here). Right: the playlist selector with its **+** button and the album, grouped with its cover, with three custom columns (codec, bitrate, sample rate). Bottom: spectrum, playback order, transport buttons, equalizer, output device, volume and the waveform seek bar. The Windows title bar is folded into Nova's top bar.*
 
 ## Features
 
@@ -47,10 +47,11 @@ repaints only what changed.
   date added. Click selects, arrows / Page / Home / End move, Enter or a double-click opens; right-click an
   album, a track or a whole group for **Play**, **Play next** (queue) and **Add to playlist**.
 - **Ratings and statistics:** with foo_playcount installed, a five-star column in the playlist and under the
-  now-playing text (hover previews, click sets, click the same star again clears) and two more Library tabs,
-  **Most played** and **Recently added** (top 100). Without it a `RATING` tag is shown read-only.
+  now-playing text (hover previews, click sets, click the same star again clears) and a **Recently added**
+  Library tab (top 100). Without it a `RATING` tag is shown read-only.
 - **Play counter:** Nova counts plays itself: a track counts once half of it or 4 minutes were heard. The count
-  is `%play_count%` everywhere in foobar2000: a column, **Most played**, smart playlists. It is kept in
+  is `%play_count%` everywhere in foobar2000: a column, the Library's **Most played** tab (top 100), smart
+  playlists. It is kept in
   `profile\nova\plays.txt`, never in the music files; a renamed or moved file starts again from zero. With
   foo_playcount installed, that component's numbers are shown instead.
 - **Smart playlists:** playlist "+" menu > *New smart playlist…* takes a name and a foobar2000 query
@@ -62,7 +63,7 @@ repaints only what changed.
   **Tunnel** (past spectra flying into the centre) and **Loudness**; spectrum style bars / thin / LED / peaks. The bands come
   from a filter bank, one band-pass filter per band instead of an FFT, so bass notes show as they are
   played; it runs only while a spectrum is on screen.
-- **Loudness meter** (Visual > *Loudness*): momentary (400 ms) and short-term (3 s) loudness in LUFS after
+- **Loudness meter** (Visuals > *Loudness*): momentary (400 ms) and short-term (3 s) loudness in LUFS after
   ITU-R BS.1770, integrated loudness of the track (with both gates; it covers the part played while this view
   is open), true peak of the left and right channel (4x oversampling with Nova's own filter, so a reading can
   be a few tenths of a dB off a certified meter) and a pair of analogue VU needles (0 VU = -18 dBFS).
@@ -96,8 +97,18 @@ repaints only what changed.
 
 | | |
 |---|---|
-| ![Library album wall](docs/images/library.png) | ![Visualiser, oscilloscope mode](docs/images/visuals.png) |
-| **Library**: tabs for Albums, Artists, Genres, Years and Folders, a sort list, and three buttons for large grid, small grid and list. Double-click an album to open it. | **Visuals**: spectrum, spectrogram, peak / RMS meters and oscilloscope (shown), left and right channel. |
+| ![Visualiser, Ridges mode](docs/images/visuals.png) | ![Visualiser, Nova mode](docs/images/visuals-nova.png) |
+| **Visuals > Ridges**: the last seconds of the spectrum stacked into a mountain range. | **Visuals > Nova**: a kaleidoscope of the spectrum round an orb that pulses with the bass. |
+| ![Visualiser, Tunnel mode](docs/images/visuals-tunnel.png) | ![Visualiser, Loudness mode](docs/images/visuals-loudness.png) |
+| **Visuals > Tunnel**: past spectra fly into the centre. | **Visuals > Loudness**: VU needles, momentary / short-term / integrated LUFS and true peak. |
+
+![Library album wall](docs/images/library.png)
+
+*Library: tabs for Albums, Artists, Genres, Years, Folders and Most played, a sort list, and three buttons for large grid, small grid and list. Double-click an album to open it.*
+
+![Signal path](docs/images/signal-path.png)
+
+*Signal path: what happens to the sound between the file and the device. Opens from the small icon after the format line.*
 
 ![Queue view](docs/images/queue.png)
 
@@ -139,8 +150,8 @@ Uninstall: remove Nova on the Components page and choose another interface modul
 | Where | What |
 |---|---|
 | ☰ (top left) | foobar2000's full main menu, themes, window modes, **Settings** |
-| Top tabs | Now playing · Playlist · Library · Visual |
-| Bottom bar | previous / play / next / stop, playback order, seek bar, volume, spectrum |
+| Top tabs | Playlist · Library · Visuals |
+| Bottom bar | spectrum, playback order and sleep timer, previous / play / next / stop, equalizer, output device, volume, seek bar |
 
 ### Keyboard
 
@@ -190,7 +201,9 @@ Each visual option is picked from a small drawing of what it changes:
 | ![Hub page](docs/images/settings-hub.png) | ![Overlay page](docs/images/settings-overlay.png) |
 | **Hub**: the floating strip at the screen edge: mode, position, style, size, alignment and whether it stays above or below other windows. | **Overlay**: the OBS overlay's style, corner, fields, auto-hide and size, plus the web server switch it needs. |
 | ![Requests & Discord page](docs/images/settings-requests.png) | ![Services page](docs/images/settings-services.png) |
-| **Requests & Discord**: approve-first mode, longest track, banned users and words, play history, Discord Rich Presence and its application ID, and the requests waiting for approval. | **Services**: ListenBrainz scrobbling and its token, the update check, and settings export / import / reset. Every service is off until switched on. |
+| **Requests & Discord**: approve-first mode, longest track, banned users and words, play history, Discord Rich Presence and its application ID, and the requests waiting for approval. | **Services**: ListenBrainz scrobbling and its token, the update check, covers, artist info, and settings export / import / reset. Every service is off until switched on. |
+| ![Columns page](docs/images/settings-columns.png) | |
+| **Columns**: up to four extra playlist columns, each a name, a title formatting pattern and a width. | |
 
 ## Streaming
 
@@ -206,7 +219,8 @@ Each visual option is picked from a small drawing of what it changes:
    phone, or copy the link with *Remote address*. Both hold the access key: do not show them on stream.
    Windows Firewall asks once; choose *Allow*. If the phone cannot open the page, the firewall is blocking
    foobar2000: open *Windows Security > Firewall & network protection > Allow an app through firewall* and
-   tick foobar2000 for your network type. Phone and PC must be on the same network; the router needs no open port.
+   tick foobar2000 for your network type. At home, set the Wi-Fi to *Private network* in Windows and allow
+   *Private* only. Phone and PC must be on the same network; the router needs no open port.
 4. **Stream Deck:** install a Beefweb-based foobar2000 Stream Deck plugin and point it at
    `http://127.0.0.1:8880`. No other foobar component is needed.
 5. **Chat bot:** *Song request (!sr)* and *Now playing (!song)* copy ready-made bot commands.
@@ -346,7 +360,7 @@ powershell -File package.ps1   # builds and writes dist\foo_nova.fb2k-component
 
 Source map: `lib.rs` (component entry), `fb.rs` (foobar2000 services, hand-written vtables), `ui.rs`
 (user_interface, window procedure), `app.rs` (state and input), `draw.rs` / `gfx.rs` (Direct2D drawing),
-`vis.rs` (visualisations), `loud.rs` (loudness meter), `bio.rs` (artist info), `taskbar.rs`, `qr.rs`, `hub.rs`, `settings.rs`, `designer.rs`, `theme.rs`, `lang.rs`, `web.rs` / `api.rs`
+`vis.rs` / `bank.rs` (visualisations, filter bank), `library.rs`, `cols.rs` (custom columns), `plays.rs` (play counter), `cover.rs` (cover search), `loud.rs` (loudness meter), `bio.rs` (artist info), `taskbar.rs`, `qr.rs`, `hub.rs`, `settings.rs`, `designer.rs`, `theme.rs`, `lang.rs`, `web.rs` / `api.rs`
 (HTTP server and API), `npfile.rs`, `net.rs` (HTTPS), `scrobble.rs`, `update.rs`, `backup.rs`, `services.rs`. The architecture notes are in [docs/MIMARI.md](docs/MIMARI.md) (Turkish).
 
 The foobar2000 SDK was used only as a reference for the binary interface; none of it is part of this code.
