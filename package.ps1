@@ -2,6 +2,8 @@
 # Usage:  powershell -File package.ps1
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
+cargo test --release
+if ($LASTEXITCODE -ne 0) { throw "tests failed" }
 cargo build --release
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 New-Item -ItemType Directory 'dist' -Force | Out-Null

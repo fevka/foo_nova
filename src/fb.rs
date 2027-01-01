@@ -769,11 +769,10 @@ impl Playback {
 pub enum Event {
     NewTrack,
     Stop,
-    Seek(f64),
-    Pause(bool),
+    Seek,
+    Pause,
     Edited,
-    Time(f64),
-    Volume(f32),
+    Volume,
     DynamicInfo,
     PlaylistChanged,
     /// Selection or focus moved: no row text changed.
@@ -809,11 +808,11 @@ unsafe extern "system" fn pc_stop(_: *mut c_void, reason: u32) {
         crate::ui::event(Event::Stop);
     }
 }
-unsafe extern "system" fn pc_seek(_: *mut c_void, t: f64) {
-    crate::ui::event(Event::Seek(t));
+unsafe extern "system" fn pc_seek(_: *mut c_void, _: f64) {
+    crate::ui::event(Event::Seek);
 }
-unsafe extern "system" fn pc_pause(_: *mut c_void, p: bool) {
-    crate::ui::event(Event::Pause(p));
+unsafe extern "system" fn pc_pause(_: *mut c_void, _: bool) {
+    crate::ui::event(Event::Pause);
 }
 unsafe extern "system" fn pc_edited(_: *mut c_void, t: *mut *mut Service) {
     drop(Ptr(*t));
@@ -822,11 +821,9 @@ unsafe extern "system" fn pc_edited(_: *mut c_void, t: *mut *mut Service) {
 unsafe extern "system" fn pc_dyn(_: *mut c_void, _: *const c_void) {
     crate::ui::event(Event::DynamicInfo);
 }
-unsafe extern "system" fn pc_time(_: *mut c_void, t: f64) {
-    crate::ui::event(Event::Time(t));
-}
-unsafe extern "system" fn pc_volume(_: *mut c_void, v: f32) {
-    crate::ui::event(Event::Volume(v));
+unsafe extern "system" fn pc_time(_: *mut c_void, _: f64) {} // our timer is finer
+unsafe extern "system" fn pc_volume(_: *mut c_void, _: f32) {
+    crate::ui::event(Event::Volume);
 }
 static PLAY_CB_VTBL: PlayCbVtbl = PlayCbVtbl {
     starting: pc_starting,

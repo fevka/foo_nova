@@ -3,7 +3,7 @@
 //! foobar2000 events and web requests: no timer. Settings live in nova.cfg (`Stream::cfg`).
 
 use crate::app::App;
-use crate::fb::{PfcStr, Playback, Ptr};
+use crate::fb::{PfcStr, Ptr};
 use crate::lang::tr;
 use crate::web::js;
 use std::collections::VecDeque;
@@ -258,15 +258,6 @@ impl Stream {
 }
 
 impl App {
-    fn playing_text(&mut self, spec: &str) -> String {
-        let mut s = PfcStr::new();
-        let pb = self.pb.as_ref().map(|p| p as *const Playback);
-        if let (Some(pb), Some(tf)) = (pb, self.script(spec)) {
-            unsafe { (*pb).format(tf, &mut s) };
-        }
-        s.as_str().to_string()
-    }
-
     pub(crate) fn track_text(&mut self, h: &Ptr, spec: &str) -> String {
         let mut s = PfcStr::new();
         if let Some(tf) = self.script(spec) {
@@ -286,7 +277,7 @@ impl App {
             let s = &mut self.stream;
             s.now_by = s.queued.iter().position(|(p, _)| *p == self.np.path).map_or(String::new(), |i| s.queued.remove(i).1);
             // a track that stream-safe mode is about to skip must not show up in "last played"
-            if !(self.safe_mode && !self.playing_text("[%nostream%]").is_empty()) {
+            if !self.hidden {
                 let e = Entry {
                     time: now_secs(),
                     artist: self.np.artist.clone(),
@@ -389,6 +380,9 @@ impl App {
     }
 
     pub fn discord_update(&mut self) {
+        if self.hidden {
+            return;
+        }
         let id = self.stream.discord_app().to_string();
         if !crate::discord::valid_id(&id) {
             return crate::discord::off(); // also when a working id was just edited into a broken one

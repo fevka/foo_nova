@@ -9,13 +9,8 @@ use std::sync::{Condvar, Mutex};
 
 pub const FILE: &str = "nowplaying.json";
 
-/// Folder offered when the feature is switched on: the overlay folder if it exists, else profile\nova.
-/// Only called from that switch, so the F: probe never runs while the feature is off.
-pub fn default_dir() -> Option<PathBuf> {
-    let f = PathBuf::from(r"F:\NowPlaying");
-    if f.join("nowplaying.html").is_file() {
-        return Some(f);
-    }
+/// Folder offered when the feature is switched on.
+fn default_dir() -> Option<PathBuf> {
     crate::fb::profile_path().map(|p| PathBuf::from(p).join("nova"))
 }
 
@@ -76,7 +71,7 @@ pub fn render(playing: bool, paused: bool, np: &crate::app::NowPlaying, elapsed:
 impl App {
     /// Rewrites the file when its content would change (state, track or whole second).
     pub fn np_file_update(&mut self) {
-        if self.np_dir.is_empty() {
+        if self.np_dir.is_empty() || self.hidden {
             return;
         }
         let s = render(self.playing, self.paused, &self.np, self.pos);
@@ -116,13 +111,13 @@ mod tests {
             album: "Origins".into(),
             album_artist: "Imagine Dragons".into(),
             length: 260.7,
-            path: r"H:\Music\ID\01.flac".into(),
+            path: r"C:\Music\ID\01.flac".into(),
             ..Default::default()
         };
         let s = render(true, false, &np, 12.9);
         assert!(s.contains(r#""title":"Bad \"Liar\"""#));
         assert!(s.contains(r#""length":260,"elapsed":12"#));
-        assert!(s.contains(r#""path":"H:\\Music\\ID""#));
+        assert!(s.contains(r#""path":"C:\\Music\\ID""#));
         assert!(s.contains(r#""playing":1,"paused":0"#));
         assert!(render(false, false, &np, 5.0).contains(r#""playing":0"#));
     }

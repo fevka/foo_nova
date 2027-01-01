@@ -28,7 +28,7 @@ impl App {
             (false, "/api/player") => Resp::json(format!("{{\"player\":{}}}", self.player_json(r.q("columns")))),
             (false, "/api/query") => self.query(r),
             (false, "/api/playlists") => Resp::json(format!("{{\"playlists\":{}}}", self.playlists_json())),
-            (false, "/api/playqueue") => Resp::json(self.playqueue_json(r.q("columns"))),
+            (false, "/api/playqueue") => Resp::json(format!("{{{}}}", self.playqueue_json(r.q("columns")))),
             (true, "/api/player") => {
                 self.set_player(&r.body);
                 ok()
@@ -213,7 +213,7 @@ impl App {
         format!("[{}]", v.join(","))
     }
 
-    /// The playback queue in Beefweb's shape; a track queued without a playlist position has indexes -1.
+    /// The playback queue as the `"playQueue":[...]` member of Beefweb's answers; a track queued without a playlist position has indexes -1.
     fn playqueue_json(&mut self, cols: Option<&str>) -> String {
         let queue = self.pls.as_ref().map(|p| p.queue_contents()).unwrap_or_default();
         let cols = columns(cols);
@@ -232,7 +232,7 @@ impl App {
             let id = if pl < 0 { String::new() } else { format!("p{pl}") };
             items.push(format!("{{\"playlistId\":\"{id}\",\"playlistIndex\":{pl},\"itemIndex\":{item},\"columns\":[{}]}}", c.join(",")));
         }
-        format!("{{\"playQueue\":[{}]}}", items.join(","))
+        format!("\"playQueue\":[{}]", items.join(","))
     }
 
     fn items_json(&mut self, pl: usize, range: &str, cols: Option<&str>) -> Option<String> {
@@ -287,7 +287,7 @@ impl App {
             }
         }
         if on("playQueue") {
-            parts.push("\"playQueue\":[]".into());
+            parts.push(self.playqueue_json(r.q("qcolumns")));
         }
         Resp::json(format!("{{{}}}", parts.join(",")))
     }
@@ -300,11 +300,11 @@ impl App {
         if let Some(v) = jnum(body, "relativeVolume") {
             pb.set_volume((pb.volume() + v as f32).clamp(-100.0, 0.0));
         }
-        match jbool(body, "isMuted") {
-            Some(true) => pb.set_volume(-100.0),
-            Some(false) if pb.volume() <= -99.0 => pb.set_volume(0.0),
-            _ => {}
+        self.vol_db = pb.volume();
+        if jbool(body, "isMuted").is_some_and(|m| m != (self.vol_db <= -99.0)) {
+            self.toggle_mute(); // gives back the level from before, never full volume
         }
+        let Some(pb) = &self.pb else { return };
         if pb.is_playing() && pb.can_seek() {
             if let Some(t) = jnum(body, "position") {
                 pb.seek(t.max(0.0));
@@ -382,17 +382,20 @@ impl App {
         }
         let now = unsafe { crate::win::GetTickCount64() };
         let who = user.to_lowercase();
-        if let Some(&t) = self.req_last.get(&who) {
-            let cooldown = self.req_cooldown_s * 1000;
-            if !who.is_empty() && now - t < cooldown {
-                return crate::lang::tr("@{user} wait a bit: you can request again in {n} s.").replace("{user}", user).replace("{n}", &((cooldown - (now - t)) / 1000 + 1).to_string());
-            }
+        if let Some(secs) = request_wait(&self.req_until, self.req_searched, &who, now) {
+            let name = if user.is_empty() { "chat" } else { user };
+            return crate::lang::tr("@{user} wait a bit: you can request again in {n} s.").replace("{user}", name).replace("{n}", &secs.to_string());
         }
         let Some(queued) = self.pls.as_ref().map(|p| p.queue_count()) else { return crate::lang::tr("The player is not ready.").into() };
         let moderate = self.stream.moderate;
         if queued >= REQUEST_QUEUE_MAX || (moderate && self.stream.pending.len() >= stream::PENDING_MAX) {
             return crate::lang::tr("The request queue is full, try again in a bit.").into();
         }
+        // the wait starts before the search: a request that finds nothing costs as much as one that does
+        let cooldown = self.req_cooldown_s * 1000;
+        self.req_searched = now;
+        self.req_until.retain(|_, t| *t > now);
+        self.req_until.insert(who.clone(), now + cooldown.min(RETRY_MS));
         // the first match that is not a banned track
         let found = self.find_tracks(q, 8);
         if found.is_empty() {
@@ -407,7 +410,7 @@ impl App {
             return crate::lang::tr("That track is too long (limit: {n} min).").replace("{n}", &max_min.to_string());
         }
         let path = fb::track_path(&handle);
-        self.req_last.insert(who, now);
+        self.req_until.insert(who, now + cooldown);
         let mut f = text.split('\t');
         let (artist, title) = (f.next().unwrap_or(""), f.next().unwrap_or(""));
         let name = if artist.is_empty() { title.to_string() } else { format!("{artist} - {title}") };
@@ -426,6 +429,19 @@ impl App {
     }
 }
 
+/// Wait after a request that was not accepted, so a typo does not cost the whole cooldown.
+const RETRY_MS: u64 = 10_000;
+/// All of chat together gets one search per second: it walks every playlist on the UI thread.
+const SEARCH_GAP_MS: u64 = 1000;
+
+/// Seconds until `who` may request again; None: now. `until`: end of each user's own wait, `searched`: the
+/// last search by anyone. A bot that sends no user name ("") only shares the search gap.
+fn request_wait(until: &std::collections::HashMap<String, u64>, searched: u64, who: &str, now: u64) -> Option<u64> {
+    let own = until.get(who).filter(|_| !who.is_empty()).copied().unwrap_or(0);
+    let ms = own.max(searched + SEARCH_GAP_MS).saturating_sub(now);
+    (ms > 0).then(|| ms.div_ceil(1000))
+}
+
 /// Stable small id for a path (cover cache-busting in pages).
 fn hash(s: &str) -> u64 {
     s.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3)) % 1_000_000_007
@@ -439,7 +455,7 @@ fn columns(cols: Option<&str>) -> Vec<&str> {
 
 #[cfg(test)]
 mod tests {
-    use super::columns;
+    use super::{columns, request_wait};
     #[test]
     fn column_limits() {
         assert_eq!(columns(Some("%artist%,%title%")), ["%artist%", "%title%"]);
@@ -447,5 +463,15 @@ mod tests {
         let long = "x".repeat(257);
         assert_eq!(columns(Some(&format!("a,{long},b"))), ["a", "", "b"]);
         assert_eq!(columns(Some(&"c,".repeat(40))).len(), 16);
+    }
+    #[test]
+    fn song_request_waits() {
+        let until = [("ann".to_string(), 130_000), (String::new(), 130_000)].into();
+        assert_eq!(request_wait(&until, 10_000, "ann", 100_000), Some(30));
+        assert_eq!(request_wait(&until, 10_000, "ann", 130_000), None);
+        assert_eq!(request_wait(&until, 10_000, "bob", 100_000), None);
+        assert_eq!(request_wait(&until, 99_500, "bob", 100_000), Some(1)); // someone else searched just now
+        assert_eq!(request_wait(&until, 10_000, "", 100_000), None); // unnamed requests share only the gap
+        assert_eq!(request_wait(&until, 99_500, "", 100_000), Some(1));
     }
 }

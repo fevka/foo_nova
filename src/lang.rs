@@ -50,11 +50,6 @@ pub fn tr(en: &str) -> &str {
     CUR.read().ok().and_then(|m| m.as_ref().and_then(|m| m.get(en).copied())).unwrap_or(en)
 }
 
-/// Active language code after resolving "auto" (en, tr or a .lang file name).
-pub fn active() -> String {
-    CODE.read().map(|c| c.clone()).unwrap_or_default()
-}
-
 pub fn dir() -> Option<PathBuf> {
     crate::fb::profile_path().map(|p| PathBuf::from(p).join("nova").join("lang"))
 }

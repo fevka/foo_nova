@@ -168,7 +168,7 @@ Bu tablo 2026-12-17'de, v0.1.6 koduna (ve `feat-services` dalına) göre yeniden
 | Güncelleme denetimi | var | Varsayılan kapalı. Günde en çok bir kez, açılışta, arka planda GitHub `releases/latest`. Yeni sürüm varsa ☰ > Nova menüsünde ve Servisler sayfasında bir satır; hiçbir şey indirilmez (`update.rs`). |
 | Yayıncı: OBS overlay | var | `/overlay`, 5 stil (kart, bant, minimal, vinil, cam), ayarlardan canlı değişir, SSE |
 | Yayıncı: nowplaying.txt + cover.jpg | var | `profile\nova\stream` |
-| Yayıncı: `nowplaying.json` (F:\NowPlaying biçimi) | var | Anahtarı var; arka plan iş parçacığında, atomik yazım (`npfile.rs`) |
+| Yayıncı: `nowplaying.json` (Now Playing Simple biçimi) | var | Anahtarı var; arka plan iş parçacığında, atomik yazım (`npfile.rs`) |
 | Yayıncı: !song / !sr | var | Bekleme süresi ayarlanır (30 sn - 5 dk), kuyruk sınırı 20 |
 | Yayın güvenli mod | var | NOSTREAM etiketli parçaları atlar |
 | Telefon kumandası | var | `/remote`, PWA manifest, LAN anahtarı |
@@ -210,7 +210,7 @@ Beefweb'de olup Nova'da olmayan uçlar (hazır telefon uygulamaları bunları ku
 - `/api/playqueue/remove`, `/api/playqueue/clear`
 - `/api/outputs`, `/api/browser/*`, `/api/clientconfig/*`
 
-F:\NowPlaying overlay'i, Now Playing Simple eklentisinin yazdığı `nowplaying.json` dosyasını saniyede bir okur. Biçim:
+Dosya okuyan overlay'ler, Now Playing Simple eklentisinin yazdığı `nowplaying.json` dosyasını saniyede bir okur. Biçim:
 
 ```
 { "nowplaying": { playing, paused, albumartist, album, artist, title, tracknumber, length, elapsed, path },
@@ -375,7 +375,7 @@ Performans notunda "boşta" Nova'nın hiçbir şey çalmadığı ve kullanıcı 
 
 Kapsam: Beefweb'in eksik uçları, kalıcı liste kimliği, sessiz düzeltmesi ve `nowplaying.json`.
 
-- **Değer:** Popüler Stream Deck ve telefon istemcileri Nova ile sorunsuz çalışır. Kullanıcının mevcut F:\NowPlaying overlay'i değişmeden çalışır.
+- **Değer:** Popüler Stream Deck ve telefon istemcileri Nova ile sorunsuz çalışır. Dosya okuyan mevcut overlay'ler değişmeden çalışır.
 - **Maliyet:** M.
 - **Dosyalar:** `api.rs`, `web.rs` (dosya yazıcı), `fb.rs`, `ui.rs` (menü), `app.rs` (ayar).
 - **İşler:**
@@ -389,7 +389,7 @@ Kapsam: Beefweb'in eksik uçları, kalıcı liste kimliği, sessiz düzeltmesi v
      playlist.h:549-550; yuvalar hesaplandı, doğrulanmadı. Kimlik yine `p…` biçiminde kalabilir ama GUID'den türetilmeli. Eski `p{indeks}` biçimi geriye uyum için kabul edilmeye devam etmeli.
   3. Eksik uçlar: playlists add/remove/rename/move, items add/remove/move/sort/clear. Bunlar G2'nin `fb.rs` yöntemlerini kullanır.
   4. `nowplaying.json` yazıcı:
-     - Ayardan bir klasör seçilir (örneğin `F:\NowPlaying`). Biçim Bölüm 2'deki gibidir.
+     - Ayardan bir klasör seçilir (örneğin `C:\NowPlaying`). Biçim Bölüm 2'deki gibidir.
      - `path` olarak Nova'nın stream klasörü verilir ve oraya `folder.jpg` da yazılır. Böylece gömülü kapak da overlay'de görünür.
      - `elapsed` alanı saniyede bir değişmeli. Yazım yalnızca çalarken ve özellik açıkken, 1 Hz ile `nova-files` iş parçacığında yapılır. Zamanlayıcının saniye sınırını geçtiğinde zaten bir `PUB` sürümü üretmesi yeterli.
      - Yazım geçici dosyaya yazıp yeniden adlandırarak yapılmalı. Aksi halde OBS yarım bir JSON okuyabilir.
@@ -581,7 +581,7 @@ Yeni pencereler (ayarlar, hub) bu deseni bozmamalı. Kendi `RefCell`'leri olmama
 | **0: Güvenlik ve çökme** | R1, R2, R5, R8; R3'teki "eklenti erişimi" anahtarı ve `/nova/request` Origin reddi; R6 kuralı `fb.rs`'ye | S (1 gün) | Satırlar silinirken hızlı tıklama ve ↑/↓ ile çökme yok. 4 GB'lık sahte bir `.m4a` foobar'ı kapatmıyor. |
 | **1: foobar'ın gücünü aç** | G1 (bağlam menüsü), G2 (liste sil/adlandır/taşı/geri al/çöp kutusu), G10'un kısayol kısmı, `ui_control::show_preferences` | M+M+S | Sağ tık → Özellikler açılıyor. Liste silinip Ctrl+Z ya da "Geri al" ile geri geliyor. |
 | **2: Hız ve kuyruk** | G7 (artımlı liste), R7 (web işleri), G6 (kuyruk arayüzü ve API) | M+M | 50 bin satırlık listede tıklama < 5 ms (ölçülecek). Boşta CPU %0. `/api/playqueue` gerçek içerik döndürüyor. |
-| **3: Yayıncı** | G8 (sessiz düzeltmesi, kalıcı kimlik, eksik Beefweb uçları, nowplaying.json), sonraki adaylardan 13 ("sonra dur") | M | İki Stream Deck eklentisinin bütün tuşları çalışıyor. F:\NowPlaying overlay'i ayar değişikliği olmadan Nova'dan besleniyor. Sesi açmak önceki seviyeye dönüyor. |
+| **3: Yayıncı** | G8 (sessiz düzeltmesi, kalıcı kimlik, eksik Beefweb uçları, nowplaying.json), sonraki adaylardan 13 ("sonra dur") | M | İki Stream Deck eklentisinin bütün tuşları çalışıyor. Dosya okuyan overlay ayar değişikliği olmadan Nova'dan besleniyor. Sesi açmak önceki seviyeye dönüyor. |
 | **4: Ayarlar ve Hub** | G4 (Nova Ayarları), G5 (Hub modu), G10'un cihaz menüsü | M-L + M | Bütün nova.cfg anahtarları pencereden değiştirilebiliyor. Hub kapalıyken CPU %0. Tam ekran oyunda hub görünmüyor. |
 | **5: Skin v2** | G9 (paket biçimi, düzen önayarları, kokpit düzeni, düğme stilleri, galeri), sonraki adaylardan 11 (çekirdek kapak API'si) | L | En az 2 yeni resimli tema. Tema değişince bellek artışı tema sınırının altında. 4K'da keskin görüntü. |
 | **6: Kütüphane ve diğerleri** | Sonraki adaylardan 12, 14, 15, 16 | M-L | |

@@ -25,6 +25,8 @@ pub const TIMER_ID: usize = 1;
 pub const TIMER_TIP: usize = 2;
 /// One-shot: the Media Library changed; rebuild the album grid once the burst of notifications is over.
 pub const TIMER_LIB: usize = 3;
+/// The search text changed: filter once typing pauses, a pass formats every row of the playlist.
+pub const TIMER_SEARCH: usize = 4;
 /// Posted by the search box: wParam 1 = Enter (play the first match), 0 = Esc (clear and leave).
 pub const WM_SEARCH_KEY: u32 = 0x8000 + 10;
 pub const LYRIC_H: f32 = 30.0;
@@ -371,6 +373,7 @@ struct CoverSlot {
     bmp: Option<Com>,
     pending: bool,
     used: u64,
+    bytes: usize,
     accent: Option<[f32; 3]>,
     /// Decodes that could not become a bitmap (no render target yet); retried from the next paint.
     retry: u8,
@@ -440,9 +443,13 @@ pub struct App {
     pub mode: Mode,
     restore: Option<(RECT, bool)>, // full-mode window rect + maximized, while in Mini/Tv
     pub tf_cache: HashMap<String, Script>,
-    pub req_last: HashMap<String, u64>,
+    /// End of each requester's wait, and the time of the last request search (GetTickCount64).
+    pub req_until: HashMap<String, u64>,
+    pub req_searched: u64,
     pub requests_on: bool,
     pub safe_mode: bool,
+    /// Stream-safe mode is skipping the playing track: nothing about it leaves the player.
+    pub hidden: bool,
     pub web_lan: bool,
     pub web_key: String,
     pub web_port: u16,
@@ -527,7 +534,7 @@ impl App {
             bars: vec![0.0; SPEC_BARS],
             show_spectrum: true,
             timer: 0,
-            pre_mute: 0.0,
+            pre_mute: -20.0, // until a real level is known: never full volume
             nova_pl: None,
             edit_font_scale: 0.0,
             typed: String::new(),
@@ -554,9 +561,11 @@ impl App {
             mode: Mode::Full,
             restore: None,
             tf_cache: HashMap::new(),
-            req_last: HashMap::new(),
+            req_until: HashMap::new(),
+            req_searched: 0,
             requests_on: false,
             safe_mode: false,
+            hidden: false,
             web_lan: false,
             web_key: String::new(),
             web_port: 8880,
@@ -613,6 +622,9 @@ impl App {
 
     /// Pushes the current state to web clients and the stream files.
     pub fn publish_web(&mut self) {
+        if self.hidden {
+            return;
+        }
         let playing = self.pb.as_ref().is_some_and(|p| p.is_playing());
         let mut line = PfcStr::new();
         if playing {
@@ -778,6 +790,9 @@ impl App {
         }
         if flags & VOLUME != 0 {
             self.vol_db = self.pb.as_ref().map_or(0.0, |p| p.volume());
+            if self.drag != Drag::Volume {
+                self.pre_mute = unmute_level(self.vol_db, self.pre_mute); // a drag to zero must not leave its last faint step
+            }
             self.invalidate(self.bottom());
         }
         if flags & (PLAYLIST | ORDER) != 0 {
@@ -813,12 +828,16 @@ impl App {
                 unsafe { SetTimer(self.hwnd, TIMER_LIB, 500, std::ptr::null()) };
             }
         }
-        if flags & NEW_TRACK != 0 && self.safe_mode && self.no_stream_tag() {
-            if let Some(pb) = &self.pb {
+        if flags & (NEW_TRACK | STOP) != 0 {
+            self.hidden = flags & NEW_TRACK != 0 && self.safe_mode && self.no_stream_tag();
+            if let (true, Some(pb)) = (self.hidden, &self.pb) {
                 pb.start(fb::CMD_NEXT); // streamer safe mode: tracks tagged NOSTREAM are skipped
             }
         }
         self.stream_events(flags);
+        if self.hidden {
+            return; // the next track's event brings everything below up to date
+        }
         if flags & (NEW_TRACK | STOP | PAUSE | SEEK | VOLUME | EDITED | DYN | PLAYLIST) != 0 {
             self.publish_web();
         }
@@ -911,6 +930,7 @@ impl App {
 
     fn refresh_all(&mut self) {
         self.vol_db = self.pb.as_ref().map_or(0.0, |p| p.volume());
+        self.pre_mute = unmute_level(self.vol_db, self.pre_mute);
         self.order_name = self.pls.as_ref().map(|p| p.order_name(p.order())).unwrap_or_default();
         self.refresh_now_playing();
         self.refresh_state();
@@ -1121,7 +1141,7 @@ impl App {
             }
             return;
         }
-        self.covers.insert(k, CoverSlot { bmp: None, pending: true, used: self.tick, accent: None, retry: 0 });
+        self.covers.insert(k, CoverSlot { bmp: None, pending: true, used: self.tick, bytes: 0, accent: None, retry: 0 });
         let _ = self.jobs.send(img::Job { key: key.to_string(), path: path.to_string(), size, accent });
     }
     fn set_cover_accent(&mut self, a: [f32; 3]) {
@@ -1164,8 +1184,10 @@ impl App {
                 }
             }
             let lost = d.img.is_some() && bmp.is_none();
+            let bytes = d.img.as_ref().filter(|_| !lost).map_or(0, |i| i.px.len());
             if let Some(s) = self.covers.get_mut(&(d.key, d.size)) {
                 s.bmp = bmp;
+                s.bytes = bytes;
                 s.pending = false;
                 s.accent = accent.or(s.accent);
                 s.retry = if lost { s.retry + 1 } else { 0 };
@@ -1186,13 +1208,14 @@ impl App {
         self.invalidate_all();
     }
     fn evict_covers(&mut self) {
+        // well above what one screen shows at 4K (under 60 MB), or covers in view would be decoded over and over
+        const MAX_BYTES: usize = 128 << 20;
         const MAX: usize = 400;
-        if self.covers.len() <= MAX {
+        if self.covers.len() <= MAX && self.covers.values().map(|s| s.bytes).sum::<usize>() <= MAX_BYTES {
             return;
         }
-        let mut v: Vec<_> = self.covers.iter().filter(|(_, s)| !s.pending).map(|(k, s)| (s.used, k.clone())).collect();
-        v.sort_by_key(|(u, _)| *u);
-        for (_, k) in v.into_iter().take(self.covers.len() - MAX) {
+        let v = self.covers.iter().filter(|(_, s)| !s.pending).map(|(k, s)| (s.used, s.bytes, k.clone())).collect();
+        for k in lru_excess(v, MAX, MAX_BYTES) {
             self.covers.remove(&k);
         }
     }
@@ -2445,6 +2468,9 @@ impl App {
             self.invalidate(self.main());
             return;
         }
+        if self.drag == Drag::Volume {
+            self.pre_mute = unmute_level(self.vol_db, self.pre_mute);
+        }
         if self.drag == Drag::Seek {
             if let (Some(pb), Some(t)) = (&self.pb, self.seek_preview) {
                 pb.seek(t);
@@ -3160,6 +3186,28 @@ unsafe extern "system" fn search_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
     CallWindowProcW(SEARCH_PROC.load(std::sync::atomic::Ordering::Acquire), h, msg, wp, lp)
 }
 
+/// The level unmuting goes back to: the newest volume `db` if it can be heard, else the one known before.
+fn unmute_level(db: f32, before: f32) -> f32 {
+    if db > -50.0 { db } else { before }
+}
+
+/// Least recently used covers to drop so that at most `max_n` covers and `max_bytes` stay; `v`: (used, bytes, key).
+fn lru_excess<K>(mut v: Vec<(u64, usize, K)>, max_n: usize, max_bytes: usize) -> Vec<K> {
+    v.sort_by_key(|c| c.0);
+    let (mut n, mut bytes) = (v.len(), v.iter().map(|c| c.1).sum::<usize>());
+    v.into_iter()
+        .take_while(|c| {
+            let over = n > max_n || bytes > max_bytes;
+            if over {
+                n -= 1;
+                bytes -= c.1;
+            }
+            over
+        })
+        .map(|c| c.2)
+        .collect()
+}
+
 /// `hay` starts with `needle` (already lower case), ignoring case; no allocation.
 pub fn starts_with_ci(hay: &str, needle: &str) -> bool {
     let mut h = hay.chars().flat_map(char::to_lowercase);
@@ -3280,6 +3328,21 @@ pub fn parse_lrc(text: &str) -> (bool, Vec<(f64, String)>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unmuting_never_jumps_to_full_volume() {
+        let mut level = -20.0; // nothing known yet
+        for (db, want) in [(-100.0, -20.0), (-31.5, -31.5), (-80.0, -31.5), (-100.0, -31.5), (0.0, 0.0)] {
+            level = unmute_level(db, level);
+            assert_eq!(level, want);
+        }
+    }
+    #[test]
+    fn cover_cache_limits() {
+        let v = || vec![(3, 50, "c"), (1, 50, "a"), (2, 10, "b")];
+        assert_eq!(lru_excess(v(), 10, 200), Vec::<&str>::new());
+        assert_eq!(lru_excess(v(), 10, 60), ["a"]); // the oldest goes first, and no more than needed
+        assert_eq!(lru_excess(v(), 1, 200), ["a", "b"]);
+    }
 
     #[test]
     fn lrc_parse() {

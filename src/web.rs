@@ -153,19 +153,28 @@ fn spawn(name: &str, f: impl FnOnce() + Send + 'static) -> bool {
     std::thread::Builder::new().name(name.into()).stack_size(128 * 1024).spawn(f).is_ok()
 }
 
+/// Binds `port` unless something already answers there. Windows lets one program listen on 127.0.0.1 and
+/// another on 0.0.0.0 with the same port, so a successful bind alone does not mean the port was free.
+fn bind_free(ip: IpAddr, port: u16) -> Option<TcpListener> {
+    if TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_millis(100)).is_ok() {
+        return None;
+    }
+    TcpListener::bind((ip, port)).ok()
+}
+
 fn listen(gen: u32) {
     let ip: IpAddr = if LAN.load(Ordering::Acquire) { [0, 0, 0, 0].into() } else { [127, 0, 0, 1].into() };
     let want = WANT_PORT.load(Ordering::Acquire);
     // the previous listener may still hold the port for a moment after a restart
     let mut l = None;
     for attempt in 0..30 {
-        if let Ok(x) = TcpListener::bind((ip, want)) {
+        if let Some(x) = bind_free(ip, want) {
             l = Some(x);
             break;
         }
         if attempt < 20 {
             std::thread::sleep(Duration::from_millis(50));
-        } else if let Some(Ok(x)) = want.checked_add(attempt - 19).map(|p| TcpListener::bind((ip, p))) {
+        } else if let Some(x) = want.checked_add(attempt - 19).and_then(|p| bind_free(ip, p)) {
             l = Some(x); // another program owns the port: take the next free one
             break;
         }
@@ -348,7 +357,7 @@ fn serve(mut s: TcpStream) {
             Some(b) => Resp { status: 200, ctype: mime(&b), body: b.to_vec(), art: None },
             None => Resp::code(404),
         },
-        ("GET", "/api/query/updates") => return sse(s, h),
+        ("GET", "/api/query/updates") => return sse(s, h, &set_cookie),
         (_, p) if p.starts_with("/api/") || p.starts_with("/nova/") => match ask(&h) {
             Some(Resp { art: Some(path), .. }) => match read_art(&path) {
                 Some(b) => Resp { status: 200, ctype: mime(&b), body: b, art: None },
@@ -403,11 +412,12 @@ fn write_raw(s: &mut TcpStream, text: &str) {
 }
 
 /// Server-sent events: the full /api/query answer after every state change, a comment every 20 s otherwise.
-fn sse(mut s: TcpStream, mut h: Http) {
+fn sse(mut s: TcpStream, mut h: Http, extra: &str) {
     h.method = "GET".into();
     h.path = "/api/query".into();
     let run = RUN.load(Ordering::Acquire);
-    if s.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: keep-alive\r\n\r\n").is_err() {
+    let head = format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: keep-alive\r\n{extra}\r\n");
+    if s.write_all(head.as_bytes()).is_err() {
         return;
     }
     let mut seen = u64::MAX;
@@ -421,10 +431,15 @@ fn sse(mut s: TcpStream, mut h: Http) {
             return;
         }
         let msg = if v != seen {
-            seen = v;
             match ask(&h) {
-                Some(r) => format!("data: {}\n\n", String::from_utf8_lossy(&r.body)),
-                None => continue,
+                Some(r) => {
+                    seen = v;
+                    format!("data: {}\n\n", String::from_utf8_lossy(&r.body))
+                }
+                None => {
+                    std::thread::sleep(Duration::from_millis(250)); // the player is busy: ask again
+                    continue;
+                }
             }
         } else {
             ": ping\n\n".to_string()
@@ -596,6 +611,12 @@ mod tests {
         assert_eq!(jstr(b, "plref").as_deref(), Some("p2"));
         assert_eq!(jstr(b, "itemIndex").as_deref(), Some("7"));
         assert_eq!(js("a\"b\\\n"), r#""a\"b\\\n""#);
+    }
+    #[test]
+    fn a_port_in_use_is_not_shared() {
+        let other = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = other.local_addr().unwrap().port();
+        assert!(bind_free([0, 0, 0, 0].into(), port).is_none()); // a plain bind would succeed
     }
     #[test]
     fn sniff() {

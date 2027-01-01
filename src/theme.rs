@@ -172,12 +172,18 @@ pub fn all() -> Vec<(String, Theme)> {
     v
 }
 
-/// Background picture of a user theme (`image = file` in its .ini, relative to the themes folder).
+/// The `image = file` line of a theme. Plain file names only: themes come from other people, and opening a
+/// network path (`\\host\x.jpg`) would send the Windows login of the user to that host.
+fn image_name(ini: &str) -> Option<&str> {
+    let v = ini.lines().map(|l| l.split(';').next().unwrap_or("").trim()).filter_map(|l| l.split_once('=')).find(|(k, _)| k.trim() == "image")?.1.trim();
+    (!v.is_empty() && !v.contains(['\\', '/', ':'])).then_some(v)
+}
+
+/// Background picture of a user theme: a file in the themes folder.
 pub fn image_of(name: &str) -> Option<PathBuf> {
     let dir = user_dir()?;
     let text = crate::app::decode_text(&std::fs::read(dir.join(format!("{name}.ini"))).ok()?);
-    let v = text.lines().map(|l| l.split(';').next().unwrap_or("").trim()).filter_map(|l| l.split_once('=')).find(|(k, _)| k.trim() == "image")?.1.trim().to_string();
-    let p = dir.join(v);
+    let p = dir.join(image_name(&text)?);
     p.is_file().then_some(p)
 }
 
@@ -244,6 +250,13 @@ mod tests {
     use super::*;
     fn c0() -> Theme {
         builtins().into_iter().find(|(n, _)| *n == "Hologram").unwrap().1
+    }
+    #[test]
+    fn theme_picture_is_a_plain_file_name() {
+        assert_eq!(image_name("base = Cyber\nimage = Neon City.jpg ; picture"), Some("Neon City.jpg"));
+        for bad in ["\\\\host\\x.jpg", "//host/x.jpg", "C:\\x.jpg", "..\\x.jpg", "sub/x.jpg", ""] {
+            assert_eq!(image_name(&format!("image = {bad}")), None, "{bad}");
+        }
     }
     #[test]
     fn theme_file_parse() {

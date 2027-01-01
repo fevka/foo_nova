@@ -58,10 +58,6 @@ pub const SW_RESTORE: i32 = 9;
 pub const CS_HREDRAW: u32 = 0x0002;
 pub const CS_VREDRAW: u32 = 0x0001;
 pub const IDC_ARROW: usize = 32512;
-pub const DT_CENTER: u32 = 0x0001;
-pub const DT_VCENTER: u32 = 0x0004;
-pub const DT_SINGLELINE: u32 = 0x0020;
-pub const TRANSPARENT: i32 = 1;
 
 #[link(name = "user32")]
 extern "system" {
@@ -80,8 +76,6 @@ extern "system" {
     pub fn BeginPaint(h: HWND, ps: *mut PAINTSTRUCT) -> HDC;
     pub fn EndPaint(h: HWND, ps: *const PAINTSTRUCT) -> BOOL;
     pub fn GetClientRect(h: HWND, r: *mut RECT) -> BOOL;
-    pub fn FillRect(dc: HDC, r: *const RECT, brush: HGDIOBJ) -> i32;
-    pub fn DrawTextW(dc: HDC, text: *const u16, len: i32, r: *mut RECT, fmt: u32) -> i32;
     pub fn LoadCursorW(inst: *mut c_void, name: *const u16) -> *mut c_void;
 }
 
@@ -92,9 +86,7 @@ extern "system" {
         h: i32, w: i32, esc: i32, orient: i32, weight: i32, italic: u32, underline: u32, strike: u32,
         charset: u32, out_prec: u32, clip_prec: u32, quality: u32, pitch: u32, face: *const u16,
     ) -> HGDIOBJ;
-    pub fn SelectObject(dc: HDC, obj: HGDIOBJ) -> HGDIOBJ;
     pub fn SetTextColor(dc: HDC, color: u32) -> u32;
-    pub fn SetBkMode(dc: HDC, mode: i32) -> i32;
 }
 
 #[link(name = "user32")]
@@ -136,7 +128,6 @@ extern "system" {
     pub fn GetClassNameW(h: HWND, s: *mut u16, n: i32) -> i32;
     pub fn SetWinEventHook(min: u32, max: u32, m: *mut c_void, f: WinEventProc, pid: u32, tid: u32, flags: u32) -> *mut c_void;
     pub fn UnhookWinEvent(h: *mut c_void) -> BOOL;
-    pub fn UpdateWindow(h: HWND) -> BOOL;
     pub fn ValidateRect(h: HWND, r: *const RECT) -> BOOL;
     pub fn SetThreadDpiAwarenessContext(ctx: isize) -> isize;
     pub fn GetThreadDpiAwarenessContext() -> isize;
@@ -354,7 +345,6 @@ pub const SWP_NOSIZE: u32 = 0x0001;
 pub const SWP_NOMOVE: u32 = 0x0002;
 pub const GWL_STYLE: i32 = -16;
 pub const WS_POPUP: u32 = 0x8000_0000;
-pub const WS_THICKFRAME: u32 = 0x0004_0000;
 pub const HWND_TOPMOST: HWND = -1isize as HWND;
 pub const HWND_NOTOPMOST: HWND = -2isize as HWND;
 pub const HWND_BOTTOM: HWND = 1isize as HWND;
@@ -408,7 +398,6 @@ pub struct MINMAXINFO {
 }
 
 pub const WM_SIZE: u32 = 0x0005;
-pub const WM_SETFOCUS: u32 = 0x0007;
 pub const WM_GETMINMAXINFO: u32 = 0x0024;
 pub const WM_KEYDOWN: u32 = 0x0100;
 pub const WM_CHAR: u32 = 0x0102;

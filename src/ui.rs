@@ -81,10 +81,10 @@ pub fn event(e: Event) {
     let bit = match e {
         Event::NewTrack => NEW_TRACK,
         Event::Stop => STOP,
-        Event::Pause(_) => PAUSE,
-        Event::Seek(_) => SEEK,
+        Event::Pause => PAUSE,
+        Event::Seek => SEEK,
         Event::Edited => EDITED,
-        Event::Volume(_) => VOLUME,
+        Event::Volume => VOLUME,
         Event::DynamicInfo => DYN,
         Event::PlaylistChanged => PLAYLIST,
         Event::Selection => SELECTION,
@@ -95,7 +95,6 @@ pub fn event(e: Event) {
         Event::Order => ORDER,
         Event::LibraryChanged => LIBRARY,
         Event::QueueChanged => QUEUE,
-        Event::Time(_) => return, // our timer is finer
     };
     if PENDING.fetch_or(bit, Ordering::AcqRel) == 0 {
         unsafe { post(hwnd(), WM_EVENTS) };
@@ -178,6 +177,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         crate::app::WM_SEARCH_KEY => {
             if wp == 1 {
+                SendMessageW(h, WM_SEARCH, 0, 0); // Enter right after typing: the filter must be current
                 with_app(|a| a.play_first_match());
             } else if wp >= 2 {
                 with_app(|a| a.focus_tab(wp == 3)); // Tab / Shift+Tab out of the search box
@@ -291,6 +291,8 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             if (RETRY_ID..RETRY_ID + RETRY.len()).contains(&wp) {
                 KillTimer(h, wp);
                 post(h, RETRY[wp - RETRY_ID]);
+            } else if wp == crate::app::TIMER_SEARCH {
+                post(h, WM_SEARCH);
             } else {
                 with_app(|a| a.on_timer_id(wp));
             }
@@ -445,7 +447,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_COMMAND => {
             match (wp >> 16) as u32 & 0xFFFF {
-                EN_CHANGE => post(h, WM_SEARCH),
+                EN_CHANGE => {
+                    SetTimer(h, crate::app::TIMER_SEARCH, 150, std::ptr::null());
+                }
                 crate::taskbar::THBN_CLICKED => {
                     with_app(|a| a.thumb_click(wp as u32 & 0xFFFF));
                 }
@@ -460,6 +464,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             0
         }
         WM_SEARCH => {
+            KillTimer(h, crate::app::TIMER_SEARCH);
             let edit = with_app(|a| a.edit).unwrap_or(std::ptr::null_mut());
             let mut buf = [0u16; 256];
             let n = GetWindowTextW(edit, buf.as_mut_ptr(), buf.len() as i32).max(0) as usize;

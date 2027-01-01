@@ -374,10 +374,6 @@ impl Gfx {
         let b = self.brush(c);
         unsafe { vcall!(self.rt(), 17, (*const Rect, *mut c_void) -> (), &r, b) };
     }
-    pub fn stroke(&self, r: Rect, c: Color, w: f32) {
-        let b = self.brush(c);
-        unsafe { vcall!(self.rt(), 16, (*const Rect, *mut c_void, f32, *mut c_void) -> (), &r, b, w, null_mut()) };
-    }
     pub fn round(&self, r: Rect, rad: f32, c: Color) {
         let b = self.brush(c);
         let rad = (rad * self.corners).min(r.w() / 2.0).min(r.h() / 2.0);

@@ -109,7 +109,7 @@ Nova needs no other component: playback, library, lyrics, visualizers and the wh
 
 | Plugin | Why not |
 |---|---|
-| **Beefweb** (foo_beefweb) | Uses the same port, 8880. Only one of the two web servers can start; Nova then shows *Not running* in Settings. Nova already serves the Beefweb-compatible API. |
+| **Beefweb** (foo_beefweb) | Uses the same port, 8880. If Beefweb already holds it, Nova takes the next free port and says so in **Settings > Stream Deck**; point your plugins to that port or remove Beefweb. Nova already serves the Beefweb-compatible API. |
 | **foo_nowplaying2**, other now-playing writers | Nova writes `nowplaying.txt` / `.json` itself; two writers fight over the same files. |
 | **ESLyric, OpenLyrics** | Nova reads lyrics from tags, `.lrc` and `profile\lyrics\*.txt` files and downloads missing ones itself. They do no harm but have no panel to show in. |
 | **Columns UI, Default UI layouts** | Only one user interface runs at a time. With Nova selected they are never loaded; uninstall them if you do not switch back. |

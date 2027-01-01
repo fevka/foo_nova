@@ -112,7 +112,7 @@ Nova başka bir bileşene ihtiyaç duymaz: çalma, kütüphane, şarkı sözü, 
 
 | Eklenti | Neden kurulmamalı |
 |---|---|
-| **Beefweb** (foo_beefweb) | Aynı portu (8880) kullanır. İki web sunucusundan yalnızca biri başlar; Nova ayarlarda *Çalışmıyor* gösterir. Nova Beefweb uyumlu API'yi zaten veriyor. |
+| **Beefweb** (foo_beefweb) | Aynı portu (8880) kullanır. Port Beefweb'deyse Nova bir sonraki boş portu alır ve bunu **Ayarlar > Stream Deck** sayfasında yazar; eklentilerini o porta yönlendir ya da Beefweb'i kaldır. Nova Beefweb uyumlu API'yi zaten veriyor. |
 | **foo_nowplaying2** ve benzeri | Nova `nowplaying.txt` / `.json` dosyalarını kendisi yazar; iki eklenti aynı dosyalara yazar. |
 | **ESLyric, OpenLyrics** | Nova sözleri etiketlerden, `.lrc` ve `profile\lyrics\*.txt` dosyalarından okur, eksikleri kendisi indirir. Zararları yok ama gösterecekleri bir panel de yok. |
 | **Columns UI, Default UI düzenleri** | Aynı anda tek arayüz çalışır. Nova seçiliyken hiç yüklenmezler; geri dönmeyeceksen kaldır. |
