@@ -389,12 +389,13 @@ pub struct App {
     pub view: View,
     pub lyrics: Lyrics,
     pub(crate) spec: Option<Spectrum>,
+    bank: crate::bank::Bank,
+    pub(crate) levels: [[f32; crate::bank::BANDS]; 2], // filter-bank band heights 0..1, left and right
     pub vis: crate::vis::Vis,
     pub lib_mode: u32, // 0 large grid, 1 small grid, 2 list
     pub web_on: bool,
     pub bars: Vec<f32>,
     pub show_spectrum: bool,
-    spec_ref: f32,
     timer: u32, // interval in ms, 0 = off
     pre_mute: f32,
     nova_pl: Option<usize>, // the "Nova" playlist play_album made
@@ -497,12 +498,13 @@ impl App {
             view: View::Playlist,
             lyrics: Lyrics::default(),
             spec: None,
+            bank: Default::default(),
+            levels: [[0.0; crate::bank::BANDS]; 2],
             vis: crate::vis::Vis::default(),
             lib_mode: 0,
             web_on: false,
             bars: vec![0.0; SPEC_BARS],
             show_spectrum: true,
-            spec_ref: -200.0,
             timer: 0,
             pre_mute: 0.0,
             nova_pl: None,
@@ -1545,11 +1547,15 @@ impl App {
         }
         self.update_lyric_line(false);
         self.wave_sample();
-        if self.show_spectrum && self.mode == Mode::Full {
+        let bars = self.show_spectrum && self.mode == Mode::Full;
+        let vis = self.view == View::Visual && self.mode == Mode::Full;
+        // the filter bank runs only while something shows its bands
+        let fed = (bars || (vis && self.vis.uses_bands())) && self.feed_bank();
+        if bars && fed {
             self.update_spectrum();
         }
-        if self.view == View::Visual && self.mode == Mode::Full {
-            self.update_visual();
+        if vis {
+            self.update_visual(fed);
         }
     }
     fn seek_moved(&self, old: f64) -> bool {
@@ -1559,28 +1565,25 @@ impl App {
         let w = (self.seek_rect().w() * self.g.scale()) as f64;
         ((old / self.np.length) * w).floor() != ((self.pos / self.np.length) * w).floor()
     }
-    fn update_spectrum(&mut self) {
+    /// Runs the audio played since the last tick through the filter bank; false when nothing new played.
+    fn feed_bank(&mut self) -> bool {
         if self.spec.is_none() {
             self.spec = Spectrum::new();
         }
-        let Some(sp) = self.spec.as_mut() else { return };
-        let Some((data, sr)) = sp.read(1024) else { return };
-        let n = data.len();
-        // log-spaced bands, ~40 Hz .. ~16 kHz (fft bin = i * srate / 1024)
+        let Some(sp) = self.spec.as_mut() else { return false };
+        let Some((d, ch, sr)) = sp.pcm_new() else { return false };
+        self.bank.feed(d, ch, sr);
+        self.levels = self.bank.levels();
+        true
+    }
+    fn update_spectrum(&mut self) {
+        const B: usize = crate::bank::BANDS;
         let mut changed = false;
-        let mut dbs = [0.0f32; SPEC_BARS];
-        for (b, out) in dbs.iter_mut().enumerate() {
-            let (i0, i1, tilt) = crate::vis::band_bins(b, SPEC_BARS, sr, n);
-            let m = data[i0..i1].iter().fold(0.0f64, |a, &v| a.max(v)) as f32;
-            *out = 20.0 * m.max(1e-9).log10() + tilt;
-        }
-        // auto gain: the loudest band sits near the top whatever the core's scale; the reference falls ~2 dB/s
-        let frame_max = dbs.iter().fold(f32::MIN, |a, &v| a.max(v));
-        self.spec_ref = frame_max.max(self.spec_ref - 0.07);
-        for (b, db) in dbs.into_iter().enumerate() {
-            let old = self.bars[b];
-            let nv = crate::vis::bar_step(old, crate::vis::bar_level(db, self.spec_ref));
-            if (nv - old).abs() > 0.002 {
+        for b in 0..SPEC_BARS {
+            // each bar takes the loudest of its bands, both channels
+            let (i0, i1) = (b * B / SPEC_BARS, ((b + 1) * B / SPEC_BARS).max(b * B / SPEC_BARS + 1));
+            let nv = (i0..i1).fold(0.0f32, |m, i| m.max(self.levels[0][i]).max(self.levels[1][i]));
+            if (nv - self.bars[b]).abs() > 0.002 {
                 changed = true;
             }
             self.bars[b] = nv;

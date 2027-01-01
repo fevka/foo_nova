@@ -1,4 +1,5 @@
-//! The Visualizer view: stereo spectrum, spectrogram, peak/RMS meters and oscilloscope.
+//! The Visualizer view: stereo spectrum, spectrogram, peak/RMS meters, oscilloscope, Nova, ridges and tunnel.
+//! Band modes read the filter bank (bank.rs) through `App::levels`.
 //! Data comes from foobar2000's visualisation stream on the 33 ms play timer; nothing runs when paused,
 //! stopped, minimised or when another view is shown.
 
@@ -7,43 +8,19 @@ use crate::fb::Spectrum;
 use crate::gfx::{Align, Color, Rect};
 use crate::lang::tr;
 
-pub const BANDS: usize = 64;
+pub const BANDS: usize = crate::bank::BANDS;
 const GRAM_W: usize = 240;
 const SCOPE_N: usize = 384;
-pub const MODES: [&str; 5] = ["Spectrum", "Spectrogram", "Meters", "Scope", "Nova"];
+pub const MODES: [&str; 7] = ["Spectrum", "Spectrogram", "Meters", "Scope", "Nova", "Ridges", "Tunnel"];
 /// Echo rings the Nova mode keeps (one every 3 frames: ~1.3 s of trail).
 const RINGS: usize = 13;
-/// Auto-gain never lifts a frame quieter than this: silence stays flat instead of filling the bars.
-pub const SILENCE_DB: f32 = -100.0;
-
-/// How far below the loudest band a band still shows: louder music keeps most bands within ~15 dB of
-/// the loudest, so a 36 dB window left every bar 60-80 % high. 26 dB keeps quiet bands visibly low.
-const RANGE_DB: f32 = 26.0;
-
-/// Bar height 0..1 of a band at `db` against the auto-gain reference `db_ref` (both dB, tilt included).
-pub fn bar_level(db: f32, db_ref: f32) -> f32 {
-    ((db - (db_ref.max(SILENCE_DB) - RANGE_DB)) / (RANGE_DB + 4.0)).clamp(0.0, 1.0)
-}
-
-/// Smooths one bar: quick rise, steady fall (~1.5 of the height per second at 33 ms frames).
-pub fn bar_step(old: f32, x: f32) -> f32 {
-    if x > old { old + (x - old) * 0.6 } else { (old - 0.05).max(x) }
-}
-
-/// FFT bins of band `b` of `bands` log-spaced bands, 40 Hz .. 16 kHz, for any sample rate,
-/// plus a +2 dB/octave tilt because music loses energy toward the treble.
-pub fn band_bins(b: usize, bands: usize, srate: u32, bins: usize) -> (usize, usize, f32) {
-    let hz = |k: usize| 40.0f32 * 400.0f32.powf(k as f32 / bands as f32);
-    let per_bin = srate.max(8000) as f32 / (bins * 2) as f32;
-    let i0 = ((hz(b) / per_bin) as usize).min(bins - 1);
-    let i1 = ((hz(b + 1) / per_bin).ceil() as usize).clamp(i0 + 1, bins);
-    (i0, i1, 2.0 * (hz(b) / 80.0).log2())
-}
+/// Ridges and tunnel: past spectra kept (one every 2 frames: ~2.4 s).
+const RIDGES: usize = 36;
 
 pub struct Vis {
     pub mode: u32,
     spec: [[f32; BANDS]; 2],
-    db_ref: f32,
+    hist: std::collections::VecDeque<[f32; BANDS]>, // ridges / tunnel, newest first
     peak: [f32; 2],
     rms: [f32; 2],
     hold: [f32; 2],
@@ -66,7 +43,7 @@ impl Default for Vis {
         Vis {
             mode: 0,
             spec: [[0.0; BANDS]; 2],
-            db_ref: -200.0,
+            hist: Default::default(),
             peak: [0.0; 2],
             rms: [0.0; 2],
             hold: [0.0; 2],
@@ -85,34 +62,13 @@ impl Default for Vis {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{bar_level, bar_step};
-
-    #[test]
-    fn bar_level_spreads_typical_music() {
-        // measured on a mastered pop track: bands 6..18 dB under the loudest
-        assert!((0.8..0.9).contains(&bar_level(0.0, 0.0)));
-        assert!((0.25..0.35).contains(&bar_level(-18.0, 0.0)));
-        assert!((0.6..0.7).contains(&bar_level(-6.0, 0.0)));
-        assert_eq!(bar_level(-30.0, 0.0), 0.0);
-        // silence: the reference never drops below SILENCE_DB, so a quiet frame stays flat
-        assert_eq!(bar_level(-140.0, -150.0), 0.0);
-        assert!(bar_step(0.0, 1.0) > 0.5 && bar_step(1.0, 0.0) > 0.9);
-    }
-
-    #[test]
-    fn bands_cover_the_range_at_any_rate() {
-        for sr in [44100, 48000, 96000, 192000] {
-            let (a, _, _) = super::band_bins(0, 64, sr, 512);
-            let (_, z, _) = super::band_bins(63, 64, sr, 512);
-            let top_hz = z as f32 * sr as f32 / 1024.0;
-            assert!(a <= 1 && (15000.0..17500.0).contains(&top_hz), "{sr}: {a} {top_hz}");
-        }
-    }
-}
 
 impl Vis {
+    /// Modes drawn from the filter-bank bands (the others read raw audio themselves).
+    pub fn uses_bands(&self) -> bool {
+        matches!(self.mode, 0 | 1 | 4 | 5 | 6)
+    }
+
     /// Advances the Nova mode one frame from the smoothed spectrum.
     fn nova_step(&mut self) {
         self.tick = self.tick.wrapping_add(1);
@@ -175,7 +131,7 @@ impl App {
         Rect::xywh(m.r - 24.0 - (MODES.len() as u32 - i) as f32 * 84.0, m.t + 13.0, 84.0, 26.0)
     }
 
-    pub fn update_visual(&mut self) {
+    pub fn update_visual(&mut self, fed: bool) {
         if self.spec.is_none() {
             self.spec = Spectrum::new();
         }
@@ -183,27 +139,20 @@ impl App {
         let (bg, acc) = (self.theme.bg, self.accent);
         let v = &mut self.vis;
         match v.mode {
-            0 | 1 | 4 => {
-                let Some((d, ch, sr)) = sp.raw(1024, 0.0) else { return };
-                let n = d.len() / ch;
-                let mut db = [[0.0f32; BANDS]; 2];
-                for (c, row) in db.iter_mut().enumerate() {
-                    let cc = c.min(ch - 1);
-                    for (b, out) in row.iter_mut().enumerate() {
-                        let (i0, i1, tilt) = band_bins(b, BANDS, sr, n);
-                        let m = (i0..i1).fold(0.0f64, |a, i| a.max(d[i * ch + cc])) as f32;
-                        *out = 20.0 * m.max(1e-9).log10() + tilt;
-                    }
+            0 | 1 | 4 | 5 | 6 => {
+                if !fed {
+                    return;
                 }
-                let frame_max = db.iter().flatten().fold(f32::MIN, |a, &x| a.max(x));
-                v.db_ref = frame_max.max(v.db_ref - 0.07);
-                for c in 0..2 {
-                    for b in 0..BANDS {
-                        v.spec[c][b] = bar_step(v.spec[c][b], bar_level(db[c][b], v.db_ref));
-                    }
-                }
+                v.spec = self.levels;
                 if v.mode == 4 {
                     v.nova_step();
+                }
+                if v.mode >= 5 {
+                    v.tick = v.tick.wrapping_add(1);
+                    if v.tick % 2 == 0 {
+                        v.hist.push_front(std::array::from_fn(|b| (v.spec[0][b] + v.spec[1][b]) * 0.5));
+                        v.hist.truncate(RIDGES);
+                    }
                 }
                 if v.mode == 1 {
                     let stride = GRAM_W * 4;
@@ -347,6 +296,12 @@ impl App {
                 self.nova_vis(r);
                 self.g.unclip();
             }
+            5 => self.ridges_vis(r),
+            6 => {
+                self.g.clip(self.list());
+                self.tunnel_vis(r);
+                self.g.unclip();
+            }
             _ => {
                 let half = r.h() / 2.0;
                 for c in 0..2 {
@@ -361,6 +316,65 @@ impl App {
                     self.g.text(if c == 0 { "L" } else { "R" }, Rect::xywh(r.l, cy - half / 2.0, 20.0, 18.0), 11.0, crate::draw::SEMIBOLD, Align::Left, t.faint);
                 }
             }
+        }
+    }
+
+    /// Ridges: the last ~2.4 s of spectra stacked into a mountain range, newest at the front; each line
+    /// hides the ones behind it. Bass sits in the middle and the edges flatten out. 2 draw calls a line.
+    fn ridges_vis(&mut self, r: Rect) {
+        const PTS: usize = 96;
+        let t = self.theme();
+        let a = self.accent;
+        let c2 = Color { r: a.b, g: a.r, b: a.g, a: 1.0 };
+        let n = self.vis.hist.len();
+        let depth = r.h() * 0.5; // how far up the oldest line sits
+        for i in (0..n).rev() {
+            let f = i as f32 / RIDGES as f32; // 0 front .. 1 back
+            let w = r.w() * (0.92 - 0.3 * f);
+            let (x0, base) = (r.cx() - w / 2.0, r.b - 6.0 - depth * f);
+            let amp = r.h() * 0.42 * (1.0 - 0.45 * f);
+            let bands = &self.vis.hist[i];
+            let mut pts: Vec<(f32, f32)> = (0..PTS)
+                .map(|k| {
+                    let u = k as f32 / (PTS - 1) as f32;
+                    let b = (((u - 0.5).abs() * 2.0) * (BANDS - 1) as f32) as usize; // bass in the middle
+                    // max(0): sin(PI) is a hair below zero in f32, and its 0.6th power is NaN, which voids the path
+                    let taper = (u * std::f32::consts::PI).sin().max(0.0).powf(0.6);
+                    (x0 + u * w, base - bands[b.min(BANDS - 1)] * amp * taper)
+                })
+                .collect();
+            pts.push((x0 + w, r.b));
+            pts.push((x0, r.b));
+            // drawn back to front: each filled line hides the lines behind it
+            self.g.poly(&pts[..], t.bg.alpha(0.86));
+            self.g.polyline(&pts[..PTS], a.mix(c2, f).alpha(0.95 - 0.75 * f), 1.6 - 0.8 * f);
+        }
+    }
+
+    /// Tunnel: past spectra as rings flying away into the centre, four-fold mirrored, slowly turning.
+    fn tunnel_vis(&mut self, r: Rect) {
+        use std::f32::consts::TAU;
+        const PTS: usize = 128;
+        let a = self.accent;
+        let c2 = Color { r: a.b, g: a.r, b: a.g, a: 1.0 };
+        let v = &self.vis;
+        let (cx, cy) = (r.cx(), r.cy());
+        let big = r.w().max(r.h()) * 0.62;
+        let spin = v.tick as f32 * 0.004;
+        for (i, bands) in v.hist.iter().enumerate().rev() {
+            let f = i as f32 / RIDGES as f32;
+            let rad = big / (1.0 + i as f32 * 0.22);
+            let rot = spin + f * 1.2;
+            let pts: Vec<(f32, f32)> = (0..PTS)
+                .map(|k| {
+                    let q = (k % (PTS / 4)) as f32 / (PTS / 4) as f32; // four mirrored quarters
+                    let b = ((1.0 - (q - 0.5).abs() * 2.0) * (BANDS - 1) as f32) as usize;
+                    let ang = rot + k as f32 / PTS as f32 * TAU;
+                    let rr = rad * (1.0 + bands[b.min(BANDS - 1)] * 0.32);
+                    (cx + ang.cos() * rr, cy + ang.sin() * rr)
+                })
+                .collect();
+            self.g.poly_stroke(&pts, a.mix(c2, f).alpha((1.0 - f).powf(1.5) * 0.9), 0.8 + 2.2 * (1.0 - f));
         }
     }
 

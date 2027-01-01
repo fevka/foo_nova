@@ -45,8 +45,11 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
   (`%rating% GREATER 3`, `genre HAS rock AND %date% GREATER 1999 SORT BY %album%`) ve gerçek bir foobar2000
   autoplaylist'i oluşturur; liste seçicide ✦ ile işaretlenir. Nova yalnızca kendi doğrulayabildiği sorgulardan
   oluşturur; diğerlerini foobar2000'in "Create autoplaylist" seçeneği olan kendi arama penceresine yollar.
-- **Görselleştirmeler:** stereo spektrum, spektrogram, tepe / RMS göstergeleri, osiloskop; spektrum biçimi
-  çubuk / ince / LED / tepe.
+- **Görselleştirmeler:** stereo spektrum, spektrogram, tepe / RMS göstergeleri, osiloskop, **Nova**
+  (nabız gibi atan bir kürenin çevresinde kaleydoskop), **Sırtlar** (son saniyeler üst üste dizilmiş bir
+  dağ silsilesi) ve **Tünel** (geçmiş spektrumlar merkeze doğru uçar); spektrum biçimi çubuk / ince / LED /
+  tepe. Bantlar FFT yerine her bant için ayrı bir filtreyle hesaplanır, bu yüzden bas notaları çalındıkları
+  anda görünür; yalnızca ekranda bir spektrum varken çalışır.
 - **Pencere modları:** tam pencere, her zaman üstte mini oynatıcı, TV modu (F11).
 - **Hub:** ekran kenarında küçük yüzen bir şerit (Ada / Kompakt / Kontrol modları); üstüne gelince oynatıcı
   kartına dönüşür, istenirse diğer pencerelerin altında kalır.
@@ -306,6 +309,11 @@ Kaynak haritası: `lib.rs` (bileşen girişi), `fb.rs` (foobar2000 servisleri, e
 (HTTP sunucusu ve API), `npfile.rs`, `net.rs` (HTTPS), `scrobble.rs`, `update.rs`, `backup.rs`, `services.rs`. Mimari notları: [docs/MIMARI.md](docs/MIMARI.md).
 
 foobar2000 SDK'sı yalnızca ikili arayüz için başvuru olarak kullanıldı; hiçbir parçası bu kodda yok.
+
+## Teşekkür
+
+Filtre bankalı spektrum, [pulsr](https://github.com/1337raspberry/pulsrweb) (MIT) projesinin fikrini ve
+ayarlarını izler; Nova için Rust ile yeniden yazıldı.
 
 ## Lisans
 

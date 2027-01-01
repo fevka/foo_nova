@@ -43,8 +43,11 @@ repaints only what changed.
   (`%rating% GREATER 3`, `genre HAS rock AND %date% GREATER 1999 SORT BY %album%`) and creates a real
   foobar2000 autoplaylist, marked ✦ in the playlist selector. Nova creates it only from queries it can verify
   itself; anything else is handed to foobar2000's own search window, which has "Create autoplaylist".
-- **Visualisations:** stereo spectrum, spectrogram, peak / RMS meters, oscilloscope; spectrum style bars /
-  thin / LED / peaks.
+- **Visualisations:** stereo spectrum, spectrogram, peak / RMS meters, oscilloscope, **Nova** (a
+  kaleidoscope round a pulsing orb), **Ridges** (the last seconds stacked into a mountain range) and
+  **Tunnel** (past spectra flying into the centre); spectrum style bars / thin / LED / peaks. The bands come
+  from a filter bank, one band-pass filter per band instead of an FFT, so bass notes show as they are
+  played; it runs only while a spectrum is on screen.
 - **Window modes:** full window, always-on-top mini player, TV mode (F11).
 - **Hub:** a small floating strip at the screen edge (Island / Compact / Control modes) that opens into a
   player card on hover; can stay below other windows.
@@ -303,6 +306,11 @@ Source map: `lib.rs` (component entry), `fb.rs` (foobar2000 services, hand-writt
 (HTTP server and API), `npfile.rs`, `net.rs` (HTTPS), `scrobble.rs`, `update.rs`, `backup.rs`, `services.rs`. The architecture notes are in [docs/MIMARI.md](docs/MIMARI.md) (Turkish).
 
 The foobar2000 SDK was used only as a reference for the binary interface; none of it is part of this code.
+
+## Thanks
+
+The filter-bank spectrum follows the idea and tuning of [pulsr](https://github.com/1337raspberry/pulsrweb)
+(MIT), rewritten in Rust for Nova.
 
 ## License
 

@@ -460,6 +460,8 @@ pub static TR: &[(&str, &str)] = &[
     ("Spectrogram", "Spektrogram"),
     ("Meters", "Seviye"),
     ("Scope", "Osiloskop"),
+    ("Ridges", "Sırtlar"),
+    ("Tunnel", "Tünel"),
     ("Play something to see the visuals", "Görselleri görmek için bir şey çal"),
     ("dB · bar: RMS · line: peak · marker: peak hold", "dB · çubuk: RMS · çizgi: tepe · işaret: tepe tutma"),
     ("LIBRARY LAYOUT", "KÜTÜPHANE GÖRÜNÜMÜ"),

@@ -1414,6 +1414,7 @@ static CHUNK_VTBL: ChunkVtbl = ChunkVtbl {
 pub struct Spectrum {
     stream: Ptr,
     chunk: Box<Chunk>,
+    last: f64, // end of the audio `pcm_new` handed out last, -1 before any
 }
 impl Spectrum {
     pub fn new() -> Option<Spectrum> {
@@ -1424,7 +1425,7 @@ impl Spectrum {
             return None;
         }
         let chunk = Box::new(Chunk { vtbl: &CHUNK_VTBL, data: Vec::new(), srate: 0, channels: 0, config: 0, samples: 0 });
-        Some(Spectrum { stream: s, chunk })
+        Some(Spectrum { stream: s, chunk, last: -1.0 })
     }
     /// Interleaved per-channel data at the playback position: `fft/2` magnitude bins, or with fft 0
     /// `len` seconds of audio. Returns (data, channels, sample rate); None when nothing is playing.
@@ -1444,6 +1445,35 @@ impl Spectrum {
                 return None;
             }
         }
+        self.filled()
+    }
+
+    /// Audio played since the last call, interleaved, with channels and sample rate. After a gap, a seek
+    /// or the first call it is the last 33 ms; None when nothing new has played.
+    pub fn pcm_new(&mut self) -> Option<(&[f64], usize, u32)> {
+        unsafe {
+            let mut t = 0.0f64;
+            if !svc!(self.stream, 3, (*mut f64) -> bool, &mut t) {
+                self.last = -1.0;
+                return None;
+            }
+            if t == self.last {
+                return None;
+            }
+            let start = if self.last >= 0.0 && t > self.last && t - self.last < 0.25 { self.last } else { (t - 0.033).max(0.0) };
+            self.last = t;
+            if t <= start {
+                return None;
+            }
+            let c: *mut Chunk = &mut *self.chunk;
+            if !svc!(self.stream, 4, (*mut Chunk, f64, f64) -> bool, c, start, t - start) {
+                return None;
+            }
+        }
+        self.filled()
+    }
+
+    fn filled(&self) -> Option<(&[f64], usize, u32)> {
         let ch = self.chunk.channels.max(1) as usize;
         let n = self.chunk.samples;
         if self.chunk.data.len() < n * ch || n == 0 {
@@ -1452,21 +1482,6 @@ impl Spectrum {
         Some((&self.chunk.data[..n * ch], ch, self.chunk.srate))
     }
 
-    /// Magnitudes (channels averaged), `fft/2` bins, and the sample rate; None when nothing is playing.
-    pub fn read(&mut self, fft: u32) -> Option<(&[f64], u32)> {
-        let (n, ch, sr) = {
-            let (d, ch, sr) = self.raw(fft, 0.0)?;
-            (d.len() / ch, ch, sr)
-        };
-        let d = &mut self.chunk.data;
-        if ch > 1 {
-            for i in 0..n {
-                let s: f64 = d[i * ch..i * ch + ch].iter().sum();
-                d[i] = s / ch as f64;
-            }
-        }
-        Some((&d[..n], sr))
-    }
 }
 
 #[cfg(test)]
