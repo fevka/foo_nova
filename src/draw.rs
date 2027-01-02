@@ -157,13 +157,9 @@ impl App {
             }
             self.g.text(side, Rect::new(r.r - sw, r.t, r.r - 10.0, r.b), 11.5, NORMAL, Align::Right, t.faint);
         }
-        let max = p.max_scroll();
-        if max > 0.0 {
-            // thin thumb: the list goes on, the wheel scrolls it
-            let view = p.rect.h() - p.head;
-            let (track, th) = (view - 12.0, ((view - 12.0) * view / p.content).max(24.0));
-            let y = p.rect.t + p.head + 6.0 + (track - th) * p.scroll / max;
-            self.g.round(Rect::new(p.rect.r - 5.0, y, p.rect.r - 2.0, y + th), 1.5, t.faint.alpha(0.6));
+        if let Some(r) = p.thumb() {
+            let hot = self.hover == Hit::PopBar;
+            self.g.round(r, 2.5, if hot { t.dim.alpha(0.9) } else { t.faint.alpha(0.6) });
         }
         self.g.unclip();
     }

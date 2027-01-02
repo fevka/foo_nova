@@ -78,6 +78,8 @@ pub enum Hit {
     Eq,
     Device,
     PopItem(usize),
+    /// The scrollbar of an open list.
+    PopBar,
     Time,
     /// Library header: a tab chip (index into LibTab::ALL), the sort chip.
     LibTab(u32),
@@ -108,7 +110,7 @@ pub enum Hit {
 }
 impl Hit {
     pub fn clickable(self) -> bool {
-        !matches!(self, Hit::None | Hit::Line(_) | Hit::Album(_) | Hit::Group(_) | Hit::Radio(_) | Hit::Scrollbar | Hit::QueueRow(_))
+        !matches!(self, Hit::None | Hit::Line(_) | Hit::Album(_) | Hit::Group(_) | Hit::Radio(_) | Hit::Scrollbar | Hit::PopBar | Hit::QueueRow(_))
     }
 }
 
@@ -151,6 +153,21 @@ impl Pop {
     pub fn max_scroll(&self) -> f32 {
         (self.content + self.head - self.rect.h()).max(0.0)
     }
+    /// Where the scrollbar thumb may move: (top, track height, thumb height).
+    fn track(&self) -> (f32, f32, f32) {
+        let view = self.rect.h() - self.head;
+        (self.rect.t + self.head + 6.0, view - 12.0, ((view - 12.0) * view / self.content).max(24.0))
+    }
+    /// The scrollbar thumb; None when everything fits.
+    pub fn thumb(&self) -> Option<Rect> {
+        let (t, track, th) = self.track();
+        (self.max_scroll() > 0.0).then(|| Rect::xywh(self.rect.r - 8.0, t + (track - th) * self.scroll / self.max_scroll(), 5.0, th))
+    }
+    /// Scrolls so that the thumb's top is at `y`.
+    fn drag_to(&mut self, y: f32) {
+        let (t, track, th) = self.track();
+        self.scroll = ((y - t) / (track - th).max(1.0)).clamp(0.0, 1.0) * self.max_scroll();
+    }
     /// Row rect of item `i`.
     pub fn row(&self, i: usize) -> Rect {
         let y = self.rect.t + self.head + 6.0 - self.scroll + self.items[..i].iter().map(|(s, _)| if s.is_empty() { POP_SEP } else { POP_ROW }).sum::<f32>();
@@ -185,6 +202,8 @@ enum Drag {
     Seek,
     Volume,
     Scroll(f32),
+    /// The thumb of an open list, held this far below its top.
+    PopScroll(f32),
     /// Pressed on a playlist row at y0: becomes a reorder drag once the mouse has moved. `click`: the row
     /// was already selected, so the click that would reduce the selection to it waits for mouse-up.
     Rows { y0: f32, line: usize, click: bool, active: bool },
@@ -1992,6 +2011,9 @@ impl App {
         }
         if let Some(p) = &self.pop {
             if p.rect.contains(x, y) {
+                if p.max_scroll() > 0.0 && x >= p.rect.r - 14.0 && y >= p.rect.t + p.head {
+                    return Hit::PopBar;
+                }
                 return p.item_at(y).map_or(Hit::None, Hit::PopItem);
             }
         }
@@ -2136,6 +2158,14 @@ impl App {
             }
             Drag::Volume => {
                 self.set_volume_x(x);
+                return;
+            }
+            Drag::PopScroll(grab) => {
+                if let Some(p) = self.pop.as_mut() {
+                    p.drag_to(y - grab);
+                    let r = p.rect;
+                    self.invalidate(r);
+                }
                 return;
             }
             Drag::Scroll(grab) => {
@@ -2390,7 +2420,7 @@ impl App {
             Hit::None | Hit::Cover => {}
             Hit::Pal(_) => self.invalidate(self.pal_rect()),
             Hit::Seek | Hit::Volume | Hit::Spectrum | Hit::Time => self.invalidate(self.bottom()),
-            Hit::PopItem(_) => {
+            Hit::PopItem(_) | Hit::PopBar => {
                 if let Some(p) = &self.pop {
                     self.invalidate(p.rect);
                 }
@@ -2468,6 +2498,17 @@ impl App {
             return None; // the find line: typing already goes there
         }
         // a click outside an open popover only closes it
+        if let (Hit::PopBar, Some(p)) = (h, self.pop.as_mut()) {
+            let th = p.thumb().unwrap_or_default();
+            // beside the thumb: it jumps there first
+            let grab = if y >= th.t && y < th.b { y - th.t } else { th.h() / 2.0 };
+            p.drag_to(y - grab);
+            let r = p.rect;
+            self.drag = Drag::PopScroll(grab);
+            unsafe { SetCapture(self.hwnd) };
+            self.invalidate(r);
+            return None;
+        }
         if self.pop.is_some() && !matches!(h, Hit::PopItem(_)) {
             let was = self.pop.as_ref().map(|p| p.kind);
             self.close_pop();
@@ -2536,7 +2577,7 @@ impl App {
             Hit::Signal => self.open_pop(PopKind::Signal),
             Hit::Eq => self.eq_open(),
             Hit::PopItem(i) => self.pop_pick(i),
-            Hit::Pal(_) => {} // handled above
+            Hit::Pal(_) | Hit::PopBar => {} // handled above
             Hit::Mute => self.toggle_mute(),
             Hit::Volume => {
                 self.drag = Drag::Volume;
@@ -3658,6 +3699,15 @@ mod tests {
         assert_eq!(p.item_at(100.0 + 6.0 + POP_ROW * 2.5), Some(2));
         p.scroll = p.max_scroll();
         assert_eq!(p.max_scroll(), 40.0 * POP_ROW + 12.0 - 300.0);
+        // the thumb ends at the end, and dragging it to where it is changes nothing
+        let t = p.thumb().unwrap();
+        assert!((t.b - (p.rect.b - 6.0)).abs() < 0.01);
+        p.scroll = 0.0;
+        p.drag_to(t.t);
+        assert!((p.scroll - p.max_scroll()).abs() < 0.01);
+        p.drag_to(-1e6);
+        assert_eq!(p.scroll, 0.0);
+        p.scroll = p.max_scroll();
         assert_eq!(p.item_at(400.0 - 6.0 - POP_ROW * 0.5), Some(39));
         p.head = 30.0; // a fixed line on top: the rows scroll under it
         assert_eq!(p.item_at(120.0), None);

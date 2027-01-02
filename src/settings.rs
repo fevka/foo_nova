@@ -157,6 +157,8 @@ pub struct Settings {
     /// How far the page is scrolled (only when the window is lower than the page), and its limit.
     scroll: f32,
     scroll_max: f32,
+    /// The scrollbar thumb is held this far below its top.
+    grab: Option<f32>,
     items: Vec<(Rect, Act)>,
     themes: Vec<(String, Theme)>,
     langs: Vec<(String, String)>,
@@ -222,7 +224,7 @@ impl Settings {
             return None;
         };
         g.dpi = GetDpiForWindow(hwnd).max(96) as f32;
-        Some(Settings { field: None, hwnd, g, section: 0, hot: None, press: None, anims: crate::anim::Anims::new(), scroll: 0.0, scroll_max: 0.0, items: Vec::new(), themes: crate::theme::all(), langs: crate::lang::choices(), lan_ip: None, qr: None })
+        Some(Settings { field: None, hwnd, g, section: 0, hot: None, press: None, anims: crate::anim::Anims::new(), scroll: 0.0, scroll_max: 0.0, grab: None, items: Vec::new(), themes: crate::theme::all(), langs: crate::lang::choices(), lan_ip: None, qr: None })
     }
 }
 
@@ -1060,6 +1062,28 @@ impl App {
             unsafe { InvalidateRect(st.hwnd, std::ptr::null(), 0) };
         }
     }
+    /// Mouse on the scrollbar, `down`: just pressed. True: the bar has the mouse.
+    fn settings_bar(&mut self, x: f32, y: f32, down: bool) -> bool {
+        let Some(st) = self.settings.as_mut().filter(|st| st.scroll_max > 0.0) else { return false };
+        let mut rc = RECT::default();
+        unsafe { GetClientRect(st.hwnd, &mut rc) };
+        let (ww, wh) = (rc.right as f32 / st.g.scale(), rc.bottom as f32 / st.g.scale());
+        let len = wh * wh / (wh + st.scroll_max);
+        let room = (wh - 6.0 - len).max(1.0);
+        if down {
+            if x < ww - 14.0 {
+                return false;
+            }
+            let top = 3.0 + room * st.scroll / st.scroll_max;
+            // beside the thumb: it jumps there first
+            st.grab = Some(if y >= top && y < top + len { y - top } else { len / 2.0 });
+            unsafe { SetCapture(st.hwnd) };
+        }
+        let Some(grab) = st.grab else { return false };
+        let by = (y - grab - 3.0) / room * st.scroll_max - st.scroll;
+        self.settings_scroll(by);
+        true
+    }
     fn settings_scroll(&mut self, by: f32) {
         if self.settings.as_ref().is_some_and(|st| st.scroll_max > 0.0) {
             self.settings_field_end(true, null_mut()); // the edit box would stay behind
@@ -1716,6 +1740,11 @@ unsafe extern "system" fn settings_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
             0
         }
         WM_LBUTTONUP => {
+            with_app(|a| {
+                if a.settings.as_mut().is_some_and(|st| st.grab.take().is_some()) {
+                    ReleaseCapture();
+                }
+            });
             with_app(|a| a.settings_release());
             0
         }
@@ -1733,7 +1762,15 @@ unsafe extern "system" fn settings_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
         WM_MOUSEMOVE => {
             let (x, y) = xy(lp, s());
             KillTimer(h, T_UNHOT); // the mouse is back: a pending leave is stale
-            with_app(|a| a.settings_move(x, y));
+            let held = wp & 1 != 0; // the left button
+            with_app(|a| {
+                if let (false, Some(st)) = (held, a.settings.as_mut()) {
+                    st.grab = None;
+                }
+                if !a.settings_bar(x, y, false) {
+                    a.settings_move(x, y);
+                }
+            });
             let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
             TrackMouseEvent(&mut t);
             0
@@ -1756,6 +1793,9 @@ unsafe extern "system" fn settings_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
         }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             let (x, y) = xy(lp, s());
+            if with_app(|a| a.settings_bar(x, y, true)).unwrap_or(false) {
+                return 0;
+            }
             if let Some(cmd) = with_app(|a| a.settings_click(x, y)).flatten() {
                 crate::ui::run_command(cmd);
                 with_app(|a| {
