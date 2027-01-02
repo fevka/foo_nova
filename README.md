@@ -30,6 +30,15 @@ repaints only what changed.
   Library, or the empty now-playing cover. Nova looks the album up on MusicBrainz and saves its front
   cover from the Cover Art Archive as `cover.jpg` in the album's folder. It never overwrites a file and
   never writes into audio files; only on that click, one search at a time.
+- **Command palette** (Ctrl+K): one box for everything. Type part of a command, song, album, playlist, theme,
+  settings page, visualiser or output device and press Enter. *Radio: more like this track* plays up
+  to 50 random tracks of the same genre.
+- **Sound profiles:** the output device list can save the current device and DSP preset under a name; one click
+  switches both. The DSP part needs a preset saved in Preferences > DSP Manager.
+- **A-B repeat:** Ctrl+B or a right-click on the seek bar sets A, then B, then clears. The part between them
+  plays again and again.
+- **Cue sheet marks:** for an album or a set played as one file, the seek bar shows where the tracks of the
+  `.cue` file next to it start.
 - **Queue:** *Queue* at the top of the playlist list opens the play queue: remove (Delete), reorder (drag or
   Alt+↑ / Alt+↓), *Clear queue*, double-click to play a queued track now.
 - **Sleep timer:** in the playback order list and the ☰ menu: 15 to 90 minutes, the end of the current track,
@@ -54,13 +63,21 @@ repaints only what changed.
   playlists. It is kept in
   `profile\nova\plays.txt`, never in the music files; a renamed or moved file starts again from zero. With
   foo_playcount installed, that component's numbers are shown instead.
+- **Rediscover** (Library tab): up to 100 tracks a day: favourites (played twice or rated 4+) you have not heard
+  for half a year, and tracks you never played.
+- **Library health** (Library tab): albums without a cover, ReplayGain, year or genre, and lossy files under
+  192 kbps. It only shows them; no file is changed.
+- **Listening card** (☰ > Listening card): the last 7 days, 30 days or 12 months as one picture to share: time,
+  plays, top artists, tracks and album. Made on your computer and saved in `profile\nova\cards`. It is drawn
+  from the **listening diary**, which notes the date of every counted play from now on (switch: Settings > Services).
 - **Smart playlists:** playlist "+" menu > *New smart playlist…* takes a name and a foobar2000 query
   (`%rating% GREATER 3`, `genre HAS rock AND %date% GREATER 1999 SORT BY %album%`) and creates a real
   foobar2000 autoplaylist, marked ✦ in the playlist selector. Nova creates it only from queries it can verify
   itself; anything else is handed to foobar2000's own search window, which has "Create autoplaylist".
 - **Visualisations:** stereo spectrum, spectrogram, peak / RMS meters, oscilloscope, **Nova** (a
   kaleidoscope round a pulsing orb), **Ridges** (the last seconds stacked into a mountain range),
-  **Tunnel** (past spectra flying into the centre) and **Loudness**; spectrum style bars / thin / LED / peaks. The bands come
+  **Tunnel** (past spectra flying into the centre), **Galaxy** (stars on two spiral arms, each tuned to one
+  band), **Horizon** (a sun over a moving grid) and **Loudness**; spectrum style bars / thin / LED / peaks. The bands come
   from a filter bank, one band-pass filter per band instead of an FFT, so bass notes show as they are
   played; it runs only while a spectrum is on screen.
 - **Loudness meter** (Visuals > *Loudness*): momentary (400 ms) and short-term (3 s) loudness in LUFS after
@@ -70,6 +87,9 @@ repaints only what changed.
 - **Artist info** (off by default): an **i** next to the playing artist opens their Wikipedia summary and
   photo in place of the lyrics (see [Services and privacy](#services-and-privacy)).
 - **Window modes:** full window, always-on-top mini player, TV mode (F11).
+- **TV mode:** full screen for a second monitor or a television: big cover or a turning record, as many lyric
+  lines as fit, and slowly moving colours from the cover. Both effects have a switch in Settings > Appearance
+  and are drawn only while music plays.
 - **Taskbar:** previous / play-pause / next buttons under the taskbar preview, and the track's progress on the
   taskbar button (yellow while paused).
 - **Hub:** a small floating strip at the screen edge (Island / Compact / Control modes) that opens into a
@@ -99,6 +119,12 @@ repaints only what changed.
 |---|---|
 | ![Visualiser, Ridges mode](docs/images/visuals.png) | ![Visualiser, Nova mode](docs/images/visuals-nova.png) |
 | **Visuals > Ridges**: the last seconds of the spectrum stacked into a mountain range. | **Visuals > Nova**: a kaleidoscope of the spectrum round an orb that pulses with the bass. |
+| ![Command palette](docs/images/palette.png) | ![TV mode](docs/images/tv.png) |
+| **Command palette** (Ctrl+K): commands, songs, albums, themes and devices in one box. | **TV mode** (F11) with the record and the cover's moving colours. |
+| ![Visualiser, Galaxy mode](docs/images/visuals-galaxy.png) | ![Visualiser, Horizon mode](docs/images/visuals-horizon.png) |
+| **Visuals > Galaxy**: every star is tuned to one band. | **Visuals > Horizon**: the spectrum as hills in front of a sun. |
+| ![Listening card](docs/images/card.png) | |
+| **Listening card** (example data). | |
 | ![Visualiser, Tunnel mode](docs/images/visuals-tunnel.png) | ![Visualiser, Loudness mode](docs/images/visuals-loudness.png) |
 | **Visuals > Tunnel**: past spectra fly into the centre. | **Visuals > Loudness**: VU needles, momentary / short-term / integrated LUFS and true peak. |
 
@@ -169,6 +195,8 @@ Uninstall: remove Nova on the Components page and choose another interface modul
 | Delete | Remove selected tracks |
 | Ctrl+A | Select all |
 | Ctrl+F | Search |
+| Ctrl+K | Command palette |
+| Ctrl+B | A-B repeat: set A, set B, clear |
 | Ctrl+Z / Ctrl+Y | Undo / redo playlist changes |
 | F2 | Rename playlist |
 | Tab / Shift+Tab | Next / previous control (Space or Enter presses it; ↑ / ↓ walk an open list) |
@@ -178,7 +206,7 @@ Uninstall: remove Nova on the Components page and choose another interface modul
 
 ### Settings (☰ > Settings)
 
-- **Appearance:** language, spectrum, waveform seek bar, window mode, library layout.
+- **Appearance:** language, spectrum, waveform seek bar, window mode, library layout, TV mode effects.
 - **Themes:** click a card to apply; *Open themes folder…*, *Export pack…*, *Import pack…*.
 - **Designer:** colours, style, corners, spectrum, glow, background; *Save as theme…*.
 - **Hub:** on/off, mode, position (bottom / top), style, size, alignment, layer, close to the taskbar.
@@ -189,7 +217,7 @@ Uninstall: remove Nova on the Components page and choose another interface modul
 - **Requests & Discord:** approve requests first, longest requested track, banned users, banned words
   and tracks, save play history, Discord Rich Presence and its application ID, the list of requests
   waiting for approval. Text rows open an edit box when clicked (Enter keeps, Esc cancels).
-- **Services:** ListenBrainz scrobbling and token, update check, find covers online, artist info from Wikipedia, settings backup, crash report.
+- **Services:** ListenBrainz scrobbling and token, update check, find covers online, artist info from Wikipedia, listening diary, settings backup, crash report.
 - **Columns:** custom playlist columns: add, remove, move up, width; click a name or pattern to edit it.
 
 Each visual option is picked from a small drawing of what it changes:
@@ -344,6 +372,8 @@ pick it in **Settings > Appearance > Language**. A file named like a built-in la
 | `nova\waveforms\` | waveforms of played tracks, only with the waveform seek bar on (at most 50 MB) |
 | `nova\bio\` | Wikipedia summaries and photos of artists you opened, only with artist info on |
 | `nova\plays.txt` | how often each track was played (count and file path) |
+| `nova\listens.txt` | listening diary: date, seconds heard, artist, title, album, genre, format and path of every counted play, only while it is switched on |
+| `nova\cards\` | listening cards you made |
 | `nova\scrobble-queue.txt` | listens not yet sent to ListenBrainz, only while scrobbling is on |
 | `nova-panic.log` | the reason of the last crash, if there was one |
 | `cover.jpg` in an album folder (outside the profile) | a cover you asked for with *Find cover online*; never over an existing file |
@@ -360,7 +390,7 @@ powershell -File package.ps1   # builds and writes dist\foo_nova.fb2k-component
 
 Source map: `lib.rs` (component entry), `fb.rs` (foobar2000 services, hand-written vtables), `ui.rs`
 (user_interface, window procedure), `app.rs` (state and input), `draw.rs` / `gfx.rs` (Direct2D drawing),
-`vis.rs` / `bank.rs` (visualisations, filter bank), `library.rs`, `cols.rs` (custom columns), `plays.rs` (play counter), `cover.rs` (cover search), `loud.rs` (loudness meter), `bio.rs` (artist info), `taskbar.rs`, `qr.rs`, `hub.rs`, `settings.rs`, `designer.rs`, `theme.rs`, `lang.rs`, `web.rs` / `api.rs`
+`vis.rs` / `bank.rs` (visualisations, filter bank), `library.rs`, `cols.rs` (custom columns), `plays.rs` (play counter), `diary.rs` (listening diary), `card.rs` (listening card), `health.rs`, `palette.rs` (Ctrl+K), `profile.rs` (sound profiles), `tv.rs`, `abloop.rs`, `cue.rs`, `cover.rs` (cover search), `loud.rs` (loudness meter), `bio.rs` (artist info), `taskbar.rs`, `qr.rs`, `hub.rs`, `settings.rs`, `designer.rs`, `theme.rs`, `lang.rs`, `web.rs` / `api.rs`
 (HTTP server and API), `npfile.rs`, `net.rs` (HTTPS), `scrobble.rs`, `update.rs`, `backup.rs`, `services.rs`. The architecture notes are in [docs/MIMARI.md](docs/MIMARI.md) (Turkish).
 
 The foobar2000 SDK was used only as a reference for the binary interface; none of it is part of this code.

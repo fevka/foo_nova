@@ -17,7 +17,7 @@ const LOUDNESS: u32 = 7;
 const GALAXY: u32 = 8;
 const HORIZON: u32 = 9;
 /// Stars of the Galaxy mode, one draw call each.
-const STARS: usize = 320;
+const STARS: usize = 420;
 /// Echo rings the Nova mode keeps (one every 3 frames: ~1.3 s of trail).
 const RINGS: usize = 13;
 /// Ridges and tunnel: past spectra kept (one every 2 frames: ~2.4 s).
@@ -491,9 +491,9 @@ impl App {
         let (cx, cy) = (r.cx(), r.cy());
         let big = (r.w() * 0.47).min(r.h() * 0.8);
         // core: many faint discs add up to a soft glow
-        for k in 0..14 {
-            let q = 1.0 - k as f32 / 14.0;
-            self.g.circle(cx, cy, big * 0.36 * q * q * (1.0 + v.bass * 0.4), a.mix(white, 1.0 - q).alpha(0.05 + 0.10 * (1.0 - q)));
+        for k in 0..30 {
+            let q = 1.0 - k as f32 / 30.0;
+            self.g.circle(cx, cy, big * 0.28 * q.powf(1.6) * (1.0 + v.bass * 0.5), a.mix(white, 1.0 - q).alpha(0.012 + 0.09 * (1.0 - q) * (1.0 - q)));
         }
         let noise = |i: usize, k: u32| {
             let mut h = (i as u32 + 1).wrapping_mul(0x9E37_79B1) ^ k.wrapping_mul(0x85EB_CA6B);
@@ -509,7 +509,7 @@ impl App {
             let ang = (i % 2) as f32 * PI + f.sqrt() * TAU * 0.9 + spread - v.spin * (1.5 - f);
             let rad = big * (0.06 + 0.84 * f.powf(0.8) + 0.10 * (noise(i, 9) - 0.5)) * (1.0 + e * 0.16);
             let (x, y) = (cx + ang.cos() * rad, cy + ang.sin() * rad * 0.52);
-            let size = 0.6 + 1.2 * noise(i, 99) + e * (0.8 + 2.4 * noise(i, 5));
+            let size = 0.7 + 1.3 * noise(i, 99) + e * (1.0 + 2.6 * noise(i, 5));
             let col = a.mix(c2, f).mix(white, e * 0.5);
             if e > 0.35 {
                 self.g.circle(x, y, size * 2.4, col.alpha(e * 0.10));
@@ -537,9 +537,12 @@ impl App {
             let half = |y: f32| (rad * rad - (y - sun) * (y - sun)).max(0.0).sqrt();
             if y < sky {
                 let y1 = (y + h).min(sky);
-                let (w0, wm, w1) = (half(y), half((y + y1) / 2.0), half(y1));
-                let x = r.cx();
-                self.g.poly(&[(x - w0, y), (x + w0, y), (x + wm, (y + y1) / 2.0), (x + w1, y1), (x - w1, y1), (x - wm, (y + y1) / 2.0)], a.mix(c2, k as f32 / 30.0).mix(Color::hex(0xFFFFFF), 0.12));
+                let edge = |s: f32, i: usize| {
+                    let q = y + (y1 - y) * (i as f32 / 6.0).powi(2); // closer together where the top is flat
+                    (r.cx() + s * half(q), q)
+                };
+                let pts: Vec<(f32, f32)> = (0..=6).map(|i| edge(1.0, i)).chain((0..=6).rev().map(|i| edge(-1.0, i))).collect();
+                self.g.poly(&pts, a.mix(c2, k as f32 / 30.0).mix(Color::hex(0xFFFFFF), 0.12));
             }
         }
         // hills: bass in the middle, left channel to the left

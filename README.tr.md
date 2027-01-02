@@ -31,6 +31,15 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
   çalan parça kapağına sağ tıkla. Nova albümü MusicBrainz'de arar ve ön kapağını Cover Art Archive'dan
   albümün klasörüne `cover.jpg` olarak kaydeder. Hiçbir dosyanın üstüne yazmaz, ses dosyalarına yazmaz;
   yalnızca o tıklamada, aynı anda tek arama.
+- **Komut paleti** (Ctrl+K): her şey için tek kutu. Komut, şarkı, albüm, playlist, tema, ayar sayfası,
+  görselleştirme ya da çıkış cihazının adından bir parça yazıp Enter'a bas. *Radyo: bu parçaya benzeyenler*
+  aynı türden en çok 50 rastgele parça çalar.
+- **Ses profilleri:** çıkış cihazı listesi, o anki cihazı ve DSP ön ayarını bir adla kaydeder; tek tık ikisini
+  birden değiştirir. DSP kısmı için ön ayarın Preferences > DSP Manager'da kayıtlı olması gerekir.
+- **A-B tekrarı:** Ctrl+B ya da seekbar'a sağ tık önce A'yı, sonra B'yi koyar, sonra temizler. Aradaki bölüm
+  tekrar tekrar çalar.
+- **CUE işaretleri:** tek dosya olarak çalan bir albümde ya da sette, yanındaki `.cue` dosyasında yazan parça
+  başlangıçları seekbar'da görünür.
 - **Sıra (kuyruk):** playlist listesinin başındaki *Sıra* çalma kuyruğunu açar: kaldır (Delete), sırala (sürükle ya da
   Alt+↑ / Alt+↓), *Sırayı temizle*, çift tıkla kuyruktaki parçayı hemen çal.
 - **Uyku zamanlayıcısı:** çalma sırası listesinde ve ☰ menüsünde: 15 - 90 dakika, çalan parçanın sonu ya da
@@ -56,13 +65,22 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
   (ilk 100), akıllı listeler.
   `profile\nova\plays.txt` içinde tutulur, müzik dosyalarına yazılmaz; adı ya da yeri değişen dosya sıfırdan
   başlar. foo_playcount kuruluysa onun sayıları gösterilir.
+- **Yeniden keşfet** (Kütüphane sekmesi): her gün en çok 100 parça: yarım yıldır dinlemediğin favoriler (iki kez
+  çalınmış ya da 4+ yıldızlı) ve hiç çalmadıkların.
+- **Kütüphane sağlığı** (Kütüphane sekmesi): kapağı, ReplayGain'i, yılı ya da türü eksik albümler ve 192 kbps
+  altındaki kayıplı dosyalar. Yalnızca gösterir, hiçbir dosyayı değiştirmez.
+- **Dinleme kartı** (☰ > Dinleme kartı): son 7 gün, 30 gün ya da 12 ay, paylaşılacak tek bir resimde: süre,
+  çalma sayısı, en çok dinlenen sanatçılar, parçalar ve albüm. Bilgisayarında hazırlanır, `profile\nova\cards`
+  içine kaydedilir. Kaynağı **dinleme günlüğü**: bundan sonra sayılan her çalmanın tarihini yazar (anahtar:
+  Ayarlar > Servisler).
 - **Akıllı listeler:** playlist "+" menüsü > *Yeni akıllı liste…* bir ad ve bir foobar2000 sorgusu alır
   (`%rating% GREATER 3`, `genre HAS rock AND %date% GREATER 1999 SORT BY %album%`) ve gerçek bir foobar2000
   autoplaylist'i oluşturur; liste seçicide ✦ ile işaretlenir. Nova yalnızca kendi doğrulayabildiği sorgulardan
   oluşturur; diğerlerini foobar2000'in "Create autoplaylist" seçeneği olan kendi arama penceresine yollar.
 - **Görselleştirmeler:** stereo spektrum, spektrogram, tepe / RMS göstergeleri, osiloskop, **Nova**
   (nabız gibi atan bir kürenin çevresinde kaleydoskop), **Sırtlar** (son saniyeler üst üste dizilmiş bir
-  dağ silsilesi), **Tünel** (geçmiş spektrumlar merkeze doğru uçar) ve **Gürlük**; spektrum biçimi çubuk / ince / LED /
+  dağ silsilesi), **Tünel** (geçmiş spektrumlar merkeze doğru uçar), **Galaksi** (iki sarmal kolda, her biri bir
+  banda bağlı yıldızlar), **Ufuk** (akan bir ızgara üstünde güneş) ve **Gürlük**; spektrum biçimi çubuk / ince / LED /
   tepe. Bantlar FFT yerine her bant için ayrı bir filtreyle hesaplanır, bu yüzden bas notaları çalındıkları
   anda görünür; yalnızca ekranda bir spektrum varken çalışır.
 - **Gürlük ölçer** (Görsel > *Gürlük*): ITU-R BS.1770'e göre LUFS olarak anlık (400 ms) ve kısa süreli (3 sn)
@@ -72,6 +90,8 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
 - **Sanatçı bilgisi** (varsayılan kapalı): çalan sanatçının yanındaki **i**, şarkı sözlerinin yerinde
   sanatçının Wikipedia özetini ve fotoğrafını açar ([Servisler ve gizlilik](#servisler-ve-gizlilik)).
 - **Pencere modları:** tam pencere, her zaman üstte mini oynatıcı, TV modu (F11).
+- **TV modu:** ikinci ekran ya da televizyon için tam ekran: büyük kapak ya da dönen plak, sığdığı kadar söz satırı ve
+  kapaktan gelen, yavaşça gezinen renkler. İki efektin de anahtarı Ayarlar > Görünüm'de; yalnızca müzik çalarken çizilirler.
 - **Hub:** ekran kenarında küçük yüzen bir şerit (Ada / Kompakt / Kontrol modları); üstüne gelince oynatıcı
   kartına dönüşür, istenirse diğer pencerelerin altında kalır.
 - **Görev çubuğu:** önizlemenin altında önceki / oynat-duraklat / sonraki düğmeleri, görev çubuğu simgesinde parçanın
@@ -102,6 +122,12 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
 |---|---|
 | ![Görselleştirici, Sırtlar modu](docs/images/visuals.png) | ![Görselleştirici, Nova modu](docs/images/visuals-nova.png) |
 | **Görsel > Sırtlar**: spektrumun son saniyeleri üst üste dizilmiş bir dağ silsilesi. | **Görsel > Nova**: bas vuruşlarıyla atan bir kürenin çevresinde spektrum kaleydoskopu. |
+| ![Komut paleti](docs/images/palette.png) | ![TV modu](docs/images/tv.png) |
+| **Komut paleti** (Ctrl+K): komutlar, şarkılar, albümler, temalar ve cihazlar tek kutuda. | **TV modu** (F11): plak ve kapağın gezinen renkleri. |
+| ![Görselleştirme, Galaksi modu](docs/images/visuals-galaxy.png) | ![Görselleştirme, Ufuk modu](docs/images/visuals-horizon.png) |
+| **Görsel > Galaksi**: her yıldız bir banda bağlı. | **Görsel > Ufuk**: güneşin önünde spektrumdan tepeler. |
+| ![Dinleme kartı](docs/images/card.png) | |
+| **Dinleme kartı** (örnek verilerle). | |
 | ![Görselleştirici, Tünel modu](docs/images/visuals-tunnel.png) | ![Görselleştirici, Gürlük modu](docs/images/visuals-loudness.png) |
 | **Görsel > Tünel**: geçmiş spektrumlar merkeze doğru uçar. | **Görsel > Gürlük**: VU ibreleri, anlık / kısa süreli / bütünleşik LUFS ve gerçek tepe. |
 
@@ -173,6 +199,8 @@ Kaldırma: Components sayfasında Nova'yı kaldır ve başka bir arayüz modül�
 | Delete | Seçili parçaları kaldır |
 | Ctrl+A | Tümünü seç |
 | Ctrl+F | Ara |
+| Ctrl+K | Komut paleti |
+| Ctrl+B | A-B tekrarı: A koy, B koy, temizle |
 | Ctrl+Z / Ctrl+Y | Playlist değişikliğini geri al / yinele |
 | F2 | Playlist'i yeniden adlandır |
 | Tab / Shift+Tab | Sonraki / önceki denetim (Space ya da Enter basar; ↑ / ↓ açık listede gezinir) |
@@ -182,7 +210,7 @@ Kaldırma: Components sayfasında Nova'yı kaldır ve başka bir arayüz modül�
 
 ### Ayarlar (☰ > Ayarlar)
 
-- **Görünüm:** dil, spektrum, dalga biçimli seekbar, pencere modu, kütüphane görünümü.
+- **Görünüm:** dil, spektrum, dalga biçimli seekbar, pencere modu, kütüphane görünümü, TV modu efektleri.
 - **Temalar:** karta tıklayınca uygulanır; *Tema klasörünü aç…*, *Paketi dışa aktar…*, *Paket içe aktar…*.
 - **Tasarım:** renkler, stil, köşeler, spektrum, ışıltı, arka plan; *Tema olarak kaydet…*.
 - **Hub:** aç/kapa, mod, konum (alt / üst), stil, boyut, hiza, katman, kapatınca görev çubuğuna küçült.
@@ -193,7 +221,7 @@ Kaldırma: Components sayfasında Nova'yı kaldır ve başka bir arayüz modül�
 - **İstekler ve Discord:** istekleri önce onayla, istenebilecek en uzun parça, yasaklı kullanıcılar,
   yasaklı kelimeler ve parçalar, çalma geçmişini kaydet, Discord Rich Presence ve uygulama kimliği,
   onay bekleyen istekler listesi. Yazı satırları tıklanınca düzenleme kutusu açar (Enter kaydeder, Esc vazgeçer).
-- **Servisler:** ListenBrainz scrobble ve anahtarı, güncelleme denetimi, kapakları internette bulma, Wikipedia'dan sanatçı bilgisi, ayar yedeği, çökme raporu.
+- **Servisler:** ListenBrainz scrobble ve anahtarı, güncelleme denetimi, kapakları internette bulma, Wikipedia'dan sanatçı bilgisi, dinleme günlüğü, ayar yedeği, çökme raporu.
 - **Sütunlar:** özel liste sütunları: ekle, sil, yukarı taşı, genişlik; düzenlemek için ada ya da desene tıkla.
 
 Görsel ayarların her biri, neyi değiştirdiğini gösteren küçük bir çizimden seçilir (görüntülerdeki arayüz İngilizce):
@@ -348,6 +376,8 @@ ve **Ayarlar > Görünüm > Dil**'den seç.
 | `nova\waveforms\` | çalınan parçaların dalga biçimleri, yalnızca dalga biçimli seekbar açıksa (en çok 50 MB) |
 | `nova\bio\` | açtığın sanatçıların Wikipedia özetleri ve fotoğrafları, yalnızca sanatçı bilgisi açıksa |
 | `nova\plays.txt` | her parçanın kaç kez çalındığı (sayı ve dosya yolu) |
+| `nova\listens.txt` | dinleme günlüğü: sayılan her çalmanın tarihi, dinlenen saniye, sanatçı, başlık, albüm, tür, biçim ve dosya yolu; yalnızca açıkken |
+| `nova\cards\` | hazırladığın dinleme kartları |
 | `nova\scrobble-queue.txt` | ListenBrainz'e henüz gönderilmemiş dinlemeler, yalnızca scrobble açıkken |
 | `nova-panic.log` | varsa son çökmenin nedeni |
 | Albüm klasöründe `cover.jpg` (profilin dışında) | *Kapağı internette bul* ile istediğin kapak; var olan bir dosyanın üstüne asla yazılmaz |
@@ -364,7 +394,7 @@ powershell -File package.ps1   # derler ve dist\foo_nova.fb2k-component dosyası
 
 Kaynak haritası: `lib.rs` (bileşen girişi), `fb.rs` (foobar2000 servisleri, elle yazılmış vtable'lar), `ui.rs`
 (user_interface, pencere işlemcisi), `app.rs` (durum ve girdi), `draw.rs` / `gfx.rs` (Direct2D çizimi),
-`vis.rs` / `bank.rs` (görselleştirmeler, filtre bankası), `library.rs`, `cols.rs` (özel sütunlar), `plays.rs` (çalma sayacı), `cover.rs` (kapak arama), `loud.rs` (gürlük ölçer), `bio.rs` (sanatçı bilgisi), `taskbar.rs`, `qr.rs`, `hub.rs`, `settings.rs`, `designer.rs`, `theme.rs`, `lang.rs`, `web.rs` / `api.rs`
+`vis.rs` / `bank.rs` (görselleştirmeler, filtre bankası), `library.rs`, `cols.rs` (özel sütunlar), `plays.rs` (çalma sayacı), `diary.rs` (dinleme günlüğü), `card.rs` (dinleme kartı), `health.rs`, `palette.rs` (Ctrl+K), `profile.rs` (ses profilleri), `tv.rs`, `abloop.rs`, `cue.rs`, `cover.rs` (kapak arama), `loud.rs` (gürlük ölçer), `bio.rs` (sanatçı bilgisi), `taskbar.rs`, `qr.rs`, `hub.rs`, `settings.rs`, `designer.rs`, `theme.rs`, `lang.rs`, `web.rs` / `api.rs`
 (HTTP sunucusu ve API), `npfile.rs`, `net.rs` (HTTPS), `scrobble.rs`, `update.rs`, `backup.rs`, `services.rs`. Mimari notları: [docs/MIMARI.md](docs/MIMARI.md).
 
 foobar2000 SDK'sı yalnızca ikili arayüz için başvuru olarak kullanıldı; hiçbir parçası bu kodda yok.
