@@ -15,6 +15,9 @@ repaints only what changed.
 - **Now playing:** large cover, title / artist / album / year, format line (e.g. FLAC · 24-bit · 44.1 kHz),
   synced lyrics from `.lrc` files and tags; missing ones are downloaded from LRCLIB (lrclib.net) once and
   saved to `profile\lyrics` (switch: Settings > Appearance > Download lyrics), seek bar, volume, playback order.
+- **Lyrics:** click a synced line to go there (TV mode too), turn the wheel to read ahead; Enhanced LRC files with word
+  times colour each word as it is sung. Right-click the lyrics to search LRCLIB by hand, use another result, shift the
+  lyrics by 0.5 s (only files in `profile\lyrics`) or remove them.
 - **Signal path:** the small icon after the format line opens the way from file to device: source format, the
   file's gain tags, the ReplayGain mode, the active DSPs and the output device.
 - **Playlists:** a playlist selector (double-click renames) with a **+** button for add files / folder /
@@ -297,6 +300,7 @@ or your own network.
 | Service | Default | Switch | What is sent, and where |
 |---|---|---|---|
 | Lyrics download | on | Settings > Appearance > Download lyrics | Artist and title of a track that has no lyrics, to `lrclib.net`. |
+| Lyrics search | only when you ask | Right-click the lyrics > Search lyrics online / Use another result | The artist and title you enter (or those of the track), to `lrclib.net`. |
 | Scrobbling | off | Settings > Services > Scrobble to ListenBrainz | Artist, title, album and length of the track, the time it started and your token, to `api.listenbrainz.org`. |
 | Update check | off | Settings > Services > Check for updates | One request a day at start-up to `api.github.com` for Nova's newest release tag. No data about you or your music. |
 | Cover search | off | Settings > Services > Find covers online | Only when you click *Find cover online*: the album artist and title to `musicbrainz.org` (at most one request a second), then the chosen release id to `coverartarchive.org`. |

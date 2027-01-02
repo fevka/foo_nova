@@ -43,6 +43,8 @@ mod stats;
 mod cols;
 mod cover;
 mod lyrics;
+mod lrc;
+mod lyrui;
 mod net;
 mod scrobble;
 mod services;

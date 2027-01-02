@@ -94,6 +94,8 @@ pub enum Hit {
     Signal,
     /// A row of the command palette.
     Pal(usize),
+    /// A synced lyric line: a click goes there.
+    Lyric(usize),
 }
 impl Hit {
     pub fn clickable(self) -> bool {
@@ -113,6 +115,8 @@ pub enum PopKind {
     Sleep,
     /// Source, ReplayGain, DSPs and output of the playing track (read only).
     Signal,
+    /// Results of a lyrics search.
+    Lyrics,
 }
 
 pub struct Pop {
@@ -151,6 +155,7 @@ pub enum Popup {
     LibMenu(i32, i32, crate::library::LibTarget),
     /// Right-click on the now-playing cover while it shows none: "Find cover online".
     CoverMenu(i32, i32),
+    LyricsMenu(i32, i32),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -372,6 +377,16 @@ pub struct Lyrics {
     pub height: Option<(f32, f32)>,
     /// Unsynced lyrics scrolled by hand: the offset stays until the next track.
     pub manual: Option<f32>,
+    /// Synced lyrics scrolled by hand: the line in the middle, until a few seconds after the last turn.
+    pub browse: Option<f32>,
+    /// Word times per line (empty without any), and how much of the current line is sung, in bytes.
+    pub words: Vec<crate::lrc::Words>,
+    pub sung: usize,
+    /// The file in profile\lyrics they come from, if they do, and its [offset:].
+    pub file: Option<std::path::PathBuf>,
+    pub offset: i64,
+    /// Results of the last search for this track.
+    pub found: Vec<crate::lyrics::Found>,
 }
 
 pub struct CoverSlot {
@@ -419,7 +434,7 @@ pub struct App {
     pub web_on: bool,
     pub bars: Vec<f32>,
     pub show_spectrum: bool,
-    timer: u32, // interval in ms, 0 = off
+    pub timer: u32, // interval in ms, 0 = off
     pre_mute: f32,
     nova_pl: Option<usize>, // the "Nova" playlist play_album made
     edit_font_scale: f32,
@@ -796,6 +811,10 @@ impl App {
         if self.mode != Mode::Full {
             return self.invalidate_all(); // small (Mini) or rarely updated (Tv): repaint everything
         }
+        self.invalidate_part(r);
+    }
+    /// Only `r`, in every mode.
+    pub fn invalidate_part(&self, r: Rect) {
         let s = self.g.scale();
         let rc = RECT {
             left: (r.l * s).floor() as i32 - 1,
@@ -827,7 +846,7 @@ impl App {
             self.ab = Default::default();
             self.vis.loud.reset(); // integrated loudness and peaks belong to one track
         }
-        if flags & (NEW_TRACK | STOP) != 0 && self.pop.as_ref().is_some_and(|p| p.kind == PopKind::Signal) {
+        if flags & (NEW_TRACK | STOP) != 0 && self.pop.as_ref().is_some_and(|p| matches!(p.kind, PopKind::Signal | PopKind::Lyrics)) {
             self.close_pop(); // it describes the previous track
         }
         if flags & (NEW_TRACK | STOP | PAUSE) != 0 {
@@ -1064,6 +1083,8 @@ impl App {
         match id {
             TIMER_ID => self.on_timer(),
             crate::sleep::TIMER_SLEEP => self.sleep_timer(),
+            crate::lyrui::TIMER_WORD => self.lyric_timer(),
+            crate::lyrui::TIMER_BACK => self.lyric_back(),
             TIMER_TIP => {
                 unsafe { KillTimer(self.hwnd, TIMER_TIP) };
                 if self.mode == Mode::Full && self.tip_text(self.hover).is_some() {
@@ -1128,7 +1149,7 @@ impl App {
         }
     }
 
-    fn refresh_now_playing(&mut self) {
+    pub fn refresh_now_playing(&mut self) {
         let (Some(pb), Some(tf)) = (&self.pb, &self.np_tf) else { return };
         let mut s = PfcStr::new();
         if !pb.format(tf, &mut s) || !pb.is_playing() {
@@ -1749,19 +1770,21 @@ impl App {
     }
 
     // ---------- lyrics ----------
-    fn load_lyrics(&mut self, tag: &str) {
+    pub fn load_lyrics(&mut self, tag: &str) {
         self.lyrics = Lyrics { path: self.np.path.clone(), ..Default::default() };
-        let text = self.find_lrc().or_else(|| (!tag.trim().is_empty()).then(|| tag.to_string()));
-        if let Some(t) = text {
-            let (synced, lines) = parse_lrc(&t);
-            self.lyrics.synced = synced;
-            if !synced {
-                self.lyrics.text = lines.iter().map(|l| l.1.as_str()).collect::<Vec<_>>().join("\n");
+        let saved = self.find_lrc();
+        let blank = saved.as_ref().is_some_and(|f| f.1.trim().is_empty()); // removed by hand: not downloaded again
+        let text = saved.filter(|_| !blank).map(|f| (Some(f.0), f.1)).or_else(|| (!tag.trim().is_empty()).then(|| (None, tag.to_string())));
+        let own = self.lyrics_file();
+        if let Some((file, t)) = text {
+            let l = crate::lrc::parse(&t);
+            if !l.synced {
+                self.lyrics.text = l.lines.iter().map(|l| l.1.as_str()).collect::<Vec<_>>().join("\n");
             }
-            self.lyrics.lines = lines;
-        } else if self.lyrics_online && !self.np.path.is_empty() {
-            if let Some(prof) = fb::profile_path() {
-                let dest = std::path::Path::new(&prof).join("lyrics").join(format!("{}.lrc", self.lrc_name()));
+            self.lyrics.file = file.filter(|f| own.as_ref().is_some_and(|o| o.parent() == f.parent()));
+            (self.lyrics.synced, self.lyrics.lines, self.lyrics.words, self.lyrics.offset) = (l.synced, l.lines, l.words, l.offset);
+        } else if self.lyrics_online && !blank {
+            if let Some(dest) = own {
                 crate::lyrics::fetch(self.hwnd, &self.np.artist, &self.np.title, self.np.length, dest);
             }
         }
@@ -1769,26 +1792,16 @@ impl App {
     }
     /// LRCLIB answered for the playing track: show it unless the track has lyrics already.
     pub fn on_lyrics_ready(&mut self) {
+        if let Some((path, found)) = crate::lyrics::take_found() {
+            self.lyrics_found(path, found);
+        }
         if self.lyrics.lines.is_empty() {
             self.load_lyrics("");
         }
     }
-    fn lrc_name(&self) -> String {
+    pub fn lrc_name(&self) -> String {
         let safe = |s: &str| s.chars().map(|c| if "\\/:*?\"<>|".contains(c) { '_' } else { c }).collect::<String>();
         format!("{} - {}", safe(&self.np.artist), safe(&self.np.title))
-    }
-    fn find_lrc(&self) -> Option<String> {
-        let p = std::path::Path::new(&self.np.path);
-        let dir = p.parent()?;
-        let name = self.lrc_name();
-        let at = format!("{name}.lrc");
-        let mut cands = vec![p.with_extension("lrc"), dir.join(&at)];
-        if let Some(prof) = fb::profile_path() {
-            let lib = std::path::Path::new(&prof).join("lyrics");
-            cands.push(lib.join(&at));
-            cands.push(lib.join(format!("{name}.txt"))); // plain text, as other lyrics plugins save it
-        }
-        cands.into_iter().find_map(|c| std::fs::read(c).ok()).map(|b| decode_text(&b))
     }
     /// Recomputes the current synced line; invalidates the lyrics area when it changes.
     pub fn update_lyric_line(&mut self, force: bool) {
@@ -1804,17 +1817,21 @@ impl App {
             }
             return;
         }
-        let t = self.pos + 0.15;
+        let t = self.pos + self.lyrics.lead();
         let cur = self.lyrics.lines.partition_point(|(ts, _)| *ts <= t).checked_sub(1);
         if cur != self.lyrics.current || force {
             let moved = cur != self.lyrics.current;
             self.lyrics.current = cur;
             self.invalidate(self.lyrics_rect());
             self.tvwin_dirty();
+            if moved {
+                self.hover_again();
+            }
             if moved && self.web_on && self.ov.lyric {
                 self.publish_web(); // the overlay shows the line
             }
         }
+        self.lyric_words();
     }
 
     /// Scroll offset of unsynced lyrics of height `th` in a box `inner_h` high: set by hand, else it
@@ -1919,7 +1936,7 @@ impl App {
             if self.mode == Mode::Mini && self.seek_rect().inset(0.0, -6.0).contains(x, y) {
                 return Hit::Seek;
             }
-            return Hit::None;
+            return self.lyric_hit(x, y).map_or(Hit::None, Hit::Lyric);
         }
         if let Some(p) = &self.pop {
             if p.rect.contains(x, y) {
@@ -1982,6 +1999,9 @@ impl App {
         }
         if self.bio_link().is_some_and(|r| r.contains(x, y)) {
             return Hit::BioLink;
+        }
+        if let Some(i) = self.lyric_hit(x, y) {
+            return Hit::Lyric(i);
         }
         if self.scrollbar().inset(-4.0, 0.0).contains(x, y) && self.content_h() > self.list().h() {
             return Hit::Scrollbar;
@@ -2140,7 +2160,7 @@ impl App {
         };
         (self.pl.playlist, at.unwrap_or(usize::MAX))
     }
-    fn open_pop(&mut self, kind: PopKind) {
+    pub fn open_pop(&mut self, kind: PopKind) {
         let mut items: Vec<(String, bool)> = Vec::new();
         let mut devs = Vec::new();
         match kind {
@@ -2183,6 +2203,7 @@ impl App {
                 items = (0..n).map(|i| (crate::lang::tr(crate::library::SORTS[i]).to_string(), i as u32 == self.lib.sort)).collect();
             }
             PopKind::Signal => items = self.signal_rows(),
+            PopKind::Lyrics => items = self.lyrics_pop_rows(),
             PopKind::Device => {
                 (items, devs) = self.device_rows();
             }
@@ -2204,6 +2225,11 @@ impl App {
             let (b, w) = (self.sig_btn, 450.0f32);
             let l = (b.cx() - w / 2.0).clamp(8.0, (self.w - w - 8.0).max(8.0));
             Rect::new(l, b.b + 8.0, l + w, (b.b + 8.0 + h).min(self.h - BOTTOM - 6.0))
+        } else if kind == PopKind::Lyrics {
+            // over the lyrics box, higher up when the list is longer than that
+            let (b, floor) = (self.lyrics_rect(), self.h - BOTTOM - 6.0);
+            let t = b.t.min(floor - h).max(TOP + 6.0);
+            Rect::new(b.l, t, (b.l + 640.0).min(self.w - 8.0), (t + h).min(floor))
         } else {
             let order = kind != PopKind::Device; // the sleep list opens from the order list, above the same button
             let b = self.btn(if order { Hit::Order } else { Hit::Device });
@@ -2257,6 +2283,7 @@ impl App {
                 }
             }
             PopKind::Signal => {}
+            PopKind::Lyrics => self.run_later(crate::palette::Cmd::LyricsPick(i)), // saving may ask something
             PopKind::LibSort => {
                 self.lib.sort = i as u32;
                 self.lib.sel = None;
@@ -2298,6 +2325,11 @@ impl App {
             Hit::NpRate(_) => self.invalidate(self.np_stars().unwrap_or_default()),
             Hit::NpArtist => self.invalidate(self.bio_chip().unwrap_or_default().inset(-6.0, -6.0)),
             Hit::BioLink => self.invalidate(self.lyrics_rect()),
+            Hit::Lyric(i) => {
+                if let Some(r) = self.lyric_rows() {
+                    self.invalidate_part(r.row(i));
+                }
+            }
             Hit::Signal => self.invalidate(self.sig_btn.inset(-6.0, -6.0)),
             Hit::Group(i) => self.invalidate(self.group_row_rect(i)),
             Hit::LibTab(_) | Hit::LibSort => self.invalidate(Rect::new(self.main().l, self.main().t, self.main().r, self.main().t + crate::library::HEAD)),
@@ -2510,6 +2542,7 @@ impl App {
             Hit::NpRate(n) => self.rate_playing(n),
             Hit::NpArtist => self.bio_toggle(),
             Hit::BioLink => self.bio_open_link(),
+            Hit::Lyric(i) => self.lyric_seek(i),
             Hit::AlbumPlay => {
                 if let Some(ai) = self.lib.open {
                     self.play_album(ai, 0);
@@ -2727,6 +2760,11 @@ impl App {
             self.close_pop();
             return i.filter(|&i| i < n).map(|i| Popup::TabMenu(p.x, p.y, i));
         }
+        let over_pop = self.pop.as_ref().is_some_and(|p| p.rect.contains(x, y));
+        if self.mode == Mode::Full && self.np.valid && self.bio.is_none() && !over_pop && self.lyrics_rect().contains(x, y) {
+            self.close_pop();
+            return Some(Popup::LyricsMenu(p.x, p.y));
+        }
         match self.hit(x, y) {
             Hit::Album(vi) => {
                 if let Some(&ai) = self.lib.visible.get(vi) {
@@ -2936,6 +2974,9 @@ impl App {
                 let off = self.lyrics_offset(th, inner_h) - notches * 48.0;
                 self.lyrics.manual = Some(off.clamp(0.0, (th - inner_h).max(0.0)));
                 self.invalidate(lr);
+            } else if self.lyrics.synced {
+                self.lyric_wheel(notches);
+                self.on_move(x, y); // another line is under the mouse now
             }
             return;
         }
@@ -3451,73 +3492,6 @@ pub fn decode_text(b: &[u8]) -> String {
     }
 }
 
-/// LRC: "[mm:ss.xx]text" (several tags per line allowed), "[offset:+/-ms]".
-/// Returns (synced, lines); unsynced text yields one entry per line with time 0.
-/// Enhanced LRC puts word times like `<00:12.34>` inside a line; drop them, keeping the words.
-/// shortcut: word times are dropped, not used for word-by-word highlighting; keep them if karaoke highlighting is added.
-fn strip_word_times(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while let Some(i) = rest.find('<') {
-        out.push_str(&rest[..i]);
-        let tail = &rest[i + 1..];
-        match tail.find('>') {
-            Some(j) if j > 0 && tail[..j].contains(':') && tail[..j].bytes().all(|b| b.is_ascii_digit() || b == b':' || b == b'.') => {
-                rest = &tail[j + 1..];
-            }
-            _ => {
-                out.push('<');
-                rest = tail;
-            }
-        }
-    }
-    out.push_str(rest);
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-pub fn parse_lrc(text: &str) -> (bool, Vec<(f64, String)>) {
-    let mut out = Vec::new();
-    let mut offset = 0.0;
-    let mut plain = Vec::new();
-    for raw in text.lines() {
-        let mut rest = raw.trim();
-        let mut times = Vec::new();
-        while let Some(stripped) = rest.strip_prefix('[') {
-            let Some(end) = stripped.find(']') else { break };
-            let tag = &stripped[..end];
-            rest = stripped[end + 1..].trim_start();
-            if let Some(v) = tag.strip_prefix("offset:") {
-                offset = v.trim().parse::<f64>().unwrap_or(0.0) / 1000.0;
-            } else if let Some((m, s)) = tag.split_once(':') {
-                if let (Ok(m), Ok(s)) = (m.trim().parse::<f64>(), s.trim().replace(':', ".").parse::<f64>()) {
-                    times.push(m * 60.0 + s);
-                }
-            }
-        }
-        if times.is_empty() {
-            if !raw.trim_start().starts_with('[') {
-                plain.push(raw.trim().to_string());
-            }
-        } else {
-            let text = strip_word_times(rest);
-            for t in times {
-                out.push((t, text.clone()));
-            }
-        }
-    }
-    if out.is_empty() {
-        while plain.last().is_some_and(|l| l.is_empty()) {
-            plain.pop();
-        }
-        return (false, plain.into_iter().map(|l| (0.0, l)).collect());
-    }
-    for l in &mut out {
-        l.0 = (l.0 - offset).max(0.0);
-    }
-    out.sort_by(|a, b| a.0.total_cmp(&b.0));
-    (true, out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3535,22 +3509,6 @@ mod tests {
         assert_eq!(lru_excess(v(), 10, 200), Vec::<&str>::new());
         assert_eq!(lru_excess(v(), 10, 60), ["a"]); // the oldest goes first, and no more than needed
         assert_eq!(lru_excess(v(), 1, 200), ["a", "b"]);
-    }
-
-    #[test]
-    fn lrc_parse() {
-        let (synced, l) = parse_lrc("[ti:x]\n[offset:500]\n[00:01.50][00:10.00]Hello\n[00:05.25] World\n");
-        assert!(synced);
-        assert_eq!(l.len(), 3);
-        assert_eq!(l[0], (1.0, "Hello".to_string()));
-        assert_eq!(l[1].1, "World");
-        assert!((l[2].0 - 9.5).abs() < 1e-9);
-        let (_, e) = parse_lrc("[00:12.00]<00:12.00>Hello <00:12.50>big <00:13.10>world<00:14.00>\n[00:15.00]a <b> c\n");
-        assert_eq!(e[0], (12.0, "Hello big world".to_string()));
-        assert_eq!(e[1].1, "a <b> c");
-        let (s2, p) = parse_lrc("line one\nline two\n\n");
-        assert!(!s2);
-        assert_eq!(p.len(), 2);
     }
 
     #[test]

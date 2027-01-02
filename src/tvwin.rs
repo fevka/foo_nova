@@ -121,7 +121,12 @@ impl App {
     /// Repaints only the turning record.
     pub fn tvwin_dirty_disc(&self) {
         if let Some(w) = &self.tvwin {
-            let (r, s) = (crate::tv::disc(w.w, w.h).inset(-5.0, -5.0), w.g.scale());
+            self.tvwin_dirty_part(crate::tv::disc(w.w, w.h).inset(-5.0, -5.0));
+        }
+    }
+    pub fn tvwin_dirty_part(&self, r: Rect) {
+        if let Some(w) = &self.tvwin {
+            let s = w.g.scale();
             let rc = RECT { left: (r.l * s) as i32, top: (r.t * s) as i32, right: (r.r * s) as i32 + 1, bottom: (r.b * s) as i32 + 1 };
             unsafe { InvalidateRect(w.hwnd, &rc, 0) };
         }
@@ -135,7 +140,7 @@ impl App {
         swap(&mut self.hover, &mut w.hover);
     }
     /// Runs `f` as if the TV window were the main window in TV mode.
-    fn as_tvwin<R>(&mut self, f: impl FnOnce(&mut App) -> R) -> Option<R> {
+    pub fn as_tvwin<R>(&mut self, f: impl FnOnce(&mut App) -> R) -> Option<R> {
         let mut w = self.tvwin.take()?;
         let mode = std::mem::replace(&mut self.mode, Mode::Tv);
         self.tvwin_swap(&mut w);
@@ -172,7 +177,7 @@ impl App {
         }
     }
     fn tvwin_move(&mut self, x: f32, y: f32) {
-        let hit = self.as_tvwin(|a| if a.btn(Hit::ModeFull).contains(x, y) { Hit::ModeFull } else { Hit::None });
+        let hit = self.as_tvwin(|a| if a.btn(Hit::ModeFull).contains(x, y) { Hit::ModeFull } else { a.lyric_hit(x, y).map_or(Hit::None, Hit::Lyric) });
         if let (Some(h), Some(w)) = (hit, self.tvwin.as_mut()) {
             if w.hover != h {
                 w.hover = h;
@@ -237,6 +242,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         let s = GetDpiForWindow(h).max(96) as f32 / 96.0;
         ((lp as i16) as f32 / s, ((lp >> 16) as i16) as f32 / s)
     };
+    let hover = || with_app(|a| a.tvwin.as_ref().map(|w| w.hover)).flatten().unwrap_or(Hit::None);
     match msg {
         WM_PAINT => {
             let mut ps: PAINTSTRUCT = zeroed();
@@ -306,12 +312,23 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         WM_LBUTTONDOWN => {
             let (x, y) = xy();
             with_app(|a| a.tvwin_move(x, y));
-            if with_app(|a| a.tvwin.as_ref().is_some_and(|w| w.hover == Hit::ModeFull)) == Some(true) {
-                PostMessageW(h, WM_CLOSE, 0, 0);
+            match hover() {
+                Hit::ModeFull => {
+                    PostMessageW(h, WM_CLOSE, 0, 0);
+                }
+                Hit::Lyric(i) => {
+                    with_app(|a| a.lyric_seek(i));
+                }
+                _ => {}
             }
         }
-        WM_LBUTTONDBLCLK => {
+        // two quick clicks on a line are not meant to close the window
+        WM_LBUTTONDBLCLK if !matches!(hover(), Hit::Lyric(_)) => {
             PostMessageW(h, WM_CLOSE, 0, 0);
+        }
+        WM_SETCURSOR if (lp & 0xFFFF) == 1 && hover().clickable() => {
+            SetCursor(LoadCursorW(null_mut(), IDC_HAND as *const u16));
+            return 1;
         }
         WM_KEYDOWN if wp == VK_ESCAPE as usize || wp == VK_F11 as usize => {
             PostMessageW(h, WM_CLOSE, 0, 0);

@@ -14,6 +14,66 @@ static ASKED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 /// Number of the newest lookup: an older one still waiting out its delay gives up.
 static SEQ: AtomicU32 = AtomicU32::new(0);
 
+/// First line of the files Nova writes: those it may replace without asking. CHOSEN: picked by hand, see find_lrc.
+pub const MARK: &str = "[re:Nova";
+pub const CHOSEN: &str = "[re:Nova chosen]";
+
+/// One result of a search by hand.
+pub struct Found {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub secs: f64,
+    pub synced: bool,
+    pub text: String,
+    /// Shown now.
+    pub used: bool,
+}
+type Answer = (String, Option<Vec<Found>>);
+/// The finished search for the window: the track it was for and the results (None: no connection).
+static FOUND: Mutex<Option<Answer>> = Mutex::new(None);
+static SEARCH: AtomicU32 = AtomicU32::new(0);
+pub fn take_found() -> Option<Answer> {
+    FOUND.lock().ok()?.take()
+}
+
+/// A search the user asked for: runs whatever the download switch says. A newer one replaces it.
+pub fn search(hwnd: *mut c_void, artist: &str, title: &str, secs: f64, track: &str) {
+    let seq = SEARCH.fetch_add(1, Ordering::AcqRel) + 1;
+    let mut path = format!("/api/search?track_name={}", enc(title.trim()));
+    if !artist.trim().is_empty() {
+        path += &format!("&artist_name={}", enc(artist.trim()));
+    }
+    let (track, hwnd) = (track.to_string(), hwnd as usize);
+    let _ = std::thread::Builder::new().name("nova-lyrics".into()).stack_size(256 * 1024).spawn(move || {
+        let found = get("lrclib.net", &path).and_then(|b| results(&b, secs));
+        if SEARCH.load(Ordering::Acquire) != seq {
+            return;
+        }
+        if let Ok(mut f) = FOUND.lock() {
+            *f = Some((track, found));
+        }
+        unsafe { crate::win::PostMessageW(hwnd as _, WM_LYRICS_READY, 0, 0) };
+    });
+}
+
+/// Everything with a text in a /api/search answer: synced first, then the closest length.
+fn results(json: &str, secs: f64) -> Option<Vec<Found>> {
+    let Json::Arr(items) = parse(json)? else { return None };
+    let mut v: Vec<Found> = items
+        .iter()
+        .filter_map(|it| {
+            let s = |k: &str| it.get(k).and_then(Json::str).unwrap_or("").trim().to_string();
+            let (synced, plain) = (s("syncedLyrics"), s("plainLyrics"));
+            let (synced, text) = if synced.is_empty() { (false, plain) } else { (true, synced) };
+            let secs = it.get("duration").and_then(Json::num).unwrap_or(0.0);
+            (!text.is_empty()).then(|| Found { title: s("trackName"), artist: s("artistName"), album: s("albumName"), secs, synced, text, used: false })
+        })
+        .collect();
+    v.sort_by(|a, b| b.synced.cmp(&a.synced).then((a.secs - secs).abs().total_cmp(&(b.secs - secs).abs())));
+    Some(v)
+}
+
 /// Starts a lookup for a track without lyrics; posts WM_LYRICS_READY to `hwnd` when a file was saved.
 pub fn fetch(hwnd: *mut c_void, artist: &str, title: &str, secs: f64, dest: PathBuf) {
     if artist.trim().is_empty() || title.trim().is_empty() {
@@ -40,10 +100,13 @@ pub fn fetch(hwnd: *mut c_void, artist: &str, title: &str, secs: f64, dest: Path
         let path = format!("/api/search?artist_name={}&track_name={}", enc(&artist), enc(&title));
         let Some(body) = get("lrclib.net", &path) else { return forget() };
         let Some(text) = pick(&body, &artist, &title, secs) else { return }; // a definite "no lyrics" stays cached
+        if dest.exists() {
+            return; // the user chose or removed the lyrics in the meantime
+        }
         if let Some(dir) = dest.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        if crate::npfile::write_atomic(&dest, text.as_bytes()).is_ok() {
+        if crate::npfile::write_atomic(&dest, format!("{MARK}]\n{text}").as_bytes()).is_ok() {
             unsafe { crate::win::PostMessageW(hwnd as _, WM_LYRICS_READY, 0, 0) };
         }
     });
@@ -275,6 +338,18 @@ mod tests {
         assert_eq!(p("[]", 200.0), None);
         assert_eq!(p(r#"[{"artistName":"Björk","trackName":"Jóga","instrumental":true,"plainLyrics":null,"syncedLyrics":null}]"#, 1.0), None);
         assert!(p("[{", 1.0).is_none()); // broken JSON
+    }
+
+    #[test]
+    fn lists_results() {
+        let j = r#"[{"trackName":"A","artistName":"X","albumName":"L","duration":100,"plainLyrics":"p","syncedLyrics":null},
+            {"trackName":"B","duration":150,"syncedLyrics":"[00:01.00]s"},
+            {"trackName":"C","duration":101,"plainLyrics":"p","syncedLyrics":"[00:01.00]t"},
+            {"trackName":"D","instrumental":true,"plainLyrics":null,"syncedLyrics":null}]"#;
+        let v = super::results(j, 100.0).unwrap();
+        assert_eq!(v.iter().map(|f| (f.title.as_str(), f.synced)).collect::<Vec<_>>(), [("C", true), ("B", true), ("A", false)]);
+        assert_eq!((v[2].album.as_str(), v[2].text.as_str()), ("L", "p"));
+        assert!(super::results("<html>", 1.0).is_none() && super::results("[]", 1.0).is_some_and(|v| v.is_empty()));
     }
 
     #[test]

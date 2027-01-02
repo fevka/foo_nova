@@ -194,6 +194,13 @@ struct TextMetrics {
     lines: u32,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct TextRange {
+    start: u32,
+    len: u32,
+}
+
 const IID_D2D1_FACTORY: Guid = Guid(0x06152247, 0x6f50, 0x465a, [0x92, 0x45, 0x11, 0x8b, 0xfd, 0x3b, 0x60, 0x07]);
 const IID_DWRITE_FACTORY: Guid = Guid(0xb859ee5a, 0xd838, 0x4b5b, [0xa2, 0xe8, 0x1a, 0xdc, 0x7d, 0x93, 0xdb, 0x48]);
 const DXGI_FORMAT_B8G8R8A8_UNORM: u32 = 87;
@@ -578,6 +585,28 @@ impl Gfx {
             vcall!(self.rt(), 27, (*const u16, u32, *mut c_void, *const Rect, *mut c_void, u32, u32) -> (),
                 w.as_ptr(), w.len() as u32, f, &r, b, 2, 0)
         };
+    }
+
+    /// Like `text`, with the first `n` bytes of `s` in the colour `first`.
+    pub fn text_split(&mut self, s: &str, n: usize, r: Rect, size: f32, weight: u32, align: Align, first: Color, c: Color) {
+        let f = self.font(size, weight, align, false);
+        if s.is_empty() || f.is_null() {
+            return;
+        }
+        let w = utf16(s);
+        let b = self.brush(c);
+        unsafe {
+            let (mut l, mut b1) = (null_mut(), null_mut());
+            vcall!(self.dw, 18, (*const u16, u32, *mut c_void, f32, f32, *mut *mut c_void) -> HRESULT, w.as_ptr(), w.len() as u32, f, r.w(), r.h(), &mut l);
+            let Some(l) = Com::from(l) else { return };
+            vcall!(self.rt(), 8, (*const Color, *const c_void, *mut *mut c_void) -> HRESULT, &first, std::ptr::null(), &mut b1);
+            if let Some(b1) = Com::from(b1) {
+                // SetDrawingEffect: the layout keeps its own reference; right for every script and direction
+                let range = TextRange { start: 0, len: utf16(s.get(..n).unwrap_or(s)).len() as u32 };
+                vcall!(l, 38, (*mut c_void, TextRange) -> HRESULT, b1.raw(), range);
+            }
+            vcall!(self.rt(), 28, (Pt, *mut c_void, *mut c_void, u32) -> (), Pt { x: r.l, y: r.t }, l.raw(), b, 2);
+        }
     }
 
     /// Width and height of a text in DIPs.

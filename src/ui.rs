@@ -639,6 +639,7 @@ unsafe fn show_popup(h: HWND, p: Popup, scale: f32) {
             }
         }
         Popup::LibMenu(x, y, target) => crate::library::menu(h, x, y, target),
+        Popup::LyricsMenu(x, y) => crate::lyrui::menu(h, x, y),
         Popup::CoverMenu(x, y) => {
             let m = CreatePopupMenu();
             let l = utf16(&format!("{}\0", crate::lang::tr("Find cover online")));
