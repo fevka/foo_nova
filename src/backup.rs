@@ -11,7 +11,7 @@
 //!
 //! Names are `nova.cfg`, `nova/themes/<file>` (.ini and its picture) and `nova/lang/<file>.lang`; anything
 //! else makes the whole file invalid, so a restore can only write into those two folders.
-//! Secrets and machine state never travel: the web access key, the ListenBrainz token, the Last.fm keys, the window
+//! Secrets and machine state never travel: the web access key, the ListenBrainz token, the window
 //! position and the update / crash bookkeeping are left out on export and kept as they are on restore.
 
 use crate::app::App;
@@ -23,7 +23,7 @@ const MAGIC: &str = "NOVA-BACKUP 1";
 /// A file larger than this is not put into a backup, and a backup larger than twice this is not read.
 const MAX_FILE: u64 = 32 << 20;
 /// nova.cfg keys that stay on this machine.
-pub const PRIVATE: [&str; 10] = ["web_key", "lb_token", "lastfm_key", "lastfm_secret", "lastfm_session", "lastfm_user", "update_day", "update_new", "crash_ack", "window"];
+pub const PRIVATE: [&str; 6] = ["web_key", "lb_token", "update_day", "update_new", "crash_ack", "window"];
 
 /// The cfg text without the lines that stay on this machine.
 pub fn public_cfg(text: &str) -> String {
@@ -243,7 +243,7 @@ mod tests {
 
     #[test]
     fn secrets_stay_out() {
-        let cfg = "dark=1\nweb_key=abc\nlb_token=secret\nlastfm_key=k\nlastfm_secret=s\nlastfm_session=x\nlastfm_user=u\ntheme=Neon\nupdate_day=5\nupdate_new=v9\ncrash_ack=7\nweb_keys=kept\nwindow=1,2,3,4,0\nnoequals\n";
+        let cfg = "dark=1\nweb_key=abc\nlb_token=secret\ntheme=Neon\nupdate_day=5\nupdate_new=v9\ncrash_ack=7\nweb_keys=kept\nwindow=1,2,3,4,0\nnoequals\n";
         assert_eq!(public_cfg(cfg), "dark=1\ntheme=Neon\nweb_keys=kept\n");
     }
 }

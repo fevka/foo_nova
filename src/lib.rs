@@ -47,7 +47,6 @@ mod lrc;
 mod lyrui;
 mod net;
 mod scrobble;
-mod lastfm;
 mod radio;
 mod services;
 mod update;

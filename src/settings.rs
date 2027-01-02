@@ -41,8 +41,6 @@ pub const SECTIONS: [&str; 11] = ["Appearance", "Themes", "Designer", "Hub", "St
 const SEC_REQUESTS: usize = 7;
 const SEC_SERVICES: usize = 8;
 const SEC_COLUMNS: usize = 9;
-/// Height of the Services page without an update button and a crash notice.
-const SERVICES_H: f32 = 760.0;
 const WM_FIELD_DONE: u32 = 0x8000 + 21; // WM_APP + 21: a text field's edit box asks to close (wp 1 = keep the text)
 static FIELD_PROC: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
@@ -134,7 +132,6 @@ pub enum Key {
     History,
     Discord,
     Scrobble,
-    LastFm,
     Radio,
     UpdateCheck,
     CoverOnline,
@@ -157,6 +154,8 @@ pub struct Settings {
     /// How far the page is scrolled (only when the window is lower than the page), and its limit.
     scroll: f32,
     scroll_max: f32,
+    /// Height of the Services page, measured while it is drawn: its texts wrap differently in each language.
+    services_h: f32,
     /// The scrollbar thumb is held this far below its top.
     grab: Option<f32>,
     items: Vec<(Rect, Act)>,
@@ -224,7 +223,7 @@ impl Settings {
             return None;
         };
         g.dpi = GetDpiForWindow(hwnd).max(96) as f32;
-        Some(Settings { field: None, hwnd, g, section: 0, hot: None, press: None, anims: crate::anim::Anims::new(), scroll: 0.0, scroll_max: 0.0, grab: None, items: Vec::new(), themes: crate::theme::all(), langs: crate::lang::choices(), lan_ip: None, qr: None })
+        Some(Settings { field: None, hwnd, g, section: 0, hot: None, press: None, anims: crate::anim::Anims::new(), scroll: 0.0, scroll_max: 0.0, services_h: H, grab: None, items: Vec::new(), themes: crate::theme::all(), langs: crate::lang::choices(), lan_ip: None, qr: None })
     }
 }
 
@@ -307,7 +306,6 @@ impl App {
             Key::History => self.stream.history_save,
             Key::Discord => self.stream.discord_on,
             Key::Scrobble => self.svc.lb_on,
-            Key::LastFm => self.svc.lastfm.on,
             Key::Radio => self.svc.radio_on,
             Key::UpdateCheck => self.svc.update_on,
             Key::CoverOnline => self.svc.cover_on,
@@ -344,7 +342,7 @@ impl App {
     }
 
     fn settings_paint(&mut self) {
-        const ALL_KEYS: [Key; 32] = [Key::LastFm, Key::Radio, Key::TvVinyl, Key::TvColors, Key::Diary, Key::Scrobble, Key::UpdateCheck, Key::CoverOnline, Key::ArtistBio, Key::WebOn, Key::Spectrum, Key::Waveform, Key::LyricsOnline, Key::Hub, Key::HubPop, Key::HubCloseMin, Key::HubFullscreen, Key::Lan, Key::Requests, Key::Safe, Key::NpFile, Key::OvCover, Key::OvProgress, Key::OvAlbum, Key::OvTime, Key::AccentCover, Key::OvLyric, Key::OvNext, Key::OvBy, Key::Moderate, Key::History, Key::Discord];
+        const ALL_KEYS: [Key; 31] = [Key::Radio, Key::TvVinyl, Key::TvColors, Key::Diary, Key::Scrobble, Key::UpdateCheck, Key::CoverOnline, Key::ArtistBio, Key::WebOn, Key::Spectrum, Key::Waveform, Key::LyricsOnline, Key::Hub, Key::HubPop, Key::HubCloseMin, Key::HubFullscreen, Key::Lan, Key::Requests, Key::Safe, Key::NpFile, Key::OvCover, Key::OvProgress, Key::OvAlbum, Key::OvTime, Key::AccentCover, Key::OvLyric, Key::OvNext, Key::OvBy, Key::Moderate, Key::History, Key::Discord];
         const ALL_PICKS: [Pick; 18] = [Pick::DCorners, Pick::DBars, Pick::LibMode, Pick::HubStyle, Pick::HubSize, Pick::HubPos, Pick::HubLayer, Pick::HubMode, Pick::HubAlign, Pick::OvStyle, Pick::OvPos, Pick::OvHide, Pick::OvScale, Pick::DStyle, Pick::DGlow, Pick::DBg, Pick::DDim, Pick::ReqMax];
         // only the Requests & Discord page reads these
         let on_requests = self.settings.as_ref().is_some_and(|st| st.section == SEC_REQUESTS);
@@ -370,7 +368,6 @@ impl App {
         let port = crate::web::port();
         let corners = self.theme.corners;
         let (has_token, new_version, crash) = (!self.svc.lb_token.is_empty(), crate::update::available(), self.svc.crash_pending);
-        let (lfm_text, lfm_buttons) = self.svc.lastfm.row();
         let web_key = self.web_key.clone();
         let Some(st) = self.settings.as_mut() else { return };
         let lan_ip = if (st.section == 4 || st.section == 6) && on(Key::Lan) { *st.lan_ip.get_or_insert_with(crate::web::lan_ip) } else { None };
@@ -391,8 +388,8 @@ impl App {
         unsafe { GetClientRect(st.hwnd, &mut rc) };
         let dip = st.g.scale();
         let (ww, wh) = ((rc.right as f32 / dip).max(W), rc.bottom as f32 / dip);
-        // page height: the Services page is longer, by what it has to say
-        let ph = wh.max(if st.section == SEC_SERVICES { SERVICES_H + if new_version.is_some() { 42.0 } else { 0.0 } + if crash { 92.0 } else { 0.0 } } else { H });
+        let ph = wh.max(if st.section == SEC_SERVICES { st.services_h.max(H) } else { H }); // page height
+        let mut services_h = st.services_h;
         st.scroll_max = ph - wh;
         st.scroll = st.scroll.clamp(0.0, st.scroll_max);
         // whole pixels, so text stays sharp
@@ -842,13 +839,6 @@ impl App {
                     button!(Rect::xywh(x1 - 340.0, y + 3.0, 130.0, 25.0), "Remove token", Act::Cmd(crate::services::id::LB_CLEAR));
                 }
                 next!();
-                switch!(Key::LastFm, "Scrobble to Last.fm", tr("Sends the artist, title, album and length of what you play to last.fm. Off: nothing is sent."));
-                label!("Last.fm account", lfm_text);
-                for (i, (label, cmd)) in lfm_buttons.into_iter().enumerate() {
-                    let r = if i == 0 { Rect::xywh(x1 - 200.0, y + 3.0, 200.0, 25.0) } else { Rect::xywh(x1 - 340.0, y + 3.0, 130.0, 25.0) };
-                    button!(r, label, Act::Cmd(cmd));
-                }
-                next!();
                 switch!(Key::Radio, "Internet radio", tr("Finds stations through radio-browser.info. What you search for goes there, and only while the Radio tab is open."));
                 let up_desc = match &new_version {
                     Some(v) => tr("Update available: {v}").replace("{v}", v),
@@ -877,7 +867,9 @@ impl App {
                     button!(Rect::xywh(x0, y, bw, 32.0), "Open log", Act::Cmd(crate::services::id::CRASH_OPEN));
                     button!(Rect::xywh(x0 + bw + 10.0, y, bw, 32.0), "Copy report", Act::Cmd(crate::services::id::CRASH_COPY));
                     button!(Rect::xywh(x0 + (bw + 10.0) * 2.0, y, bw, 32.0), "Dismiss", Act::Cmd(crate::services::id::CRASH_DISMISS));
+                    y += 52.0;
                 }
+                services_h = y - 8.0;
             }
             SEC_COLUMNS => {
                 g.para(tr("Extra playlist columns, each a foobar2000 title formatting pattern such as %bpm%, %mood%, %codec%, %play_count% or %genre%."), Rect::new(x0, y, x1, y + 36.0), 11.5, 400, Align::Left, t.dim);
@@ -952,7 +944,8 @@ impl App {
             g.round(Rect::xywh(ww - 7.0, 3.0 + (wh - 6.0 - len) * scroll / st.scroll_max, 4.0, len), 2.0, t.text.alpha(0.22));
         }
         let moving = st.anims.end();
-        if !st.g.end() {
+        let grew = std::mem::replace(&mut st.services_h, services_h) != services_h;
+        if !st.g.end() || grew {
             unsafe { InvalidateRect(st.hwnd, std::ptr::null(), 0) };
         } else if moving {
             unsafe { SetTimer(st.hwnd, T_ANIM, 10, std::ptr::null()) };
@@ -1211,10 +1204,6 @@ impl App {
                 }
                 Key::Scrobble => {
                     self.svc.lb_on = !self.svc.lb_on;
-                    self.scrobble_configure();
-                }
-                Key::LastFm => {
-                    self.svc.lastfm.on = !self.svc.lastfm.on;
                     self.scrobble_configure();
                 }
                 Key::Radio => self.radio_set(!self.svc.radio_on),

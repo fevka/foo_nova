@@ -39,7 +39,7 @@ const WM_TASKBAR: u32 = 0x8000 + 12; // WM_APP + 12: "TaskbarButtonCreated" that
 /// Messages that must not be lost when they arrive while the app is busy (a menu or a foobar2000
 /// dialog opened from inside an app call). Each gets a one-shot 15 ms timer that posts it again:
 /// reposting at once would spin the message loop at 100% CPU for as long as the dialog is open.
-const RETRY: [u32; 13] = [crate::palette::WM_LATER, WM_EVENTS, WM_REPAINT, WM_RESIZE, WM_DPI_SYNC, WM_TASKBAR, crate::web::WM_WEB, crate::lyrics::WM_LYRICS_READY, crate::img::WM_COVER_READY, crate::cover::WM_COVER_FOUND, crate::bio::WM_BIO_READY, crate::radio::WM_RADIO, crate::lastfm::WM_LASTFM];
+const RETRY: [u32; 12] = [crate::palette::WM_LATER, WM_EVENTS, WM_REPAINT, WM_RESIZE, WM_DPI_SYNC, WM_TASKBAR, crate::web::WM_WEB, crate::lyrics::WM_LYRICS_READY, crate::img::WM_COVER_READY, crate::cover::WM_COVER_FOUND, crate::bio::WM_BIO_READY, crate::radio::WM_RADIO];
 const RETRY_ID: usize = 100;
 unsafe fn retry(h: HWND, msg: u32) {
     if let Some(i) = RETRY.iter().position(|m| *m == msg) {
@@ -340,12 +340,6 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         crate::radio::WM_RADIO => {
             if with_app(|a| a.on_radio()).is_none() {
-                retry(h, msg);
-            }
-            0
-        }
-        crate::lastfm::WM_LASTFM => {
-            if with_app(|a| a.on_lastfm()).is_none() {
                 retry(h, msg);
             }
             0

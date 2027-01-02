@@ -53,7 +53,6 @@ pub enum Cmd {
     Stations,
     /// Plays a stream address: runs without the app borrowed.
     Station(String),
-    Love,
 }
 
 pub struct Entry {
@@ -329,9 +328,6 @@ impl App {
         for (i, m) in crate::vis::MODES.iter().enumerate() {
             add(m, "Visualizer", Cmd::Vis(i as u32));
         }
-        if self.svc.lastfm.keys().is_some() {
-            add("Love this track on Last.fm", "Playback", Cmd::Love);
-        }
         add("Equalizer", "Sound", Cmd::Eq);
         add("All DSPs off", "Sound", Cmd::DspOff);
         if self.np.valid {
@@ -401,7 +397,6 @@ impl App {
                 self.set_mode(Mode::Full);
                 self.set_view(View::Radio);
             }
-            Cmd::Love => self.love_playing(),
             Cmd::Queue => {
                 self.set_mode(Mode::Full);
                 self.set_view(View::Playlist);

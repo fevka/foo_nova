@@ -19,20 +19,12 @@ pub mod id {
     pub const CRASH_DISMISS: u32 = 908;
     pub const LB_PASTE: u32 = 910;
     pub const LB_CLEAR: u32 = 911;
-    // the Last.fm account row (lastfm.rs)
-    pub const LFM_KEY: u32 = 920;
-    pub const LFM_SECRET: u32 = 921;
-    pub const LFM_CONNECT: u32 = 922;
-    pub const LFM_FINISH: u32 = 923;
-    pub const LFM_DISCONNECT: u32 = 924;
-    pub const LFM_REMOVE: u32 = 925;
 }
 
 #[derive(Default)]
 pub struct Svc {
     pub lb_on: bool,
     pub lb_token: String,
-    pub lastfm: crate::lastfm::LastFm,
     /// The Radio tab may ask radio-browser.info (radio.rs).
     pub radio_on: bool,
     pub update_on: bool,
@@ -57,11 +49,6 @@ impl Svc {
         match k {
             "scrobble_lb" => self.lb_on = v == "1",
             "lb_token" => self.lb_token = crate::scrobble::clean_token(v),
-            "scrobble_lastfm" => self.lastfm.on = v == "1",
-            "lastfm_key" => self.lastfm.key = crate::lastfm::clean_key(v),
-            "lastfm_secret" => self.lastfm.secret = crate::lastfm::clean_key(v),
-            "lastfm_session" => self.lastfm.session = crate::lastfm::clean_word(v),
-            "lastfm_user" => self.lastfm.user = crate::lastfm::clean_word(v),
             "radio" => self.radio_on = v == "1",
             "update_check" => self.update_on = v == "1",
             "cover_online" => self.cover_on = v == "1",
@@ -74,7 +61,7 @@ impl Svc {
     }
     pub fn save(&self) -> String {
         format!(
-            "scrobble_lb={}\nlb_token={}\nupdate_check={}\ncover_online={}\ndiary={}\nupdate_day={}\nupdate_new={}\ncrash_ack={}\nscrobble_lastfm={}\nlastfm_key={}\nlastfm_secret={}\nlastfm_session={}\nlastfm_user={}\nradio={}\n",
+            "scrobble_lb={}\nlb_token={}\nupdate_check={}\ncover_online={}\ndiary={}\nupdate_day={}\nupdate_new={}\ncrash_ack={}\nradio={}\n",
             self.lb_on as u8,
             self.lb_token,
             self.update_on as u8,
@@ -83,11 +70,6 @@ impl Svc {
             self.update_day,
             crate::update::available().unwrap_or_default(),
             self.crash_ack,
-            self.lastfm.on as u8,
-            self.lastfm.key,
-            self.lastfm.secret,
-            self.lastfm.session,
-            self.lastfm.user,
             self.radio_on as u8
         )
     }
@@ -213,7 +195,6 @@ pub fn run(cmd: u32) -> bool {
                 a.save_config();
             });
         }
-        id::LFM_KEY..=id::LFM_REMOVE => crate::lastfm::run(cmd),
         _ => return false,
     }
     with_app(|a| a.settings_refresh());
@@ -227,7 +208,7 @@ mod tests {
     #[test]
     fn cfg_roundtrip() {
         let mut s = Svc::default();
-        assert_eq!(s.save(), "scrobble_lb=0\nlb_token=\nupdate_check=0\ncover_online=0\ndiary=1\nupdate_day=0\nupdate_new=\ncrash_ack=0\nscrobble_lastfm=0\nlastfm_key=\nlastfm_secret=\nlastfm_session=\nlastfm_user=\nradio=0\n"); // every service off by default
+        assert_eq!(s.save(), "scrobble_lb=0\nlb_token=\nupdate_check=0\ncover_online=0\ndiary=1\nupdate_day=0\nupdate_new=\ncrash_ack=0\nradio=0\n"); // every service off by default
         for (k, v) in [("scrobble_lb", "1"), ("lb_token", "0123abcd-45ef"), ("update_check", "1"), ("cover_online", "1"), ("update_day", "20000"), ("crash_ack", "17"), ("theme", "Neon")] {
             s.load(k, v);
         }
