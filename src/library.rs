@@ -306,6 +306,8 @@ impl App {
         lib.visible = v;
         if let Some(k) = tab.top() {
             self.lib_open_top(k);
+        } else if tab == LibTab::Health && self.search.is_empty() && self.lib_group_key().as_deref() == Some(crate::health::DUPS) {
+            self.lib_open_dups();
         }
         self.clamp_scroll();
     }
@@ -363,6 +365,7 @@ impl App {
     pub fn lib_row_format(&self, ai: usize) -> &'static str {
         match self.lib.tab.top() {
             Some(k) if ai >= self.lib.real => TOPS[k].1,
+            None if ai >= self.lib.real => crate::dups::ROW,
             _ => "[%tracknumber%]\t%title%\t[%length%]",
         }
     }
@@ -382,9 +385,9 @@ impl App {
         self.lib_refilter();
         self.invalidate(self.main());
     }
-    /// One level up: album page -> its grid (from a top list: the Albums tab) -> the group list.
+    /// One level up: album page -> its grid (from a top list: the Albums tab) -> the group list (the duplicates: at once).
     pub fn lib_back(&mut self) {
-        if let Some(ai) = self.lib.open {
+        if let Some(ai) = self.lib.open.filter(|&ai| ai < self.lib.real || self.lib.group.is_none()) {
             if self.lib.tab.top().is_some() {
                 return self.lib_set_tab(LibTab::Albums);
             }
@@ -550,7 +553,7 @@ impl App {
             self.g.line(b.l + 11.0, b.cy(), b.l + 16.0, b.cy() + 5.0, c, 1.6);
             // back leads to the group's albums from an album page, else to the tab's first level
             let tab = tr(if self.lib.tab.top().is_some() { "Albums" } else { self.lib.tab.label() });
-            let up = if self.lib.open.is_some() { group.as_deref().unwrap_or(tab) } else { tab };
+            let up = if self.lib.open.is_some_and(|ai| ai < self.lib.real) { group.as_deref().unwrap_or(tab) } else { tab };
             self.g.text(up, Rect::new(b.l + 24.0, b.t, b.r - 4.0, b.b), 13.5, SEMIBOLD, Align::Left, c);
             if let (None, Some(name)) = (self.lib.open, &group) {
                 self.g.text(&format!("/   {name}"), Rect::new(b.r + 6.0, b.t, m.r - 420.0, b.b), 13.5, SEMIBOLD, Align::Left, t.text);

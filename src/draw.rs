@@ -898,7 +898,14 @@ impl App {
             } else {
                 self.g.text(&num, Rect::new(r.l + 4.0, r.t, r.l + 34.0, r.b), 12.0, NORMAL, Align::Right, t.faint);
             }
-            self.g.text(&name, Rect::new(r.l + 48.0, r.t, r.r - 80.0, r.b), 13.5, if now { SEMIBOLD } else { NORMAL }, Align::Left, ink);
+            let mut end = r.r - 80.0;
+            let (name, more) = name.split_once('\u{1}').unwrap_or((&name, "")); // a duplicate: its format and folder in a second column
+            if !more.is_empty() {
+                let x = r.l + 48.0 + (end - r.l - 48.0) * 0.4;
+                self.g.text(more, Rect::new(x, r.t, end, r.b), 12.0, NORMAL, Align::Left, t.dim);
+                end = x - 12.0;
+            }
+            self.g.text(name, Rect::new(r.l + 48.0, r.t, end, r.b), 13.5, if now { SEMIBOLD } else { NORMAL }, Align::Left, ink);
             self.g.text(&len, Rect::new(r.r - 80.0, r.t, r.r - 8.0, r.b), 12.5, NORMAL, Align::Right, t.dim);
         }
         self.g.unclip();

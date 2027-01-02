@@ -99,6 +99,7 @@ pub enum Hit {
     BioLink,
     QueueRow(usize),
     QueueClear,
+    QueueSave,
     /// A custom column's name above the playlist rows (index into App::cols).
     ColHead(usize),
     /// The signal path icon next to the format line.
@@ -835,6 +836,7 @@ impl App {
             Hit::LibMode(i) => self.lib_mode_rect(i),
             Hit::VisMode(i) => self.vis_chip(i),
             Hit::NpArtist => self.bio_chip().unwrap_or_default(),
+            Hit::QueueClear | Hit::QueueSave => self.queue_btn(hit == Hit::QueueSave),
             _ => Rect::default(),
         }
     }
@@ -2060,8 +2062,8 @@ impl App {
             if self.new_tab_rect().contains(x, y) {
                 return Hit::NewPl;
             }
-            if self.queue.open && !self.queue.rows.is_empty() && self.queue_clear_rect().contains(x, y) {
-                return Hit::QueueClear;
+            if let Some(h) = [Hit::QueueClear, Hit::QueueSave].into_iter().find(|&h| self.btn(h).contains(x, y)) {
+                return h;
             }
             if let Some(h) = self.col_hit(x, y) {
                 return h;
@@ -2433,7 +2435,7 @@ impl App {
             Hit::Radio(i) | Hit::RadioStar(i) => self.invalidate(self.radio_row_rect(i)),
             Hit::RadioTab(_) | Hit::RadioLang => self.invalidate(Rect::new(self.main().l, self.main().t, self.main().r, self.list().t)),
             Hit::LibTab(_) | Hit::LibSort => self.invalidate(Rect::new(self.main().l, self.main().t, self.main().r, self.main().t + crate::library::HEAD)),
-            Hit::Album(_) | Hit::Scrollbar | Hit::PlTab(_) | Hit::NewPl | Hit::LibSetup | Hit::LibBack | Hit::AlbumPlay | Hit::AlbumTrack(_) | Hit::QueueRow(_) | Hit::QueueClear | Hit::ColHead(_) => self.invalidate(self.main()),
+            Hit::Album(_) | Hit::Scrollbar | Hit::PlTab(_) | Hit::NewPl | Hit::LibSetup | Hit::LibBack | Hit::AlbumPlay | Hit::AlbumTrack(_) | Hit::QueueRow(_) | Hit::QueueClear | Hit::QueueSave | Hit::ColHead(_) => self.invalidate(self.main()),
             Hit::None | Hit::Cover => {}
             Hit::Pal(_) => self.invalidate(self.pal_rect()),
             Hit::Seek | Hit::Volume | Hit::Spectrum | Hit::Time => self.invalidate(self.bottom()),
@@ -2680,6 +2682,7 @@ impl App {
                 }
             }
             Hit::QueueClear => self.queue_clear(),
+            Hit::QueueSave => self.queue_to_playlist(),
             Hit::QueueRow(i) => {
                 self.queue_select(i);
                 if dbl {

@@ -55,6 +55,7 @@ mod anim;
 mod dialog;
 mod eq;
 mod diary;
+mod dups;
 mod endless;
 mod abloop;
 mod card;

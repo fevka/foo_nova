@@ -586,9 +586,9 @@ unsafe fn show_popup(h: HWND, p: Popup, scale: f32) {
             for (k, (label, _)) in crate::plman::SORTS.iter().enumerate() {
                 AppendMenuW(sort, MF_STRING, 20 + k, utf16(&format!("{}\0", crate::lang::tr(label))).as_ptr());
             }
-            let (up, down, guid) = with_app(|a| {
+            let (up, down, guid, auto) = with_app(|a| {
                 let guid = a.pls.as_ref().and_then(|p| p.guids().into_iter().nth(i).flatten()).unwrap_or_default();
-                (a.pl_neighbour(i, -1).is_some(), a.pl_neighbour(i, 1).is_some(), guid)
+                (a.pl_neighbour(i, -1).is_some(), a.pl_neighbour(i, 1).is_some(), guid, a.pl.auto.get(i) == Some(&true))
             })
             .unwrap_or_default();
             let folders = crate::folders::submenu(&guid);
@@ -601,6 +601,7 @@ unsafe fn show_popup(h: HWND, p: Popup, scale: f32) {
                 (5, "Move down", down),
                 (10, "Move to folder", !guid.is_empty()),
                 (9, "Sort", count > 1),
+                (11, "Remove duplicates", count > 1 && !auto),
                 (6, "Undo\tCtrl+Z", true),
                 (7, "Redo\tCtrl+Y", true),
                 (0, "", true),
@@ -638,6 +639,7 @@ unsafe fn show_popup(h: HWND, p: Popup, scale: f32) {
                     a.pl_undo(id == 7);
                 }
                 8 => a.pl_delete(i, &name),
+                11 => a.pl_remove_dups(i),
                 20..=29 => {
                     if let Some((_, pat)) = crate::plman::SORTS.get(id - 20) {
                         a.pl_sort(i, pat);

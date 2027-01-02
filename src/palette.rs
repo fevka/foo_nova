@@ -49,6 +49,7 @@ pub enum Cmd {
     /// Save this result of the lyrics search. Both may ask something: they run without the app borrowed.
     LyricsPick(usize),
     Queue,
+    QueueSave,
     Radio,
     Album(usize),
     Track(Ptr),
@@ -329,6 +330,9 @@ impl App {
         ] {
             add(en, "View", c);
         }
+        if self.pl.queue_n > 0 {
+            add("Save as playlist", "Queue", Cmd::QueueSave);
+        }
         for (i, m) in crate::vis::MODES.iter().enumerate() {
             add(m, "Visualizer", Cmd::Vis(i as u32));
         }
@@ -456,6 +460,7 @@ impl App {
                 }
             }
             Cmd::Endless => self.endless_toggle(),
+            Cmd::QueueSave => self.queue_to_playlist(),
             Cmd::Rate(n) if n == self.np.rating => {} // a second click on a star would clear it
             Cmd::Rate(n) => self.rate_playing(n),
             Cmd::Mute => self.toggle_mute(),
