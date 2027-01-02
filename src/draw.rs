@@ -24,6 +24,9 @@ impl App {
             Mode::Tv => self.tv(),
             Mode::Full => self.full(dirty),
         }
+        if self.palette.is_some() {
+            self.pal_view();
+        }
         self.g.unclip();
         if !self.g.end() {
             self.device_lost();

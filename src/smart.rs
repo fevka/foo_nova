@@ -216,7 +216,9 @@ impl App {
 /// "New smart playlist…": asks, checks, creates. Runs dialogs: call with the app NOT borrowed.
 pub unsafe fn run(owner: HWND) {
     let font = crate::ui::with_app(|a| a.edit_font_handle()).unwrap_or(std::ptr::null_mut());
-    let Some((name, query)) = prompt(owner, font) else { return };
+    let hint = tr("Examples:  %rating% GREATER 3     genre HAS rock AND %date% GREATER 1999     %added% DURING LAST 2 WEEKS SORT BY %album%");
+    let Some(v) = prompt(owner, font, tr("New smart playlist"), &[(tr("Name"), tr("Smart playlist")), (tr("Query"), "")], hint, tr("Create")) else { return };
+    let (name, query) = (v[0].clone(), v[1].clone());
     match check(&query) {
         Ok(q) => {
             crate::ui::with_app(|a| a.smart_create(&name, &q));
@@ -230,7 +232,7 @@ pub unsafe fn run(owner: HWND) {
     }
 }
 
-// ---------- the prompt: two edit boxes in a small modal window ----------
+// ---------- the prompt: labelled edit boxes in a small modal window ----------
 
 #[repr(C)]
 struct Msg {
@@ -265,14 +267,15 @@ unsafe extern "system" fn prompt_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
     0
 }
 
-unsafe fn prompt(owner: HWND, font: HGDIOBJ) -> Option<(String, String)> {
+/// Asks for the values of `fields` (label, start value). Runs a message loop: call with the app NOT borrowed.
+pub unsafe fn prompt(owner: HWND, font: HGDIOBJ, title: &str, fields: &[(&str, &str)], hint: &str, ok: &str) -> Option<Vec<String>> {
     // only the windows are made per-monitor aware: the loop below also runs foobar2000's own messages
-    let (dlg, name, query) = with_pmv2(|| build(owner, font))?;
+    let (dlg, boxes) = with_pmv2(|| build(owner, font, title, fields, hint, ok))?;
     DONE.store(0, Ordering::Relaxed);
     EnableWindow(owner, 0);
     ShowWindow(dlg, SW_SHOW);
-    SendMessageW(name, EM_SETSEL, 0, -1);
-    SetFocus(name);
+    SendMessageW(boxes[0], EM_SETSEL, 0, -1);
+    SetFocus(boxes[0]);
     let mut msg: Msg = std::mem::zeroed();
     while DONE.load(Ordering::Relaxed) == 0 && IsWindow(dlg) != 0 {
         let r = GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0);
@@ -291,14 +294,14 @@ unsafe fn prompt(owner: HWND, font: HGDIOBJ) -> Option<(String, String)> {
         let n = GetWindowTextW(e, buf.as_mut_ptr(), buf.len() as i32).max(0) as usize;
         String::from_utf16_lossy(&buf[..n])
     };
-    let out = (DONE.load(Ordering::Relaxed) == 1).then(|| (read(name), read(query)));
+    let out = (DONE.load(Ordering::Relaxed) == 1).then(|| boxes.iter().map(|&b| read(b)).collect());
     EnableWindow(owner, 1); // before the prompt goes, so the owner gets the activation back
     DestroyWindow(dlg);
     out
 }
 
-/// The prompt window, its name box and its query box.
-unsafe fn build(owner: HWND, font: HGDIOBJ) -> Option<(HWND, HWND, HWND)> {
+/// The prompt window and its edit boxes.
+unsafe fn build(owner: HWND, font: HGDIOBJ, title: &str, fields: &[(&str, &str)], hint: &str, ok: &str) -> Option<(HWND, Vec<HWND>)> {
     static CLASS: [u16; 11] = wide("NovaPrompt");
     static REGISTERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     let inst = GetModuleHandleW(std::ptr::null());
@@ -318,7 +321,7 @@ unsafe fn build(owner: HWND, font: HGDIOBJ) -> Option<(HWND, HWND, HWND)> {
             hIconSm: std::ptr::null_mut(),
         });
     }
-    let title = utf16(&format!("{}\0", tr("New smart playlist")));
+    let title = utf16(&format!("{title}\0"));
     let dlg = CreateWindowExW(0, CLASS.as_ptr(), title.as_ptr(), WS_POPUP | WS_CAPTION | 0x0008_0000 /*WS_SYSMENU*/, 0, 0, 100, 100, owner, std::ptr::null_mut(), inst, std::ptr::null_mut());
     if dlg.is_null() {
         return None;
@@ -335,21 +338,25 @@ unsafe fn build(owner: HWND, font: HGDIOBJ) -> Option<(HWND, HWND, HWND)> {
         c
     };
     const W: f32 = 540.0;
-    child("STATIC", tr("Name"), 0, 16.0, 14.0, W - 32.0, 18.0, 0);
-    let name = child("EDIT", tr("Smart playlist"), 0x0080_0000 /*WS_BORDER*/ | TAB | ES_AUTOHSCROLL, 16.0, 34.0, W - 32.0, 26.0, 10);
-    child("STATIC", tr("Query"), 0, 16.0, 72.0, W - 32.0, 18.0, 0);
-    let query = child("EDIT", "", 0x0080_0000 | TAB | ES_AUTOHSCROLL, 16.0, 92.0, W - 32.0, 26.0, 11);
-    child("STATIC", tr("Examples:  %rating% GREATER 3     genre HAS rock AND %date% GREATER 1999     %added% DURING LAST 2 WEEKS SORT BY %album%"), 0, 16.0, 126.0, W - 32.0, 38.0, 0);
-    child("BUTTON", tr("Create"), TAB | 1 /*BS_DEFPUSHBUTTON*/, W - 216.0, 172.0, 96.0, 30.0, 1);
-    child("BUTTON", tr("Cancel"), TAB, W - 112.0, 172.0, 96.0, 30.0, 2);
-    // client area of W x 216 DIPs, centred on the owner
+    let mut y = 14.0;
+    let mut boxes = Vec::new();
+    for (i, (label, value)) in fields.iter().enumerate() {
+        child("STATIC", label, 0, 16.0, y, W - 32.0, 18.0, 0);
+        boxes.push(child("EDIT", value, 0x0080_0000 /*WS_BORDER*/ | TAB | ES_AUTOHSCROLL, 16.0, y + 20.0, W - 32.0, 26.0, 10 + i));
+        y += 58.0;
+    }
+    child("STATIC", hint, 0x80 /*SS_NOPREFIX*/, 16.0, y - 4.0, W - 32.0, 38.0, 0);
+    y += 42.0;
+    child("BUTTON", ok, TAB | 1 /*BS_DEFPUSHBUTTON*/, W - 216.0, y, 96.0, 30.0, 1);
+    child("BUTTON", tr("Cancel"), TAB, W - 112.0, y, 96.0, 30.0, 2);
+    // centred on the owner
     let (mut wr, mut cr, mut or) = (RECT::default(), RECT::default(), RECT::default());
     GetWindowRect(dlg, &mut wr);
     GetClientRect(dlg, &mut cr);
     GetWindowRect(owner, &mut or);
-    let (w, h) = (px(W) + (wr.right - wr.left) - cr.right, px(216.0) + (wr.bottom - wr.top) - cr.bottom);
+    let (w, h) = (px(W) + (wr.right - wr.left) - cr.right, px(y + 44.0) + (wr.bottom - wr.top) - cr.bottom);
     SetWindowPos(dlg, std::ptr::null_mut(), (or.left + or.right - w) / 2, (or.top + or.bottom - h) / 2, w, h, SWP_NOZORDER);
-    Some((dlg, name, query))
+    Some((dlg, boxes))
 }
 
 #[cfg(test)]

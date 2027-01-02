@@ -510,10 +510,41 @@ pub fn set_output_device(o: &Guid, d: &Guid) {
     }
 }
 
+/// dsp_config_manager_v2 (dsp_manager.h:96, foobar2000 1.4+): the DSP presets the user saved.
+fn dsp_v2() -> Option<Ptr> {
+    query(&get(&DSP_CONFIG_MANAGER)?, &DSP_CONFIG_MANAGER_V2)
+}
+/// Names of the saved DSP presets and the selected one. Slots: 9 count, 10 name, 13 selected.
+pub fn dsp_presets() -> (Vec<String>, Option<usize>) {
+    let Some(m) = dsp_v2() else { return (Vec::new(), None) };
+    unsafe {
+        let n = svc!(m, 9, () -> usize);
+        let names: Vec<String> = (0..n)
+            .map(|i| {
+                let mut s = PfcStr::new();
+                svc!(m, 10, (usize, *mut c_void) -> (), i, s.ptr());
+                s.as_str().to_string()
+            })
+            .collect();
+        let cur = svc!(m, 13, () -> usize);
+        (names, (cur < n).then_some(cur))
+    }
+}
+pub fn select_dsp_preset(i: usize) {
+    if let Some(m) = dsp_v2() {
+        unsafe {
+            if i < svc!(m, 9, () -> usize) {
+                svc!(m, 12, (usize) -> (), i);
+            }
+        }
+    }
+}
+
 // ---------- signal path: ReplayGain mode, DSP chain ----------
 
 const REPLAYGAIN_MANAGER: Guid = Guid::new(0xa00cb77d, 0xed72, 0x4031, [0x80, 0x6b, 0x4e, 0x45, 0xaf, 0x99, 0x52, 0x41]);
 const DSP_CONFIG_MANAGER: Guid = Guid::new(0xee65d408, 0x70d6, 0x40f6, [0x94, 0x0d, 0xd9, 0xf5, 0x37, 0xf1, 0xbe, 0xf1]);
+const DSP_CONFIG_MANAGER_V2: Guid = Guid::new(0x660c3fdb, 0x16d5, 0x49d5, [0x87, 0xec, 0x98, 0x76, 0x6d, 0x67, 0x26, 0x4f]);
 const DSP_ENTRY: Guid = Guid::new(0x0d048731, 0x8aa8, 0x4704, [0x8a, 0xd6, 0x18, 0x9e, 0x24, 0xd4, 0x8c, 0x88]);
 
 /// Every instance of a service class (service_enum_create with an index).

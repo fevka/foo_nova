@@ -107,7 +107,7 @@ extern "system" {
 }
 
 /// Text on the clipboard, at most 512 characters.
-fn clipboard_text(h: HWND) -> String {
+pub fn clipboard_text(h: HWND) -> String {
     unsafe {
         if OpenClipboard(h) == 0 {
             return String::new();

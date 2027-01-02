@@ -90,6 +90,8 @@ pub enum Hit {
     ColHead(usize),
     /// The signal path icon next to the format line.
     Signal,
+    /// A row of the command palette.
+    Pal(usize),
 }
 impl Hit {
     pub fn clickable(self) -> bool {
@@ -115,7 +117,8 @@ pub struct Pop {
     pub kind: PopKind,
     /// (label, checked); an empty label is a separator
     pub items: Vec<(String, bool)>,
-    pub devs: Vec<(crate::Guid, crate::Guid)>,
+    /// Output device list only: what each row does.
+    pub devs: Vec<crate::profile::Act>,
     pub rect: Rect,
     /// A list taller than the window scrolls with the wheel.
     pub scroll: f32,
@@ -486,6 +489,10 @@ pub struct App {
     pub wave: crate::wave::Wave,
     /// Keyboard focus: index into a11y::STOPS, None until Tab is used.
     pub kfocus: Option<usize>,
+    pub palette: Option<crate::palette::Palette>,
+    /// A command waiting for its WM_LATER message.
+    pub later: Option<crate::palette::Cmd>,
+    pub profiles: Vec<crate::profile::Profile>,
     pub svc: crate::services::Svc, // scrobbling, update check, crash notice
     pub stream: crate::stream::Stream, // request moderation, history, next up, Discord
 }
@@ -598,6 +605,9 @@ impl App {
             sig_btn: Rect::default(),
             wave: Default::default(),
             kfocus: None,
+            palette: None,
+            later: None,
+            profiles: Vec::new(),
             svc: Default::default(),
             stream: Default::default(),
         };
@@ -1772,6 +1782,9 @@ impl App {
 
     // ---------- input ----------
     pub fn hit(&self, x: f32, y: f32) -> Hit {
+        if self.palette.is_some() {
+            return self.pal_hit(x, y);
+        }
         if self.mode != Mode::Full {
             for h in [Hit::Prev, Hit::Play, Hit::Next, Hit::ModeFull] {
                 if self.btn(h).contains(x, y) {
@@ -2046,11 +2059,7 @@ impl App {
             }
             PopKind::Signal => items = self.signal_rows(),
             PopKind::Device => {
-                let (list, cur) = fb::output_devices();
-                for (i, (name, o, d)) in list.into_iter().enumerate() {
-                    items.push((name, Some(i) == cur));
-                    devs.push((o, d));
-                }
+                (items, devs) = self.device_rows();
             }
         }
         if items.is_empty() {
@@ -2118,8 +2127,8 @@ impl App {
             PopKind::Sleep if i + 1 == p.items.len() => self.sleep_toggle_fade(),
             PopKind::Sleep => self.sleep_set(if i > 6 { i - 1 } else { i }),
             PopKind::Device => {
-                if let Some((o, d)) = p.devs.get(i).copied() {
-                    fb::set_output_device(&o, &d);
+                if let Some(a) = p.devs.get(i).copied() {
+                    self.device_pick(a);
                 }
             }
             PopKind::Signal => {}
@@ -2169,6 +2178,7 @@ impl App {
             Hit::LibTab(_) | Hit::LibSort => self.invalidate(Rect::new(self.main().l, self.main().t, self.main().r, self.main().t + crate::library::HEAD)),
             Hit::Album(_) | Hit::Scrollbar | Hit::PlTab(_) | Hit::NewPl | Hit::LibSetup | Hit::LibBack | Hit::AlbumPlay | Hit::AlbumTrack(_) | Hit::QueueRow(_) | Hit::QueueClear | Hit::ColHead(_) => self.invalidate(self.main()),
             Hit::None | Hit::Cover => {}
+            Hit::Pal(_) => self.invalidate(self.pal_rect()),
             Hit::Seek | Hit::Volume | Hit::Spectrum | Hit::Time => self.invalidate(self.bottom()),
             Hit::PopItem(_) => {
                 if let Some(p) = &self.pop {
@@ -2232,6 +2242,14 @@ impl App {
         let now = unsafe { GetTickCount64() };
         let dbl = self.last_click.1 == h && now - self.last_click.0 < unsafe { GetDoubleClickTime() } as u64;
         self.last_click = (now, h);
+        if self.palette.is_some() {
+            match h {
+                Hit::Pal(i) => self.pal_run(i),
+                _ if !self.pal_rect().contains(x, y) => self.pal_close(),
+                _ => {}
+            }
+            return None;
+        }
         // a click outside an open popover only closes it
         if self.pop.is_some() && !matches!(h, Hit::PopItem(_)) {
             let was = self.pop.as_ref().map(|p| p.kind);
@@ -2300,6 +2318,7 @@ impl App {
                 fb::run_menu_path(&["View", "DSP", "Equalizer"]);
             }
             Hit::PopItem(i) => self.pop_pick(i),
+            Hit::Pal(_) => {} // handled above
             Hit::Mute => self.toggle_mute(),
             Hit::Volume => {
                 self.drag = Drag::Volume;
@@ -2553,6 +2572,9 @@ impl App {
         self.hide_tip();
         let mut p = POINT::default();
         unsafe { GetCursorPos(&mut p) };
+        if self.palette.is_some() {
+            return None;
+        }
         // right-click on a playlist in the list: its menu (rename, duplicate, sort, delete...)
         // (in the list the playlists come after the queue row and a separator)
         let tab = match (self.hit(x, y), self.pop.as_ref().map(|p| p.kind)) {
@@ -2735,6 +2757,9 @@ impl App {
 
     pub fn on_wheel(&mut self, x: f32, y: f32, delta: i16) {
         let notches = delta as f32 / 120.0;
+        if self.palette.is_some() {
+            return self.pal_wheel(notches);
+        }
         if let Some(p) = self.pop.as_mut().filter(|p| p.rect.contains(x, y)) {
             p.scroll = (p.scroll - notches * POP_ROW * 2.0).clamp(0.0, p.max_scroll());
             let r = p.rect;
@@ -3061,6 +3086,7 @@ impl App {
                 Some(("time_left", v)) => self.time_left = v == "1",
                 Some(("waveform", v)) => self.wave.on = v == "1",
                 Some(("sleep_fade", v)) => self.sleep.fade = v == "1",
+                Some(("profiles", v)) => self.profiles = crate::profile::from_cfg(v),
                 Some(("columns", v)) => self.cols_set(crate::cols::load(v)),
                 Some((k, v)) => self.svc.load(k, v),
                 _ => {}
@@ -3126,6 +3152,7 @@ impl App {
                 self.window_cfg()
             ) + &self.stream.cfg()
                 + &format!("columns={}\n", crate::cols::save(&self.cols))
+                + &format!("profiles={}\n", crate::profile::to_cfg(&self.profiles))
                 + &format!("artist_bio={}\n", self.bio_on as u8)
         }
     }
@@ -3175,7 +3202,12 @@ unsafe extern "system" fn search_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             PostMessageW(GetParent(h), WM_SEARCH_KEY, 2 + (GetKeyState(VK_SHIFT) < 0) as usize, 0);
             return 0;
         }
-        WM_CHAR if wp == 0x09 => return 0,
+        // Ctrl+K opens the command palette from here too
+        WM_KEYDOWN if wp == 0x4B && GetKeyState(VK_CONTROL) < 0 && GetKeyState(0x12) >= 0 => {
+            PostMessageW(GetParent(h), WM_SEARCH_KEY, 4, 0);
+            return 0;
+        }
+        WM_CHAR if wp == 0x09 || wp == 0x0B => return 0,
         WM_KEYDOWN if wp == 0x0D || wp == VK_ESCAPE as usize => {
             PostMessageW(GetParent(h), WM_SEARCH_KEY, (wp == 0x0D) as usize, 0);
             return 0;

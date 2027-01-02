@@ -209,6 +209,14 @@ impl Settings {
 }
 
 impl App {
+    /// Opens the settings window on page `i` (index into SECTIONS).
+    pub fn settings_section(&mut self, i: usize) {
+        self.settings_open();
+        if let Some(st) = self.settings.as_mut() {
+            st.section = i;
+            unsafe { InvalidateRect(st.hwnd, std::ptr::null(), 0) };
+        }
+    }
     pub fn settings_open(&mut self) {
         if let Some(s) = &self.settings {
             unsafe {

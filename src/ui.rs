@@ -39,7 +39,7 @@ const WM_TASKBAR: u32 = 0x8000 + 12; // WM_APP + 12: "TaskbarButtonCreated" that
 /// Messages that must not be lost when they arrive while the app is busy (a menu or a foobar2000
 /// dialog opened from inside an app call). Each gets a one-shot 15 ms timer that posts it again:
 /// reposting at once would spin the message loop at 100% CPU for as long as the dialog is open.
-const RETRY: [u32; 10] = [WM_EVENTS, WM_REPAINT, WM_RESIZE, WM_DPI_SYNC, WM_TASKBAR, crate::web::WM_WEB, crate::lyrics::WM_LYRICS_READY, crate::img::WM_COVER_READY, crate::cover::WM_COVER_FOUND, crate::bio::WM_BIO_READY];
+const RETRY: [u32; 11] = [crate::palette::WM_LATER, WM_EVENTS, WM_REPAINT, WM_RESIZE, WM_DPI_SYNC, WM_TASKBAR, crate::web::WM_WEB, crate::lyrics::WM_LYRICS_READY, crate::img::WM_COVER_READY, crate::cover::WM_COVER_FOUND, crate::bio::WM_BIO_READY];
 const RETRY_ID: usize = 100;
 unsafe fn retry(h: HWND, msg: u32) {
     if let Some(i) = RETRY.iter().position(|m| *m == msg) {
@@ -176,7 +176,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             0
         }
         crate::app::WM_SEARCH_KEY => {
-            if wp == 1 {
+            if wp == 4 {
+                with_app(|a| a.pal_toggle());
+            } else if wp == 1 {
                 SendMessageW(h, WM_SEARCH, 0, 0); // Enter right after typing: the filter must be current
                 with_app(|a| a.play_first_match());
             } else if wp >= 2 {
@@ -410,7 +412,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             if matches!(vk, 0x10..=0x12 | 0x5B | 0x5C) {
                 return DefWindowProcW(h, msg, wp, lp); // a modifier on its own
             }
-            let held = GetKeyState(VK_CONTROL) < 0 || GetKeyState(0x12) < 0;
+            let (ctrl, alt) = (GetKeyState(VK_CONTROL) < 0, GetKeyState(0x12) < 0);
+            if msg == WM_KEYDOWN && with_app(|a| a.pal_key(vk, ctrl, alt)).unwrap_or(false) {
+                SKIP_CHAR.store(false, Ordering::Relaxed); // typed letters go to the palette through WM_CHAR
+                return 0;
+            }
+            let held = ctrl || alt;
             // keyboard focus: Tab moves it, Space / Enter press the focused button, arrows walk an open list
             if msg == WM_KEYDOWN && !held && matches!(vk, 0x09 | 0x0D | 0x20 | 0x26 | 0x28) {
                 if let Some(popup) = with_app(|a| a.focus_key(vk, GetKeyState(VK_SHIFT) < 0)).flatten() {
@@ -440,7 +447,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_CHAR => {
             if !SKIP_CHAR.swap(false, Ordering::Relaxed) {
                 if let Some(c) = char::from_u32(wp as u32) {
-                    with_app(|a| a.on_char(c));
+                    with_app(|a| if a.palette.is_some() { a.pal_char(c) } else { a.on_char(c) });
                 }
             }
             0
@@ -454,6 +461,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     with_app(|a| a.thumb_click(wp as u32 & 0xFFFF));
                 }
                 _ => {}
+            }
+            0
+        }
+        crate::palette::WM_LATER => {
+            if !crate::palette::run_pending(h) {
+                retry(h, msg);
             }
             0
         }
@@ -694,6 +707,7 @@ pub(crate) mod id {
     pub const THEME_PACK_EXPORT: u32 = 512;
     pub const THEME_PACK_IMPORT: u32 = 513;
     pub const LANG_MENU: u32 = 514;
+    pub const PALETTE: u32 = 520;
 }
 const OVERLAY_STYLES: [(&str, &str); 4] = [("card", "Card"), ("bar", "Bottom band"), ("minimal", "Minimal"), ("vinyl", "Vinyl")];
 
@@ -720,6 +734,7 @@ unsafe fn theme_menu(cur: &str) -> (*mut c_void, Vec<String>) {
 unsafe fn nova_menu() -> (*mut c_void, Vec<String>) {
     let (mode, theme, lan, req, safe, hub) = with_app(|a| (a.mode, a.theme_name.clone(), a.web_lan, a.requests_on, a.safe_mode, a.hub_on)).unwrap_or((Mode::Full, String::new(), false, false, false, false));
     let m = CreatePopupMenu();
+    item(m, id::PALETTE, "Command palette\tCtrl+K", false);
     item(m, id::SETTINGS, "Settings…", false);
     crate::services::menu(m);
     AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
@@ -830,6 +845,7 @@ fn nova_command(cmd: u32, themes: &[String]) {
             id::MINI => a.set_mode(Mode::Mini),
             id::TV => a.set_mode(Mode::Tv),
             id::SETTINGS => a.settings_open(),
+            id::PALETTE => a.pal_toggle(),
             id::HUB => {
                 a.hub_set(!a.hub_on);
                 a.save_config();
