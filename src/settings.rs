@@ -1319,12 +1319,14 @@ impl App {
                 }
                 Pick::TvScreen => {
                     self.tv_screen = (v as usize).checked_sub(1).and_then(|i| crate::tvwin::screens().into_iter().nth(i)).map_or(String::new(), |s| s.name);
-                    if self.tvwin.is_some() {
-                        // move an open one; back to "this screen" closes it
+                    if self.mode == Mode::Tv || self.tvwin.is_some() {
+                        // already on: leave and enter again, on the chosen screen
+                        self.set_mode(Mode::Full);
                         self.tvwin_close();
-                        if let Some(s) = self.tv_target() {
-                            self.tvwin_open(&s);
+                        if self.tv_target().is_none() && unsafe { IsWindowVisible(self.hwnd) == 0 || IsIconic(self.hwnd) != 0 } {
+                            unsafe { ShowWindow(self.hwnd, SW_SHOWNOACTIVATE) }; // the main window becomes the TV
                         }
+                        self.set_mode(Mode::Tv);
                     }
                 }
                 Pick::LibMode => {

@@ -2912,8 +2912,9 @@ impl App {
     pub fn on_right_up(&mut self, x: f32, y: f32) -> Option<Popup> {
         self.sync_playlist();
         self.hide_tip();
-        let mut p = POINT::default();
-        unsafe { GetCursorPos(&mut p) };
+        let s = self.g.scale();
+        let mut p = POINT { x: (x * s) as i32, y: (y * s) as i32 };
+        unsafe { ClientToScreen(self.hwnd, &mut p) };
         if self.palette.is_some() || self.big_cover {
             return None;
         }

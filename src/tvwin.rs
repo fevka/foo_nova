@@ -323,8 +323,8 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             }
         }
         WM_RBUTTONUP => {
-            let mut p = POINT::default();
-            GetCursorPos(&mut p);
+            let mut p = POINT { x: lp as i16 as i32, y: (lp >> 16) as i16 as i32 };
+            ClientToScreen(h, &mut p);
             crate::quick::menu(h, p.x, p.y, crate::quick::What::Tv);
         }
         // two quick clicks on a line are not meant to close the window
