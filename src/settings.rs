@@ -97,6 +97,7 @@ pub enum Pick {
     OvScale,
     LibMode,
     TvScreen,
+    TvBack,
     DStyle,
     DGlow,
     DCorners,
@@ -138,7 +139,6 @@ pub enum Key {
     ArtistBio,
     Diary,
     TvVinyl,
-    TvColors,
     DeskLyrics,
 }
 
@@ -156,7 +156,8 @@ pub struct Settings {
     scroll: f32,
     scroll_max: f32,
     /// Height of the Services page, measured while it is drawn: its texts wrap differently in each language.
-    services_h: f32,
+    /// Height of the last drawn page that may be longer than the window (Appearance, Services).
+    page_h: f32,
     /// The scrollbar thumb is held this far below its top.
     grab: Option<f32>,
     items: Vec<(Rect, Act)>,
@@ -224,7 +225,7 @@ impl Settings {
             return None;
         };
         g.dpi = GetDpiForWindow(hwnd).max(96) as f32;
-        Some(Settings { field: None, hwnd, g, section: 0, hot: None, press: None, anims: crate::anim::Anims::new(), scroll: 0.0, scroll_max: 0.0, services_h: H, grab: None, items: Vec::new(), themes: crate::theme::all(), langs: crate::lang::choices(), lan_ip: None, qr: None })
+        Some(Settings { field: None, hwnd, g, section: 0, hot: None, press: None, anims: crate::anim::Anims::new(), scroll: 0.0, scroll_max: 0.0, page_h: H, grab: None, items: Vec::new(), themes: crate::theme::all(), langs: crate::lang::choices(), lan_ip: None, qr: None })
     }
 }
 
@@ -313,7 +314,6 @@ impl App {
             Key::ArtistBio => self.bio_on,
             Key::Diary => !self.svc.diary_off,
             Key::TvVinyl => self.tv.vinyl,
-            Key::TvColors => self.tv.colors,
             Key::DeskLyrics => self.desk_cfg.on,
         }
     }
@@ -332,6 +332,7 @@ impl App {
             Pick::OvHide => self.ov.hide,
             Pick::OvScale => self.ov.scale,
             Pick::LibMode => self.lib_mode,
+            Pick::TvBack => self.tv.back,
             Pick::TvScreen => 0, // drawn from the list of connected screens
             Pick::DStyle => th.style as u32,
             Pick::DGlow => nearest(th.glow, &[0, 30, 60, 100]),
@@ -344,8 +345,8 @@ impl App {
     }
 
     fn settings_paint(&mut self) {
-        const ALL_KEYS: [Key; 32] = [Key::Radio, Key::DeskLyrics, Key::TvVinyl, Key::TvColors, Key::Diary, Key::Scrobble, Key::UpdateCheck, Key::CoverOnline, Key::ArtistBio, Key::WebOn, Key::Spectrum, Key::Waveform, Key::LyricsOnline, Key::Hub, Key::HubPop, Key::HubCloseMin, Key::HubFullscreen, Key::Lan, Key::Requests, Key::Safe, Key::NpFile, Key::OvCover, Key::OvProgress, Key::OvAlbum, Key::OvTime, Key::AccentCover, Key::OvLyric, Key::OvNext, Key::OvBy, Key::Moderate, Key::History, Key::Discord];
-        const ALL_PICKS: [Pick; 18] = [Pick::DCorners, Pick::DBars, Pick::LibMode, Pick::HubStyle, Pick::HubSize, Pick::HubPos, Pick::HubLayer, Pick::HubMode, Pick::HubAlign, Pick::OvStyle, Pick::OvPos, Pick::OvHide, Pick::OvScale, Pick::DStyle, Pick::DGlow, Pick::DBg, Pick::DDim, Pick::ReqMax];
+        const ALL_KEYS: [Key; 31] = [Key::Radio, Key::DeskLyrics, Key::TvVinyl, Key::Diary, Key::Scrobble, Key::UpdateCheck, Key::CoverOnline, Key::ArtistBio, Key::WebOn, Key::Spectrum, Key::Waveform, Key::LyricsOnline, Key::Hub, Key::HubPop, Key::HubCloseMin, Key::HubFullscreen, Key::Lan, Key::Requests, Key::Safe, Key::NpFile, Key::OvCover, Key::OvProgress, Key::OvAlbum, Key::OvTime, Key::AccentCover, Key::OvLyric, Key::OvNext, Key::OvBy, Key::Moderate, Key::History, Key::Discord];
+        const ALL_PICKS: [Pick; 19] = [Pick::TvBack, Pick::DCorners, Pick::DBars, Pick::LibMode, Pick::HubStyle, Pick::HubSize, Pick::HubPos, Pick::HubLayer, Pick::HubMode, Pick::HubAlign, Pick::OvStyle, Pick::OvPos, Pick::OvHide, Pick::OvScale, Pick::DStyle, Pick::DGlow, Pick::DBg, Pick::DDim, Pick::ReqMax];
         // only the Requests & Discord page reads these
         let on_requests = self.settings.as_ref().is_some_and(|st| st.section == SEC_REQUESTS);
         let pending: Vec<(u32, String)> = if on_requests { self.stream.pending.iter().map(|p| (p.id, if p.user.is_empty() { p.name.clone() } else { format!("@{} · {}", p.user, p.name) })).collect() } else { Vec::new() };
@@ -390,8 +391,8 @@ impl App {
         unsafe { GetClientRect(st.hwnd, &mut rc) };
         let dip = st.g.scale();
         let (ww, wh) = ((rc.right as f32 / dip).max(W), rc.bottom as f32 / dip);
-        let ph = wh.max(if st.section == SEC_SERVICES { st.services_h.max(H) } else { H }); // page height
-        let mut services_h = st.services_h;
+        let ph = wh.max(if matches!(st.section, 0 | SEC_SERVICES) { st.page_h.max(H) } else { H }); // page height
+        let mut page_h = st.page_h;
         st.scroll_max = ph - wh;
         st.scroll = st.scroll.clamp(0.0, st.scroll_max);
         // whole pixels, so text stays sharp
@@ -617,12 +618,12 @@ impl App {
                     seg_acts!(opts);
                     next!();
                 }
-                switch!(Key::TvColors, "Moving colours in TV mode", tr("The cover's colours drift slowly over the background while music plays."));
+                label!("TV mode background", "");
+                seg_acts!(pk(Pick::TvBack, &crate::tv::BACKS).into_iter().map(|(act, _, on, name)| (act, name, on)).collect());
+                next!();
                 switch!(Key::TvVinyl, "Record in TV mode", tr("The cover turns as a record while music plays."));
-                // a tip: in languages with longer texts the rows need the room
-                if y < ph - 46.0 {
-                    g.para(tr("Other languages: copy profile\\nova\\lang\\_template.lang to <code>.lang and fill it in; it shows up here."), Rect::new(x0, ph - 40.0, x1, ph - 6.0), 11.5, 400, Align::Left, t.faint);
-                }
+                g.para(tr("Other languages: copy profile\\nova\\lang\\_template.lang to <code>.lang and fill it in; it shows up here."), Rect::new(x0, y + 6.0, x1, y + 40.0), 11.5, 400, Align::Left, t.faint);
+                page_h = y + 46.0;
             }
             1 => {
                 let (cw, ch, gap) = (112.0, 72.0, 14.0);
@@ -872,7 +873,7 @@ impl App {
                     button!(Rect::xywh(x0 + (bw + 10.0) * 2.0, y, bw, 32.0), "Dismiss", Act::Cmd(crate::services::id::CRASH_DISMISS));
                     y += 52.0;
                 }
-                services_h = y - 8.0;
+                page_h = y - 8.0;
             }
             SEC_COLUMNS => {
                 g.para(tr("Extra playlist columns, each a foobar2000 title formatting pattern such as %bpm%, %mood%, %codec%, %play_count% or %genre%."), Rect::new(x0, y, x1, y + 36.0), 11.5, 400, Align::Left, t.dim);
@@ -947,7 +948,7 @@ impl App {
             g.round(Rect::xywh(ww - 7.0, 3.0 + (wh - 6.0 - len) * scroll / st.scroll_max, 4.0, len), 2.0, t.text.alpha(0.22));
         }
         let moving = st.anims.end();
-        let grew = std::mem::replace(&mut st.services_h, services_h) != services_h;
+        let grew = std::mem::replace(&mut st.page_h, page_h) != page_h;
         if !st.g.end() || grew {
             unsafe { InvalidateRect(st.hwnd, std::ptr::null(), 0) };
         } else if moving {
@@ -1221,11 +1222,6 @@ impl App {
                     self.update_timer();
                     self.invalidate_all();
                 }
-                Key::TvColors => {
-                    self.tv.colors = !self.tv.colors;
-                    self.update_timer();
-                    self.invalidate_all();
-                }
                 Key::Diary => self.svc.diary_off = !self.svc.diary_off,
                 Key::ArtistBio => {
                     self.bio_on = !self.bio_on;
@@ -1275,6 +1271,11 @@ impl App {
                 Pick::OvPos => self.ov.pos = v,
                 Pick::OvHide => self.ov.hide = v,
                 Pick::OvScale => self.ov.scale = v,
+                Pick::TvBack => {
+                    self.tv.set_back(v);
+                    self.update_timer();
+                    self.invalidate_all();
+                }
                 Pick::TvScreen => {
                     self.tv_screen = (v as usize).checked_sub(1).and_then(|i| crate::tvwin::screens().into_iter().nth(i)).map_or(String::new(), |s| s.name);
                     if self.tvwin.is_some() {

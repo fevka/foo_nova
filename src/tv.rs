@@ -1,12 +1,13 @@
 //! TV mode (F11): the full-screen view for a second monitor or a television. Cover or a turning record, big
-//! type, as many lyric lines as fit, and slowly moving colours taken from the cover. Everything that moves is
-//! drawn only while a track plays; both effects have a switch in Settings > Appearance.
+//! type, as many lyric lines as fit, over slowly moving colours taken from the cover, the cover itself or one
+//! of the visuals. Everything that moves is drawn only while a track plays; Settings > Appearance chooses.
 
 use crate::app::{fmt_time, App, Hit};
 use crate::draw::{BOLD, NORMAL, SEMIBOLD};
 use crate::gfx::{Align, Color, Com, Icon, Rect};
 use crate::lang::tr;
 use crate::theme::Theme;
+use crate::vis::{Vis, GALAXY, NOVA, TUNNEL};
 
 /// The moving colours are a tiny picture stretched over the screen: the GPU's filter does the blur.
 const BW: usize = 40;
@@ -17,7 +18,10 @@ const SPIN: f32 = 3.49;
 
 pub struct Tv {
     pub vinyl: bool,
-    pub colors: bool,
+    /// What is behind it all: one of BACKS.
+    pub back: u32,
+    /// State of the visual, apart from the Visualizer view's: that one may show another. Made when needed.
+    vis: Option<Box<Vis>>,
     /// Seconds of music since the mode was opened: drives both movements, stands still on pause.
     clock: f32,
     last: Option<std::time::Instant>,
@@ -27,16 +31,39 @@ pub struct Tv {
 }
 impl Default for Tv {
     fn default() -> Tv {
-        Tv { vinyl: false, colors: true, clock: 0.0, last: None, painted: 0.0, bmp: None }
+        Tv { vinyl: false, back: COLORS, vis: None, clock: 0.0, last: None, painted: 0.0, bmp: None }
     }
 }
+/// Backgrounds: the cover's colours, the blurred cover, or the number of a visual (vis::MODES).
+pub const COLORS: u32 = 0;
+pub const COVER: u32 = 1;
+pub const BACKS: [(u32, &str); 5] = [(COLORS, "Colours"), (COVER, "Cover"), (NOVA, "Nova"), (TUNNEL, "Tunnel"), (GALAXY, "Galaxy")];
 impl Tv {
+    /// The background is one of the visuals.
+    pub fn visual(&self) -> bool {
+        self.back > COVER
+    }
+    pub fn set_back(&mut self, v: u32) {
+        self.back = if BACKS.iter().any(|b| b.0 == v) { v } else { COLORS };
+        self.vis = None;
+    }
     /// Timer interval while playing, in ms.
     pub fn interval(&self) -> u32 {
-        if self.vinyl { 33 } else if self.colors { 100 } else { 250 }
+        if self.vinyl || self.visual() { 33 } else if self.back == COLORS { 100 } else { 250 }
     }
     pub fn pause(&mut self) {
         self.last = None;
+    }
+    /// TV mode is closed or nothing plays.
+    pub fn rest(&mut self) {
+        self.vis = None;
+    }
+    fn vis(&mut self) -> Box<Vis> {
+        self.vis.take().unwrap_or_else(|| {
+            let mut v = Box::new(Vis::default());
+            v.mode = self.back;
+            v
+        })
     }
 }
 
@@ -79,14 +106,22 @@ impl App {
         let now = std::time::Instant::now();
         let dt = self.tv.last.replace(now).map_or(0.0, |l| (now - l).as_secs_f32().min(0.5));
         self.tv.clock += dt;
-        if self.tv.colors && self.tv.clock - self.tv.painted >= 0.095 {
+        if self.tv.visual() {
+            self.tv_dirty(); // painted after tv_visual has moved it on
+        } else if self.tv.back == COLORS && self.tv.clock - self.tv.painted >= 0.095 {
             self.tv.painted = self.tv.clock;
             self.tv_dirty();
-        } else if self.tv.vinyl && !self.tv.colors && self.tvwin.is_some() {
+        } else if self.tv.vinyl && self.tv.back != COLORS && self.tvwin.is_some() {
             self.tvwin_dirty_disc();
         } else if self.tv.vinyl {
             self.tv_dirty();
         }
+    }
+    /// Moves the visual behind the lyrics on with the newest bands.
+    pub fn tv_visual(&mut self) {
+        let mut v = self.tv.vis();
+        v.step(&self.levels);
+        self.tv.vis = Some(v);
     }
     fn tv_dirty(&self) {
         if self.mode == crate::app::Mode::Tv {
@@ -98,7 +133,15 @@ impl App {
 
     fn tv_background(&mut self, t: Theme, full: Rect) {
         let (w, h) = (full.w(), full.h());
-        if self.tv.colors && self.np.valid {
+        if self.tv.visual() && self.playing {
+            let mut v = self.tv.vis();
+            self.visual_in(&mut v, full);
+            self.tv.vis = Some(v);
+            // the texts stay easy to read; Nova has a bright middle, the others are thin lines and points
+            self.g.fill(full, t.bg.alpha(if self.tv.back == NOVA { 0.7 } else { 0.42 }));
+            return;
+        }
+        if self.tv.back == COLORS && self.np.valid {
             let px = lights(self.tv.clock, t.bg, &self.cover_pal);
             let gen = self.g.generation();
             let ok = matches!(&self.tv.bmp, Some((g, b)) if *g == gen && self.g.bitmap_update(b, BW as u32, &px));
@@ -232,6 +275,18 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn backgrounds() {
+        for (v, name) in BACKS.into_iter().filter(|b| b.0 > COVER) {
+            assert_eq!(crate::vis::MODES[v as usize], name);
+        }
+        let mut tv = Tv::default();
+        assert!(tv.back == COLORS && !tv.visual() && tv.interval() == 100);
+        tv.set_back(GALAXY);
+        assert!(tv.visual() && tv.vis().mode == GALAXY && tv.vis().uses_bands() && tv.interval() == 33);
+        tv.set_back(7); // not one of them
+        assert_eq!(tv.back, COLORS);
+    }
     #[test]
     fn lights_move_and_stay_opaque() {
         let pal = [Color::hex(0xFF0000), Color::hex(0x00FF00), Color::hex(0x0000FF)];

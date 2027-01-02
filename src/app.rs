@@ -1132,6 +1132,9 @@ impl App {
         if !run || (self.mode != Mode::Tv && !tv) {
             self.tv.pause();
         }
+        if !self.playing || (self.mode != Mode::Tv && !tv) {
+            self.tv.rest();
+        }
         if want != self.timer {
             self.timer = want;
             unsafe {
@@ -1968,8 +1971,12 @@ impl App {
         self.wave_sample();
         let bars = !small && self.show_spectrum && self.mode == Mode::Full;
         let vis = !small && self.view == View::Visual && self.mode == Mode::Full;
+        let back = self.tv.visual() && (self.mode == Mode::Tv || self.tvwin.is_some());
         // the filter bank runs only while something shows its bands
-        let fed = (bars || (vis && self.vis.uses_bands())) && self.feed_bank();
+        let fed = (bars || back || (vis && self.vis.uses_bands())) && self.feed_bank();
+        if back && fed {
+            self.tv_visual();
+        }
         if bars && fed {
             self.update_spectrum();
         }
@@ -3439,7 +3446,9 @@ impl App {
                 Some(("eq", v)) => self.eq_values = crate::eq::from_cfg(v),
                 Some(("tv_screen", v)) => self.tv_screen = v.to_string(),
                 Some(("tv_vinyl", v)) => self.tv.vinyl = v == "1",
-                Some(("tv_colors", v)) => self.tv.colors = v == "1",
+                // up to 0.1.11 a switch: the cover's colours or the cover
+                Some(("tv_colors", v)) => self.tv.set_back(if v == "1" { crate::tv::COLORS } else { crate::tv::COVER }),
+                Some(("tv_back", v)) => self.tv.set_back(v.parse().unwrap_or(crate::tv::COLORS)),
                 Some(("profiles", v)) => self.profiles = crate::profile::from_cfg(v),
                 Some(("dsp_off", v)) => self.dsp_off = crate::profile::chain_from(v),
                 Some(("columns", v)) => self.cols_set(crate::cols::load(v)),
@@ -3509,7 +3518,7 @@ impl App {
             ) + &self.stream.cfg()
                 + &format!("columns={}\n", crate::cols::save(&self.cols))
                 + &format!("tv_screen={}\n", self.tv_screen)
-                + &format!("tv_vinyl={}\ntv_colors={}\neq={}\n", self.tv.vinyl as u8, self.tv.colors as u8, crate::eq::to_cfg(&self.eq_values))
+                + &format!("tv_vinyl={}\ntv_back={}\neq={}\n", self.tv.vinyl as u8, self.tv.back, crate::eq::to_cfg(&self.eq_values))
                 + &format!("profiles={}\n", crate::profile::to_cfg(&self.profiles))
                 + &self.dsp_off.as_ref().map(|c| format!("dsp_off={}\n", crate::profile::chain_to(c))).unwrap_or_default()
                 + &format!("artist_bio={}\n", self.bio_on as u8)
