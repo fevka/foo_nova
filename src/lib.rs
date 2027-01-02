@@ -57,6 +57,7 @@ mod card;
 mod cue;
 mod health;
 mod palette;
+mod find;
 mod tv;
 mod tvwin;
 mod plays;

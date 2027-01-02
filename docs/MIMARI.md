@@ -127,7 +127,7 @@ Bu tablo 2026-12-17'de, v0.1.6 koduna (ve `feat-services` dalına) göre yeniden
 | Kopyala/kes/yapıştır | var | Ctrl+C/X/V. Çekirdekte Düzen komutu yoksa Nova kendi listesini tutar (yalnızca Nova içinde yapışır). |
 | Geri al / yinele | var | Ctrl+Z / Ctrl+Y ve sekme menüsü (`undo_backup` her değişiklikten önce) |
 | Listeyi sıralama | var | Sekme sağ tık > Sırala: 6 desen (`playlist_sort_by_format`) |
-| Otomatik/akıllı listeler | yok | `autoplaylist_manager` C++ istisnası atar, bkz. Risk R4 |
+| Otomatik/akıllı listeler | var (`smart.rs`) | `autoplaylist_manager` C++ istisnası atar, bkz. Risk R4 |
 | Kütüphane görünümü | kısmi | Albüm duvarı (büyük ızgara / küçük ızgara / liste) ve albüm sayfası. `library_callback` ile kendiliğinden yenilenir (500 ms toplu). Sanatçı, tür ve klasör görünümleri yok. |
 | Kuyruk (queue) görüntüleme | var | Playlist listesindeki *Sıra* görünümü (`queue.rs`) ve listede sıra numaraları. `queue_get_contents` yuva 48, Rust'ta yazılmış `pfc::list_base_t` (`fb::QList`, 10 yuva); tek uygulama: `fb::Playlists::queue_contents` (sıra görünümü, `/nova/queue`, `/api/playqueue`, overlay "Sıradaki"). |
 | Kuyruğa ekleme | var | Q tuşu, orta tık, sağ tık > Sıraya ekle, web ve `!sr` |
@@ -138,7 +138,7 @@ Bu tablo 2026-12-17'de, v0.1.6 koduna (ve `feat-services` dalına) göre yeniden
 | Bağlam menüsü (sağ tık) | var | Nova'nın öğeleri + foobar'ın `contextmenu_manager` menüsü (liste satırları, kütüphane albümleri ve parçaları) |
 | Ana menü | var | ☰: Nova alt menüsü + Dosya, Düzen, Görünüm, Çalma, Kütüphane, Yardım (`mainmenu_manager`) |
 | "+" düğmesi | var | Dosya / klasör / konum ekle, liste yükle / kaydet, yeni liste |
-| Arama | kısmi | Etkin listeyi ve albümleri filtreler; yazarak bulma (type-to-find). foobar'ın sorgu sözdizimi (`%genre% IS rock`) yok. |
+| Arama | kısmi | `find.rs`: aksansız, kelime sırası serbest, tam eşleşme yoksa yazım hatası toleranslı; liste, kütüphane, palet, kumanda. Yazarak bulma (type-to-find). foobar'ın sorgu sözdizimi (`%genre% IS rock`) yok. |
 | ReplayGain | var | Bağlam menüsü (tarama) + ana menü > Çalma |
 | Çıkış cihazı seçimi | var | Alt çubuktaki düğme, açılır liste (`output_manager_v2` yuva 4/6/7) |
 | DSP / ekolayzer | var | `eq.rs`: Nova'nın ekolayzer penceresi, foobar'ın `foo_dsp_eq` ön ayarını DSP zincirinde düzenler; zincirin geri kalanı ana menü > Çalma üzerinden. |
@@ -149,6 +149,7 @@ Bu tablo 2026-12-17'de, v0.1.6 koduna (ve `feat-services` dalına) göre yeniden
 | Mini oynatıcı | var | 440×148, hep üstte, boş yerinden sürüklenir |
 | TV modu | var | F11, `tv.rs`: gezinen renkler 40×24 piksellik bir resmin büyütülmüş hali (10 kare/sn), plak yalnızca kendi alanını çizer (30 kare/sn); ikisi de yalnızca çalarken |
 | Komut paleti | var | Ctrl+K, `palette.rs`: liste açılınca bir kez kurulur |
+| Tüm DSP'leri kapatma | var | `profile.rs`: zincir önce nova.cfg'ye (`dsp_off=`) yazılır, sonra çekirdekten çıkarılır |
 | Ses profili (cihaz + DSP) | var | `profile.rs`: `output_manager_v2` + `dsp_config_manager_v2` (yuva 12); DSP kısmı kayıtlı ön ayar ister |
 | A-B tekrarı, CUE işaretleri | var | `abloop.rs` (çalma zamanlayıcısında denetlenir), `cue.rs` (dosyanın yanındaki .cue) |
 | Dinleme günlüğü ve kartı | var | `diary.rs` → `nova\listens.txt`; `card.rs` bellekte çizer, WIC ile PNG yazar |

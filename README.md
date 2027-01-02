@@ -33,6 +33,11 @@ repaints only what changed.
 - **Command palette** (Ctrl+K): one box for everything. Type part of a command, song, album, playlist, theme,
   settings page, visualiser or output device and press Enter. *Radio: more like this track* plays up
   to 50 random tracks of the same genre.
+- **Forgiving search:** words in any order, accents don't matter ("sigur ros" finds "Sigur Rós"), and when nothing
+  matches as typed, small typos are forgiven ("metalica"). In the playlist, library, palette, phone remote and
+  song requests.
+- **All DSPs off:** in the output device list and the palette; the same click brings them back with their settings.
+- **Big cover:** double-click the playing cover to fill the window with it; a click or Esc closes it.
 - **Sound profiles:** the output device list can save the current device and DSP preset under a name; one click
   switches both. The DSP part needs a preset saved in Preferences > DSP Manager.
 - **A-B repeat:** Ctrl+B or a right-click on the seek bar sets A, then B, then clears. The part between them

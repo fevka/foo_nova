@@ -39,6 +39,8 @@ pub enum Cmd {
     Eq,
     StopAfter,
     Mute,
+    DspOff,
+    BigCover,
     Ab,
     Queue,
     Radio,
@@ -89,6 +91,7 @@ impl Palette {
     }
     fn refresh(&mut self) {
         let words: Vec<String> = fold(&self.text).split_whitespace().map(String::from).collect();
+        let find = crate::find::Words::new(&self.text);
         self.sel = 0;
         self.top = 0;
         self.rows = if words.is_empty() {
@@ -99,6 +102,12 @@ impl Palette {
                 let mut hits: Vec<(u32, u8, usize)> = list.into_iter().flatten().enumerate().filter_map(|(i, e)| e.rank(&words).map(|r| (r, k, i))).collect();
                 hits.sort_unstable();
                 v.extend(hits.into_iter().take(max));
+            }
+            if v.is_empty() {
+                // nothing matches as typed: forgive a typo
+                for (k, list) in [(0u8, Some(&self.cmds)), (1, Some(&self.albums)), (2, self.tracks.as_ref())] {
+                    v.extend(list.into_iter().flatten().enumerate().filter(|(_, e)| find.near(&e.fold)).take(MAX_ROWS).map(|(i, _)| (0, k, i)));
+                }
             }
             v.sort_unstable();
             v.into_iter().take(MAX_ROWS).map(|(_, k, i)| (k, i)).collect()
@@ -311,6 +320,10 @@ impl App {
             add(m, "Visualizer", Cmd::Vis(i as u32));
         }
         add("Equalizer", "Sound", Cmd::Eq);
+        add("All DSPs off", "Sound", Cmd::DspOff);
+        if self.np.valid {
+            add("Enlarge the cover", "View", Cmd::BigCover);
+        }
         for (i, s) in crate::settings::SECTIONS.iter().enumerate() {
             add(s, "Settings", Cmd::Section(i));
         }
@@ -404,7 +417,7 @@ impl App {
                 self.invalidate(self.bottom());
             }
             Cmd::Device(o, d) => fb::set_output_device(&o, &d),
-            Cmd::Preset(i) => fb::select_dsp_preset(i),
+            Cmd::Preset(i) => self.dsp_preset(i),
             Cmd::Profile(i) => self.profile_apply(i),
             Cmd::Transport(k) => {
                 if let Some(pb) = &self.pb {
@@ -419,6 +432,11 @@ impl App {
                 }
             }
             Cmd::Mute => self.toggle_mute(),
+            Cmd::DspOff => self.dsp_toggle(),
+            Cmd::BigCover => {
+                self.set_mode(Mode::Full);
+                self.show_big_cover(true);
+            }
             Cmd::Ab => self.ab_mark(self.pos),
             Cmd::Radio => self.radio(),
             Cmd::Album(i) => self.play_album(i, 0),

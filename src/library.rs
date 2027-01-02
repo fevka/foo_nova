@@ -291,13 +291,15 @@ impl App {
             self.lib.group = None;
         }
         let lib = &mut self.lib;
-        let n = self.search.to_lowercase();
-        lib.gvisible = if tab.grouped() { (0..lib.groups.len()).filter(|&i| n.is_empty() || lib.groups[i].name.to_lowercase().contains(&n)).collect() } else { Vec::new() };
-        let hit = |a: &Album| n.is_empty() || a.title.to_lowercase().contains(&n) || a.artist.to_lowercase().contains(&n);
+        let find = crate::find::Words::new(&self.search);
+        lib.gvisible = if tab.grouped() { find.pick(lib.groups.iter().map(|g| g.name.clone())) } else { Vec::new() };
         let mut v: Vec<usize> = match lib.group.filter(|_| tab.grouped()).and_then(|g| lib.groups.get(g)) {
-            Some(g) => g.albums.iter().map(|&i| i as usize).filter(|&i| i < lib.real && hit(&lib.albums[i])).collect(),
-            None => (0..lib.real).filter(|&i| hit(&lib.albums[i])).collect(),
+            Some(g) => g.albums.iter().map(|&i| i as usize).filter(|&i| i < lib.real).collect(),
+            None => (0..lib.real).collect(),
         };
+        if !find.is_empty() {
+            v = find.pick(v.iter().map(|&i| format!("{} {}", lib.albums[i].title, lib.albums[i].artist))).into_iter().map(|k| v[k]).collect();
+        }
         sort_albums(&mut v, &lib.albums, lib.sort);
         lib.visible = v;
         if let Some(k) = tab.top() {

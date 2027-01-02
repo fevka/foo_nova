@@ -24,6 +24,9 @@ impl App {
             Mode::Tv => self.tv(),
             Mode::Full => self.full(dirty),
         }
+        if self.big_cover && self.mode == Mode::Full {
+            self.big_cover_view();
+        }
         if self.palette.is_some() {
             self.pal_view();
         }
@@ -58,6 +61,19 @@ impl App {
             self.tip_view(h);
         }
         self.focus_ring(dirty);
+    }
+
+    fn big_cover_view(&mut self) {
+        let t = self.theme();
+        let full = Rect::new(0.0, 0.0, self.w, self.h);
+        self.g.fill(full, t.bg.alpha(0.93));
+        let s = (self.w.min(self.h) - 48.0).max(64.0);
+        let r = Rect::xywh((self.w - s) / 2.0, (self.h - s) / 2.0, s, s);
+        let (path, px) = (self.np.path.clone(), self.cover_px(s));
+        match self.cover(&path, &path, px) {
+            Some(b) => self.g.image(&b, r, 1.0, None),
+            None => self.placeholder(r, &self.np.album.clone()),
+        }
     }
 
     /// The hint of the button the mouse rests on: a small label next to it.

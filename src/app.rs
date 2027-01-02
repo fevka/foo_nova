@@ -512,6 +512,10 @@ pub struct App {
     /// A command waiting for its WM_LATER message.
     pub later: Option<crate::palette::Cmd>,
     pub profiles: Vec<crate::profile::Profile>,
+    /// The DSP chain while all DSPs are switched off.
+    pub dsp_off: Option<crate::profile::Chain>,
+    /// The playing cover fills the window.
+    pub big_cover: bool,
     pub svc: crate::services::Svc, // scrobbling, update check, crash notice
     pub stream: crate::stream::Stream, // request moderation, history, next up, Discord
 }
@@ -639,6 +643,8 @@ impl App {
             palette: None,
             later: None,
             profiles: Vec::new(),
+            dsp_off: None,
+            big_cover: false,
             svc: Default::default(),
             stream: Default::default(),
         };
@@ -1241,6 +1247,14 @@ impl App {
         }
         self.invalidate_all();
     }
+    /// The playing cover over the whole window; a click or Esc closes it.
+    pub fn show_big_cover(&mut self, on: bool) {
+        self.close_pop();
+        self.big_cover = on && self.mode == Mode::Full;
+        unsafe { ShowWindow(self.edit, if self.big_cover { SW_HIDE } else { SW_SHOW }) };
+        self.hover = Hit::None;
+        self.invalidate_all();
+    }
     /// Cached cover bitmap; schedules a decode if missing.
     pub fn cover(&mut self, key: &str, path: &str, size: u32) -> Option<Com> {
         self.tick += 1;
@@ -1345,7 +1359,8 @@ impl App {
         let items = if active < pls.count() { pls.items(active) } else { Vec::new() };
         self.pl.focus = pls.focus(active);
         let mut s = PfcStr::new();
-        let needle = self.search.to_lowercase();
+        let find = crate::find::Words::new(&self.search);
+        let mut near = Vec::new(); // rows that match but for a typo, in case nothing else does
         let mut rows = Vec::with_capacity(items.len());
         let index_count = items.len();
         for (index, it) in items.into_iter().enumerate() {
@@ -1371,14 +1386,19 @@ impl App {
                 path: get(8).strip_prefix("file://").map(str::to_string).unwrap_or(get(8)),
                 extra: (0..self.cols.len()).map(|i| get(crate::cols::BASE_FIELDS + i)).map(|v| if v == "?" { String::new() } else { v }).collect(), // "?" is foobar2000 for "no such tag"
             };
-            if !needle.is_empty()
-                && ![&row.title, &row.artist, &row.album, &row.album_artist]
-                    .iter()
-                    .any(|t| t.to_lowercase().contains(&needle))
-            {
-                continue;
+            if !find.is_empty() {
+                let hay = crate::palette::fold(&format!("{} {} {} {}", row.title, row.artist, row.album, row.album_artist));
+                if !find.hit(&hay) {
+                    if rows.is_empty() && find.near(&hay) {
+                        near.push(row);
+                    }
+                    continue;
+                }
             }
             rows.push(row);
+        }
+        if rows.is_empty() {
+            rows = near;
         }
         self.pl.playing_row = playing.and_then(|i| rows.binary_search_by_key(&i, |r| r.index).ok());
         self.pl.total = index_count;
@@ -1887,6 +1907,9 @@ impl App {
         if self.palette.is_some() {
             return self.pal_hit(x, y);
         }
+        if self.big_cover {
+            return Hit::None;
+        }
         if self.mode != Mode::Full {
             for h in [Hit::Prev, Hit::Play, Hit::Next, Hit::ModeFull] {
                 if self.btn(h).contains(x, y) {
@@ -2344,6 +2367,10 @@ impl App {
         let now = unsafe { GetTickCount64() };
         let dbl = self.last_click.1 == h && now - self.last_click.0 < unsafe { GetDoubleClickTime() } as u64;
         self.last_click = (now, h);
+        if self.palette.is_none() && self.big_cover {
+            self.show_big_cover(false);
+            return None;
+        }
         if self.palette.is_some() {
             match h {
                 Hit::Pal(i) => self.pal_run(i),
@@ -2439,6 +2466,7 @@ impl App {
                 self.save_config();
                 self.invalidate(self.bottom());
             }
+            Hit::Cover if dbl && self.np.valid => self.show_big_cover(true),
             Hit::Cover => self.jump_to_playing(),
             Hit::Scrollbar => {
                 let (thumb_h, track) = self.thumb_metrics();
@@ -2563,6 +2591,7 @@ impl App {
             if m != Mode::Full && GetFocus() == self.edit {
                 SetFocus(h);
             }
+            self.big_cover = false;
             ShowWindow(self.edit, if m == Mode::Full { SW_SHOW } else { SW_HIDE });
             // WM_SIZE from SetWindowPos arrived while the app was borrowed and was skipped
             let mut rc = RECT::default();
@@ -2683,7 +2712,7 @@ impl App {
         self.hide_tip();
         let mut p = POINT::default();
         unsafe { GetCursorPos(&mut p) };
-        if self.palette.is_some() {
+        if self.palette.is_some() || self.big_cover {
             return None;
         }
         // right-click on a playlist in the list: its menu (rename, duplicate, sort, delete...)
@@ -2875,6 +2904,9 @@ impl App {
         if self.palette.is_some() {
             return self.pal_wheel(notches);
         }
+        if self.big_cover {
+            return;
+        }
         if let Some(p) = self.pop.as_mut().filter(|p| p.rect.contains(x, y)) {
             p.scroll = (p.scroll - notches * POP_ROW * 2.0).clamp(0.0, p.max_scroll());
             let r = p.rect;
@@ -2931,6 +2963,7 @@ impl App {
         }
         let list = list && !self.queue.open; // the playlist's own keys rest while the queue covers it
         match vk {
+            VK_ESCAPE if self.big_cover => self.show_big_cover(false),
             VK_ESCAPE if self.pop.is_some() => self.close_pop(),
             VK_ESCAPE | 0x08 if self.view == View::Library && (self.lib.open.is_some() || self.lib.group.is_some()) => self.lib_back(), // Esc / Backspace
             _ if self.view == View::Library && self.mode == Mode::Full && !ctrl && self.lib_key(vk) => {}
@@ -3211,6 +3244,7 @@ impl App {
                 Some(("tv_vinyl", v)) => self.tv.vinyl = v == "1",
                 Some(("tv_colors", v)) => self.tv.colors = v == "1",
                 Some(("profiles", v)) => self.profiles = crate::profile::from_cfg(v),
+                Some(("dsp_off", v)) => self.dsp_off = crate::profile::chain_from(v),
                 Some(("columns", v)) => self.cols_set(crate::cols::load(v)),
                 Some((k, v)) => self.svc.load(k, v),
                 _ => {}
@@ -3279,6 +3313,7 @@ impl App {
                 + &format!("tv_screen={}\n", self.tv_screen)
                 + &format!("tv_vinyl={}\ntv_colors={}\neq={}\n", self.tv.vinyl as u8, self.tv.colors as u8, crate::eq::to_cfg(&self.eq_values))
                 + &format!("profiles={}\n", crate::profile::to_cfg(&self.profiles))
+                + &self.dsp_off.as_ref().map(|c| format!("dsp_off={}\n", crate::profile::chain_to(c))).unwrap_or_default()
                 + &format!("artist_bio={}\n", self.bio_on as u8)
         }
     }

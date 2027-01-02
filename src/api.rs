@@ -324,12 +324,13 @@ impl App {
     /// (playlist, index, "artist\ttitle") of every item whose text holds all words of `q`.
     /// shortcut: formats every playlist item per search; fine for a few thousand tracks, index it beyond that.
     fn find_tracks(&mut self, q: &str, max: usize) -> Vec<(usize, usize, String)> {
-        let words: Vec<String> = q.to_lowercase().split_whitespace().map(str::to_string).collect();
-        if words.is_empty() {
+        let find = crate::find::Words::new(q);
+        if find.is_empty() {
             return Vec::new();
         }
         let Some(n) = self.pls.as_ref().map(|p| p.count()) else { return Vec::new() };
-        let mut out = Vec::new();
+        let mut out: Vec<(usize, usize, String)> = Vec::new();
+        let mut near: Vec<(usize, usize, String)> = Vec::new(); // matches but for a typo
         let mut s = PfcStr::new();
         for pl in 0..n {
             let rows = self.pls.as_ref().map(|p| p.items(pl)).unwrap_or_default();
@@ -339,16 +340,23 @@ impl App {
                     tf.format(&row.handle, &mut s);
                 }
                 let text = s.as_str();
-                let low = text.to_lowercase();
-                if words.iter().all(|w| low.contains(w.as_str())) && !out.iter().any(|(_, _, t): &(usize, usize, String)| t == text) {
-                    out.push((pl, i, text.to_string()));
+                let hay = crate::palette::fold(text);
+                let to = if find.hit(&hay) {
+                    &mut out
+                } else if out.is_empty() && near.len() < max && find.near(&hay) {
+                    &mut near
+                } else {
+                    continue;
+                };
+                if !to.iter().any(|t| t.2 == text) {
+                    to.push((pl, i, text.to_string()));
                     if out.len() >= max {
                         return out;
                     }
                 }
             }
         }
-        out
+        if out.is_empty() { near } else { out }
     }
 
     fn search_json(&mut self, q: &str) -> String {

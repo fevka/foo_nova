@@ -718,6 +718,18 @@ pub fn eq_get() -> Option<Option<crate::eq::Values>> {
             .then_some(None),
     }
 }
+/// Every DSP of the playback chain with its settings, in order. None: no core.
+pub fn dsp_chain() -> Option<Vec<(Guid, Vec<u8>)>> {
+    let m = get(&DSP_CONFIG_MANAGER)?;
+    let mut chain = Chain { vtbl: &CHAIN_VT, items: Vec::new() };
+    unsafe { svc!(m, 3, (*mut Chain) -> (), &mut chain) };
+    Some(chain.items.iter().map(|p| (p.owner, p.data.clone())).collect())
+}
+pub fn dsp_chain_set(v: &[(Guid, Vec<u8>)]) {
+    let Some(m) = get(&DSP_CONFIG_MANAGER) else { return };
+    let chain = Chain { vtbl: &CHAIN_VT, items: v.iter().map(|(owner, data)| Box::new(Preset { vtbl: &PRESET_VT, owner: *owner, data: data.clone() })).collect() };
+    unsafe { svc!(m, 4, (*const Chain) -> (), &chain) }; // set_core_settings
+}
 /// Puts the equalizer with these values into the playback chain, or takes it out. The other DSPs go back
 /// as they came; a new equalizer comes first, so a limiter in the chain still works on its output.
 pub fn eq_set(v: Option<&crate::eq::Values>) {

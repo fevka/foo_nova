@@ -25,6 +25,7 @@ pub enum Act {
     Profile(usize),
     Save,
     Remove(usize),
+    DspOff,
 }
 
 fn hex(g: &Guid) -> String {
@@ -57,7 +58,59 @@ pub fn from_cfg(v: &str) -> Vec<Profile> {
         .collect()
 }
 
+/// DSPs and their settings, in order.
+pub type Chain = Vec<(Guid, Vec<u8>)>;
+/// `dsp_off=` in nova.cfg: guid:settings of each, in hex.
+pub fn chain_to(c: &Chain) -> String {
+    c.iter().map(|(g, d)| format!("{}:{}", hex(g), d.iter().map(|b| format!("{b:02x}")).collect::<String>())).collect::<Vec<_>>().join(" ")
+}
+pub fn chain_from(v: &str) -> Option<Chain> {
+    v.split_whitespace()
+        .map(|e| {
+            let (g, d) = e.split_once(':')?;
+            let ok = d.len() % 2 == 0 && d.bytes().all(|b| b.is_ascii_hexdigit());
+            let data = ok.then(|| (0..d.len()).step_by(2).map(|i| u8::from_str_radix(&d[i..i + 2], 16).unwrap_or(0)).collect())?;
+            Some((unhex(g)?, data))
+        })
+        .collect::<Option<Chain>>()
+        .filter(|c| !c.is_empty())
+}
+/// The chain to go back to: the saved one, with what was changed or added while the DSPs were off.
+fn back_on(mut saved: Chain, now: Chain) -> Chain {
+    for (g, d) in now {
+        match saved.iter_mut().find(|s| s.0 == g) {
+            Some(s) => s.1 = d,
+            None => saved.push((g, d)),
+        }
+    }
+    saved
+}
+
 impl App {
+    /// All DSPs off, or back on as they were. The chain is in nova.cfg before it leaves the core.
+    pub fn dsp_toggle(&mut self) {
+        let Some(now) = fb::dsp_chain() else { return };
+        match self.dsp_off.take() {
+            Some(saved) => fb::dsp_chain_set(&back_on(saved, now)),
+            None if now.is_empty() => {
+                self.status = tr("No DSP is active.").to_string();
+                return self.invalidate_all();
+            }
+            None => {
+                self.dsp_off = Some(now);
+                self.save_config();
+                return fb::dsp_chain_set(&[]);
+            }
+        }
+        self.save_config();
+    }
+    /// A preset replaces the whole chain, so there is nothing left to switch back to.
+    pub fn dsp_preset(&mut self, i: usize) {
+        fb::select_dsp_preset(i);
+        if self.dsp_off.take().is_some() {
+            self.save_config();
+        }
+    }
     /// Rows of the output device list and what each does; a label "" is a separator.
     pub fn device_rows(&self) -> (Vec<(String, bool)>, Vec<Act>) {
         let (list, cur) = fb::output_devices();
@@ -75,6 +128,8 @@ impl App {
             v.push(sep());
             v.extend(presets.into_iter().enumerate().map(|(i, n)| (format!("DSP: {n}"), Some(i) == pcur, Act::Preset(i))));
         }
+        v.push(sep());
+        v.push((tr("All DSPs off").to_string(), self.dsp_off.is_some(), Act::DspOff));
         if now.is_some() {
             v.push(sep());
             v.push((tr("Save device and DSP as a profile…").to_string(), false, Act::Save));
@@ -88,7 +143,8 @@ impl App {
         match a {
             Act::None => {}
             Act::Device(o, d) => fb::set_output_device(&o, &d),
-            Act::Preset(i) => fb::select_dsp_preset(i),
+            Act::Preset(i) => self.dsp_preset(i),
+            Act::DspOff => self.dsp_toggle(),
             Act::Profile(i) => self.profile_apply(i),
             Act::Save => self.run_later(crate::palette::Cmd::ProfileSave),
             Act::Remove(i) if i < self.profiles.len() => {
@@ -107,7 +163,7 @@ impl App {
         }
         // the DSPs first: the device change restarts the output once, with the right chain
         if let Some(k) = fb::dsp_presets().0.iter().position(|n| !p.preset.is_empty() && *n == p.preset) {
-            fb::select_dsp_preset(k);
+            self.dsp_preset(k);
         }
         fb::set_output_device(&p.out, &p.dev);
     }
@@ -137,6 +193,14 @@ pub unsafe fn save(owner: HWND) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dsp_chain_survives() {
+        let (a, b) = (Guid::new(1, 2, 3, [4; 8]), Guid::new(9, 8, 7, [6; 8]));
+        let c = vec![(a, vec![1u8, 255]), (b, vec![])];
+        assert!(chain_from(&chain_to(&c)) == Some(c.clone()));
+        assert!(chain_from("").is_none() && chain_from("zz:1").is_none());
+        assert!(back_on(c, vec![(b, vec![5])]) == vec![(a, vec![1, 255]), (b, vec![5])]);
+    }
     #[test]
     fn cfg_roundtrip() {
         let g = Guid::new(0x1add4dc4, 0xb278, 0x4a0c, [0xa1, 5, 0x26, 0x29, 0xf4, 0xb3, 0x12, 0xf4]);

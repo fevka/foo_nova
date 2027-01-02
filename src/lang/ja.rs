@@ -546,5 +546,8 @@ pub static T: &[(&str, &str)] = &[
     ("Could not write the file.", "ファイルを書き込めませんでした。"),
     ("TV mode screen", "TVモードの画面"),
     ("Another screen: a window of its own.", "別の画面では独立したウィンドウ。"),
+    ("All DSPs off", "すべての DSP をオフ"),
+    ("Enlarge the cover", "カバーを拡大"),
+    ("No DSP is active.", "有効な DSP はありません。"),
     ("This screen", "この画面"),
 ];

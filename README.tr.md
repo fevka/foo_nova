@@ -34,6 +34,11 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
 - **Komut paleti** (Ctrl+K): her şey için tek kutu. Komut, şarkı, albüm, playlist, tema, ayar sayfası,
   görselleştirme ya da çıkış cihazının adından bir parça yazıp Enter'a bas. *Radyo: bu parçaya benzeyenler*
   aynı türden en çok 50 rastgele parça çalar.
+- **Hoşgörülü arama:** kelimeler istediğin sırada, aksan fark etmez ("sigur ros", "Sigur Rós"u bulur); yazdığın
+  gibi bulunan bir şey yoksa küçük yazım hataları hoş görülür ("metalica"). Çalma listesi, kütüphane, palet,
+  telefon kumandası ve şarkı isteklerinde.
+- **Tüm DSP'leri kapat:** çıkış cihazı listesinde ve palette; aynı tık hepsini ayarlarıyla geri getirir.
+- **Büyük kapak:** çalan kapağa çift tıkla, pencereyi doldursun; tık ya da Esc kapatır.
 - **Ses profilleri:** çıkış cihazı listesi, o anki cihazı ve DSP ön ayarını bir adla kaydeder; tek tık ikisini
   birden değiştirir. DSP kısmı için ön ayarın Preferences > DSP Manager'da kayıtlı olması gerekir.
 - **A-B tekrarı:** Ctrl+B ya da seekbar'a sağ tık önce A'yı, sonra B'yi koyar, sonra temizler. Aradaki bölüm

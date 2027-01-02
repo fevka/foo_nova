@@ -696,6 +696,9 @@ pub static TR: &[(&str, &str)] = &[
     ("Could not write the file.", "Dosya yazılamadı."),
     ("TV mode screen", "TV modu ekranı"),
     ("Another screen: a window of its own.", "Diğer ekranda ayrı pencere olur."),
+    ("All DSPs off", "Tüm DSP'leri kapat"),
+    ("Enlarge the cover", "Kapağı büyüt"),
+    ("No DSP is active.", "Etkin DSP yok."),
     ("This screen", "Bu ekran"),
 ];
 

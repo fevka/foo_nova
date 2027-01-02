@@ -546,5 +546,8 @@ pub static T: &[(&str, &str)] = &[
     ("Could not write the file.", "Não foi possível gravar o arquivo."),
     ("TV mode screen", "Tela do modo TV"),
     ("Another screen: a window of its own.", "Outra tela: janela própria."),
+    ("All DSPs off", "Todos os DSPs desligados"),
+    ("Enlarge the cover", "Ampliar a capa"),
+    ("No DSP is active.", "Nenhum DSP está ativo."),
     ("This screen", "Esta tela"),
 ];

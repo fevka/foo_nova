@@ -546,5 +546,8 @@ pub static T: &[(&str, &str)] = &[
     ("Could not write the file.", "파일을 쓸 수 없습니다."),
     ("TV mode screen", "TV 모드 화면"),
     ("Another screen: a window of its own.", "다른 화면: 별도 창."),
+    ("All DSPs off", "모든 DSP 끄기"),
+    ("Enlarge the cover", "커버 크게 보기"),
+    ("No DSP is active.", "활성화된 DSP가 없습니다."),
     ("This screen", "이 화면"),
 ];
