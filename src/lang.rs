@@ -697,6 +697,18 @@ pub static TR: &[(&str, &str)] = &[
     ("TV mode screen", "TV modu ekranı"),
     ("Another screen: a window of its own.", "Diğer ekranda ayrı pencere olur."),
     ("This screen", "Bu ekran"),
+    ("Search lyrics online", "Şarkı sözünü internette ara"),
+    ("Use another result", "Başka bir sonuç kullan"),
+    ("Lyrics 0.5 s earlier", "Sözler 0,5 sn erken"),
+    ("Lyrics 0.5 s later", "Sözler 0,5 sn geç"),
+    ("Remove these lyrics", "Bu sözleri kaldır"),
+    ("What you enter here is sent to LRCLIB (lrclib.net).", "Buraya yazdıkların LRCLIB'e (lrclib.net) gönderilir."),
+    ("Searching for lyrics…", "Şarkı sözü aranıyor…"),
+    ("LRCLIB could not be reached", "LRCLIB'e ulaşılamadı"),
+    ("Synced", "Senkron"),
+    ("Not synced", "Senkron değil"),
+    ("Replace this lyrics file? Nova did not write it.", "Bu söz dosyası değiştirilsin mi? Onu Nova yazmadı."),
+    ("Delete the saved lyrics of this track?", "Bu parçanın kayıtlı sözleri silinsin mi?"),
 ];
 
 #[cfg(test)]

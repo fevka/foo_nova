@@ -107,8 +107,9 @@ impl App {
                 continue;
             }
             // "name\tcount": the count goes right, faint
-            self.g.text(main, Rect::new(r.l + 30.0, r.t, r.r - 60.0, r.b), 12.5, if on { SEMIBOLD } else { NORMAL }, Align::Left, if on { t.text } else { t.dim });
-            self.g.text(side, Rect::new(r.r - 60.0, r.t, r.r - 10.0, r.b), 11.5, NORMAL, Align::Right, t.faint);
+            let sw = if p.kind == crate::app::PopKind::Lyrics { 170.0 } else { 60.0 };
+            self.g.text(main, Rect::new(r.l + 30.0, r.t, r.r - sw, r.b), 12.5, if on { SEMIBOLD } else { NORMAL }, Align::Left, if on { t.text } else { t.dim });
+            self.g.text(side, Rect::new(r.r - sw, r.t, r.r - 10.0, r.b), 11.5, NORMAL, Align::Right, t.faint);
         }
         let max = p.max_scroll();
         if max > 0.0 {
@@ -449,7 +450,7 @@ impl App {
         }
         let lr = self.lyrics_rect();
         if dirty.intersects(&lr) && !self.bio_view(lr) {
-            self.lyrics_view(lr);
+            self.lyrics_view(lr, dirty);
         }
     }
 
@@ -466,7 +467,7 @@ impl App {
         self.g.text(&ch, r, r.h() * 0.42, BOLD, Align::Center, self.accent.alpha(0.55));
     }
 
-    fn lyrics_view(&mut self, r: Rect) {
+    fn lyrics_view(&mut self, r: Rect, dirty: Rect) {
         let t = self.theme();
         if r.h() < 40.0 {
             return;
@@ -479,22 +480,30 @@ impl App {
             return;
         }
         self.g.clip(inner);
-        if self.lyrics.synced {
+        if let Some(rows) = self.lyric_rows() {
             let cur = self.lyrics.current;
-            let center = inner.cy() - LYRIC_H / 2.0;
-            let base = cur.map_or(-1.0, |c| c as f32);
-            let first = (base - (inner.h() / LYRIC_H / 2.0) - 1.0).max(0.0) as usize;
-            for i in first..self.lyrics.lines.len() {
-                let y = center + (i as f32 - base) * LYRIC_H;
-                if y > inner.b {
+            for i in rows.first()..self.lyrics.lines.len() {
+                let row = rows.row(i);
+                if row.t > inner.b {
                     break;
                 }
-                let dist = ((i as f32 - base).abs() / 6.0).min(1.0);
+                if !dirty.intersects(&row) {
+                    continue; // a word change repaints one row
+                }
+                let hot = self.hover == Hit::Lyric(i);
+                if hot {
+                    self.g.round(row, 6.0, t.text.alpha(0.07));
+                }
                 let is_cur = Some(i) == cur;
-                let col = if is_cur { t.text } else { t.dim.alpha(1.0 - dist * 0.75) };
+                let dist = ((row.cy() - inner.cy()).abs() / LYRIC_H / 6.0).min(1.0);
+                let col = if is_cur || hot { t.text } else { t.dim.alpha(1.0 - dist * 0.75) };
                 let line = self.lyrics.lines[i].1.clone();
+                if is_cur && self.lyrics.words.get(i).is_some_and(|w| !w.is_empty()) {
+                    self.g.text_split(&line, self.lyrics.sung, row, 16.0, BOLD, Align::Center, t.text.mix(self.accent, 0.6), t.text.alpha(0.4));
+                    continue;
+                }
                 let text = if line.is_empty() { "♪".to_string() } else { line };
-                self.g.text(&text, Rect::new(inner.l, y, inner.r, y + LYRIC_H), if is_cur { 16.0 } else { 14.0 }, if is_cur { BOLD } else { NORMAL }, Align::Center, if is_cur { col.mix(self.accent, 0.25) } else { col });
+                self.g.text(&text, row, if is_cur { 16.0 } else { 14.0 }, if is_cur { BOLD } else { NORMAL }, Align::Center, if is_cur { col.mix(self.accent, 0.25) } else { col });
             }
         } else {
             // measured once per track and box width, not on every repaint

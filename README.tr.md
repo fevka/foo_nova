@@ -15,6 +15,9 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
 - **Şimdi çalıyor:** büyük kapak, başlık / sanatçı / albüm / yıl, biçim satırı (örn. FLAC · 24-bit · 44.1 kHz),
   `.lrc` dosyalarından ve etiketlerden senkron şarkı sözü; eksik olanlar LRCLIB'den (lrclib.net) bir kez indirilip
   `profile\lyrics` klasörüne kaydedilir (anahtar: Ayarlar > Görünüm > Şarkı sözlerini indir), seekbar, ses, çalma sırası.
+- **Şarkı sözleri:** senkron bir satıra tıklayınca oraya gidilir (TV modunda da), tekerlekle ileri okunur; kelime zamanlı
+  (Enhanced LRC) dosyalarda her kelime söylendikçe renklenir. Sözlere sağ tık: LRCLIB'de elle arama, başka bir sonuç,
+  0,5 sn kaydırma (yalnızca `profile\lyrics` içindeki dosyalar) ve kaldırma.
 - **Sinyal yolu:** biçim satırının yanındaki küçük simge, dosyadan aygıta giden yolu açar: kaynak biçimi, dosyanın
   kazanç etiketleri, ReplayGain modu, etkin DSP'ler ve çıkış aygıtı.
 - **Playlist'ler:** liste seçici (çift tık yeniden adlandırır) ve yanında **+** düğmesi: dosya / klasör /
@@ -297,6 +300,7 @@ kumanda) bilgisayarında ya da kendi ağında kalır.
 | Servis | Varsayılan | Anahtar | Ne, nereye gönderilir |
 |---|---|---|---|
 | Şarkı sözü indirme | açık | Ayarlar > Görünüm > Şarkı sözlerini indir | Sözü olmayan parçanın sanatçısı ve adı, `lrclib.net` adresine. |
+| Şarkı sözü arama | yalnızca istediğinde | Sözlere sağ tık > Şarkı sözünü internette ara / Başka bir sonuç kullan | Yazdığın (ya da parçanın) sanatçı ve adı, `lrclib.net` adresine. |
 | Scrobble | kapalı | Ayarlar > Servisler > ListenBrainz'e scrobble et | Parçanın sanatçısı, adı, albümü, süresi, başladığı an ve anahtarın, `api.listenbrainz.org` adresine. |
 | Güncelleme denetimi | kapalı | Ayarlar > Servisler > Güncellemeleri denetle | Günde bir kez, açılışta `api.github.com` adresine Nova'nın en yeni sürüm etiketi sorulur. Sen ya da müziğin hakkında veri gitmez. |
 | Kapak arama | kapalı | Ayarlar > Servisler > Kapakları internette bul | Yalnızca *Kapağı internette bul*'a tıkladığında: albüm sanatçısı ve albüm adı `musicbrainz.org` adresine (saniyede en çok bir istek), sonra seçilen sürüm kimliği `coverartarchive.org` adresine. |

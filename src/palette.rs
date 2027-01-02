@@ -40,6 +40,9 @@ pub enum Cmd {
     StopAfter,
     Mute,
     Ab,
+    LyricsSearch,
+    /// Save this result of the lyrics search. Both may ask something: they run without the app borrowed.
+    LyricsPick(usize),
     Queue,
     Radio,
     Album(usize),
@@ -293,6 +296,7 @@ impl App {
             ("Stop after current", Cmd::StopAfter),
             ("Mute", Cmd::Mute),
             ("A-B repeat: set A, set B, clear", Cmd::Ab),
+            ("Search lyrics online", Cmd::LyricsSearch),
         ] {
             add(en, "Playback", c);
         }
@@ -364,7 +368,7 @@ impl App {
     }
     fn pal_exec(&mut self, c: Cmd) {
         match c {
-            Cmd::Nova(_) | Cmd::Menu(_) | Cmd::ProfileSave => {} // see run()
+            Cmd::Nova(_) | Cmd::Menu(_) | Cmd::ProfileSave | Cmd::LyricsSearch | Cmd::LyricsPick(_) => {} // see run()
             Cmd::View(v) => {
                 self.queue_show(false);
                 self.set_mode(Mode::Full);
@@ -523,6 +527,8 @@ pub unsafe fn run_pending(h: HWND) -> bool {
             fb::run_menu_path(p);
         }
         Some(Cmd::ProfileSave) => crate::profile::save(h),
+        Some(Cmd::LyricsSearch) => crate::lyrui::search_prompt(h),
+        Some(Cmd::LyricsPick(i)) => crate::lyrui::pick(h, i),
         Some(c) => {
             crate::ui::with_app(|a| a.pal_exec(c));
         }

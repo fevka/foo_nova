@@ -63,6 +63,10 @@ pub fn lights(clock: f32, bg: Color, pal: &[Color; 3]) -> Vec<u8> {
     px
 }
 
+/// Size of the title in a view `h` high; the other texts follow it.
+pub fn big(h: f32) -> f32 {
+    (h * 0.062).clamp(26.0, 96.0)
+}
 /// Where the cover or record is in a view of w x h.
 pub fn disc(w: f32, h: f32) -> Rect {
     let size = (h * 0.56).min(w * 0.38);
@@ -163,7 +167,7 @@ impl App {
         let synced = self.lyrics.synced && !self.lyrics.lines.is_empty();
         // with lyrics the title moves up and they take the room below it
         let mut y = if synced { h * 0.10 } else { c.t + c.h() * 0.08 };
-        let big = (h * 0.062).clamp(26.0, 96.0);
+        let big = big(h);
         let title = if np.valid { np.title.as_str() } else { tr("Nothing playing yet") };
         self.g.text(title, Rect::new(x0, y, x1, y + big * 1.3), big, BOLD, Align::Left, t.text);
         y += big * 1.35;
@@ -171,22 +175,33 @@ impl App {
         y += big * 0.85;
         let alb = if np.year.is_empty() { np.album.clone() } else { format!("{}  ·  {}", np.album, np.year) };
         self.g.text(&alb, Rect::new(x0, y, x1, y + big * 0.6), big * 0.4, NORMAL, Align::Left, t.dim);
-        y += big * 1.1;
         let s = self.seek_rect();
-        if synced {
-            let lh = big * 0.85;
-            let lines = ((s.t - h * 0.03 - y) / lh).floor().max(3.0) as i32;
-            let before = (lines / 3).max(1);
+        if let Some(rows) = self.lyric_rows().filter(|_| synced) {
             let cur = self.lyrics.current.map_or(-1, |c| c as i32);
-            for d in -before..lines - before {
-                let Some(line) = usize::try_from(cur + d).ok().and_then(|i| self.lyrics.lines.get(i)).map(|l| l.1.clone()) else { continue };
+            for i in rows.first()..self.lyrics.lines.len() {
+                let row = rows.row(i);
+                if row.cy() > rows.area.b {
+                    break;
+                }
+                if row.cy() < rows.area.t {
+                    continue;
+                }
+                let line = self.lyrics.lines[i].1.clone();
+                let d = i as i32 - cur;
                 let on = d == 0;
+                let hot = self.hover == Hit::Lyric(i);
                 let (weight, max) = if on { (BOLD, big * 0.62) } else { (SEMIBOLD, big * 0.46) };
                 // a long line gets smaller instead of losing its end
                 let size = max * ((x1 - x0) / self.g.measure(&line, max, weight, 10_000.0, false).0.max(1.0)).clamp(0.5, 1.0);
-                let col = if on { t.text } else { t.text.alpha((0.62 - 0.09 * d.abs() as f32).max(0.12)) };
-                let yy = y + (d + before) as f32 * lh;
-                self.g.text(&line, Rect::new(x0, yy, x1, yy + lh), size, weight, Align::Left, col);
+                let col = if on || hot { t.text } else { t.text.alpha((0.62 - 0.09 * d.abs() as f32).max(0.12)) };
+                if hot {
+                    self.g.round(row.inset(-big * 0.2, 0.0), 8.0, t.text.alpha(0.08));
+                }
+                if on && self.lyrics.words.get(i).is_some_and(|w| !w.is_empty()) {
+                    self.g.text_split(&line, self.lyrics.sung, row, size, weight, Align::Left, t.text.mix(a, 0.6), t.text.alpha(0.4));
+                } else {
+                    self.g.text(&line, row, size, weight, Align::Left, col);
+                }
             }
         }
         self.seek_line(s, t, a);
