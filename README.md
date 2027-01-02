@@ -65,6 +65,8 @@ repaints only what changed.
   foo_playcount installed, that component's numbers are shown instead.
 - **Rediscover** (Library tab): up to 100 tracks a day: favourites (played twice or rated 4+) you have not heard
   for half a year, and tracks you never played.
+- **Internet radio** (Library tab, off until you switch it on): search the free radio-browser.info directory by name or
+  tag, star favourites, double-click to play. Stations go into a playlist named *Radio*.
 - **Library health** (Library tab): albums without a cover, ReplayGain, year or genre, and lossy files under
   192 kbps. It only shows them; no file is changed.
 - **Listening card** (☰ > Listening card): the last 7 days, 30 days or 12 months as one picture to share: time,
@@ -111,7 +113,7 @@ repaints only what changed.
   remaining time. Needs your own Discord application ID (see [Streaming](#streaming)).
 - **Languages:** English (source), German, Spanish, French, Italian, Polish, Brazilian Portuguese, Russian, Turkish,
   Japanese, Korean and Simplified Chinese built in; *Auto* follows Windows. Add more, or change a line, with a `.lang` file.
-- **Services** (each off until you switch it on): scrobbling to ListenBrainz, a daily update check,
+- **Services** (each off until you switch it on): scrobbling to ListenBrainz and Last.fm, internet radio, a daily update check,
   settings backup / restore / reset, and a notice with the log after a crash.
 
 ## Screenshots
@@ -218,7 +220,7 @@ Uninstall: remove Nova on the Components page and choose another interface modul
 - **Requests & Discord:** approve requests first, longest requested track, banned users, banned words
   and tracks, save play history, Discord Rich Presence and its application ID, the list of requests
   waiting for approval. Text rows open an edit box when clicked (Enter keeps, Esc cancels).
-- **Services:** ListenBrainz scrobbling and token, update check, find covers online, artist info from Wikipedia, listening diary, settings backup, crash report.
+- **Services:** ListenBrainz and Last.fm scrobbling, internet radio, update check, find covers online, artist info from Wikipedia, listening diary, settings backup, crash report.
 - **Columns:** custom playlist columns: add, remove, move up, width; click a name or pattern to edit it.
 
 Each visual option is picked from a small drawing of what it changes:
@@ -230,7 +232,7 @@ Each visual option is picked from a small drawing of what it changes:
 | ![Hub page](docs/images/settings-hub.png) | ![Overlay page](docs/images/settings-overlay.png) |
 | **Hub**: the floating strip at the screen edge: mode, position, style, size, alignment and whether it stays above or below other windows. | **Overlay**: the OBS overlay's style, corner, fields, auto-hide and size, plus the web server switch it needs. |
 | ![Requests & Discord page](docs/images/settings-requests.png) | ![Services page](docs/images/settings-services.png) |
-| **Requests & Discord**: approve-first mode, longest track, banned users and words, play history, Discord Rich Presence and its application ID, and the requests waiting for approval. | **Services**: ListenBrainz scrobbling and its token, the update check, covers, artist info, and settings export / import / reset. Every service is off until switched on. |
+| **Requests & Discord**: approve-first mode, longest track, banned users and words, play history, Discord Rich Presence and its application ID, and the requests waiting for approval. | **Services**: ListenBrainz and Last.fm scrobbling with their keys, internet radio, the update check, covers, artist info, and settings export / import / reset. Every service is off until switched on. |
 | ![Columns page](docs/images/settings-columns.png) | |
 | **Columns**: up to four extra playlist columns, each a name, a title formatting pattern and a width. | |
 
@@ -293,6 +295,8 @@ or your own network.
 |---|---|---|---|
 | Lyrics download | on | Settings > Appearance > Download lyrics | Artist and title of a track that has no lyrics, to `lrclib.net`. |
 | Scrobbling | off | Settings > Services > Scrobble to ListenBrainz | Artist, title, album and length of the track, the time it started and your token, to `api.listenbrainz.org`. |
+| Last.fm | off | Settings > Services > Scrobble to Last.fm | The same track data with your own API key and session, to `ws.audioscrobbler.com`. *Connect* opens `www.last.fm` in your browser. |
+| Internet radio | off | Settings > Services > Internet radio, or the button in the Library's Radio tab | Only while that tab is open: your search text to a `radio-browser.info` server. Playing connects to the station itself. |
 | Update check | off | Settings > Services > Check for updates | One request a day at start-up to `api.github.com` for Nova's newest release tag. No data about you or your music. |
 | Cover search | off | Settings > Services > Find covers online | Only when you click *Find cover online*: the album artist and title to `musicbrainz.org` (at most one request a second), then the chosen release id to `coverartarchive.org`. |
 | Artist info | off | Settings > Services > Artist info from Wikipedia | The name of the playing artist, to `en.wikipedia.org`, only when you press the **i**; the photo comes from `thumb.wikimedia.org` or `upload.wikimedia.org`. |
@@ -302,8 +306,12 @@ or your own network.
 Nova sends *now playing* when a track starts and one listen when it ends, if you heard half of it or
 4 minutes (tracks under 30 seconds and radio streams never count). Listens that could not be sent wait in
 `profile\nova\scrobble-queue.txt` (at most 200) and go out with the next track or the next start.
-Last.fm is not supported: it needs an API key with a shared secret, which cannot be kept safe inside a
-component, and a browser sign-in flow.
+
+**Scrobbling (Last.fm).** Nova has no API key of its own. Create one at <https://www.last.fm/api/account/create>,
+then in **Settings > Services** paste the API key, paste the shared secret, press *Connect*, allow Nova in the
+browser, come back and press *Finish*. The rules are the same as above; the queue is `profile\nova\lastfm-queue.txt`.
+Key, secret and session are kept in `nova.cfg` and never shown. *Love this track on Last.fm* is in Ctrl+K.
+This was built without a Last.fm account and has not been tried against the real service yet.
 
 **Update check.** When a newer release exists, the ☰ > Nova menu and the Services page show
 *Update available: vX*; clicking it opens the release page. Nova never downloads or installs anything.
@@ -316,7 +324,7 @@ from Wikipedia under CC BY-SA; the line under it opens the article.
 **Backup.** *Export settings…* writes one `.novabackup` file with `nova.cfg`, your themes (with their
 pictures) and your language files. *Import settings…* restores it after a confirmation, without a restart;
 themes and languages with the same name are overwritten. *Reset to defaults* returns every setting to
-its default and keeps your theme and language files. The web access key, the ListenBrainz token and the
+its default and keeps your theme and language files. The web access key, the ListenBrainz token, the Last.fm keys and the
 window position are never exported, and importing or resetting keeps the ones you have.
 The file is plain: a line `NOVA-BACKUP 1`, then for each file a line `file <bytes> <name>` followed by
 exactly that many bytes and a line break, then `end`.
@@ -376,6 +384,8 @@ pick it in **Settings > Appearance > Language**. A file named like a built-in la
 | `nova\listens.txt` | listening diary: date, seconds heard, artist, title, album, genre, format and path of every counted play, only while it is switched on |
 | `nova\cards\` | listening cards you made |
 | `nova\scrobble-queue.txt` | listens not yet sent to ListenBrainz, only while scrobbling is on |
+| `nova\lastfm-queue.txt` | the same for Last.fm |
+| `nova\radio.txt` | your favourite stations, one tab-separated line each |
 | `nova-panic.log` | the reason of the last crash, if there was one |
 | `cover.jpg` in an album folder (outside the profile) | a cover you asked for with *Find cover online*; never over an existing file |
 | `nova\history.txt` | the last played tracks (one tab-separated line each), only when *Save play history* is on |
@@ -392,7 +402,7 @@ powershell -File package.ps1   # builds and writes dist\foo_nova.fb2k-component
 Source map: `lib.rs` (component entry), `fb.rs` (foobar2000 services, hand-written vtables), `ui.rs`
 (user_interface, window procedure), `app.rs` (state and input), `draw.rs` / `gfx.rs` (Direct2D drawing),
 `vis.rs` / `bank.rs` (visualisations, filter bank), `library.rs`, `cols.rs` (custom columns), `plays.rs` (play counter), `diary.rs` (listening diary), `card.rs` (listening card), `health.rs`, `palette.rs` (Ctrl+K), `profile.rs` (sound profiles), `tv.rs`, `abloop.rs`, `cue.rs`, `cover.rs` (cover search), `loud.rs` (loudness meter), `bio.rs` (artist info), `taskbar.rs`, `qr.rs`, `hub.rs`, `settings.rs`, `designer.rs`, `theme.rs`, `lang.rs`, `web.rs` / `api.rs`
-(HTTP server and API), `npfile.rs`, `net.rs` (HTTPS), `scrobble.rs`, `update.rs`, `backup.rs`, `services.rs`. The architecture notes are in [docs/MIMARI.md](docs/MIMARI.md) (Turkish).
+(HTTP server and API), `npfile.rs`, `net.rs` (HTTPS), `scrobble.rs`, `lastfm.rs`, `radio.rs` (internet radio), `update.rs`, `backup.rs`, `services.rs`. The architecture notes are in [docs/MIMARI.md](docs/MIMARI.md) (Turkish).
 
 The foobar2000 SDK was used only as a reference for the binary interface; none of it is part of this code.
 

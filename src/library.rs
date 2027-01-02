@@ -23,11 +23,13 @@ pub enum LibTab {
     RecentlyAdded,
     Rediscover,
     Health,
+    /// Internet radio (radio.rs); its rows go through the group list's geometry and keys.
+    Radio,
 }
 impl LibTab {
-    pub const ALL: [LibTab; 9] = [LibTab::Albums, LibTab::Artists, LibTab::Genres, LibTab::Years, LibTab::Folders, LibTab::MostPlayed, LibTab::RecentlyAdded, LibTab::Rediscover, LibTab::Health];
+    pub const ALL: [LibTab; 10] = [LibTab::Albums, LibTab::Artists, LibTab::Genres, LibTab::Years, LibTab::Folders, LibTab::MostPlayed, LibTab::RecentlyAdded, LibTab::Rediscover, LibTab::Health, LibTab::Radio];
     pub fn label(self) -> &'static str {
-        ["Albums", "Artists", "Genres", "Years", "Folders", "Most played", "Recently added", "Rediscover", "Health"][self as usize]
+        ["Albums", "Artists", "Genres", "Years", "Folders", "Most played", "Recently added", "Rediscover", "Health", "Radio"][self as usize]
     }
     /// Shows a list of groups that drill into the album grid.
     pub fn grouped(self) -> bool {
@@ -191,6 +193,8 @@ fn rediscover(mut v: Vec<Seen>, seed: u64) -> Vec<(u32, u32)> {
 impl App {
     fn lib_tab_shown(&self, t: LibTab) -> bool {
         match t {
+            LibTab::Albums | LibTab::Radio => true,
+            _ if self.lib.real == 0 => false,
             LibTab::MostPlayed | LibTab::Rediscover => self.stats.plays,
             LibTab::RecentlyAdded => self.stats.added,
             _ => true,
@@ -225,15 +229,15 @@ impl App {
     }
     /// A group list is on screen (not the album grid, not an album page).
     pub fn lib_group_list(&self) -> bool {
-        self.lib.tab.grouped() && self.lib.group.is_none() && self.lib.open.is_none()
+        (self.lib.tab.grouped() || self.lib.tab == LibTab::Radio) && self.lib.group.is_none() && self.lib.open.is_none()
     }
     /// The album grid is on screen.
     fn lib_grid(&self) -> bool {
-        self.lib.open.is_none() && !self.lib_group_list()
+        self.lib.open.is_none() && !self.lib_group_list() && self.lib.real > 0
     }
     /// Hit test of the Library header.
     pub fn lib_head_hit(&self, x: f32, y: f32) -> Option<Hit> {
-        if self.lib.real == 0 || y > self.main().t + HEAD {
+        if y > self.main().t + HEAD {
             return None;
         }
         if let Some(i) = (0..LibTab::ALL.len()).find(|&i| self.lib_tab_rect(i).contains(x, y)) {
@@ -300,6 +304,9 @@ impl App {
         };
         sort_albums(&mut v, &lib.albums, lib.sort);
         lib.visible = v;
+        if tab == LibTab::Radio {
+            self.radio_refresh();
+        }
         if let Some(k) = tab.top() {
             self.lib_open_top(k);
         }
@@ -398,6 +405,8 @@ impl App {
     pub fn lib_activate(&mut self, i: usize) {
         if let Some(ai) = self.lib.open {
             self.play_album(ai, i);
+        } else if self.lib.tab == LibTab::Radio {
+            self.radio_play(i);
         } else if self.lib_group_list() {
             self.lib_drill(i);
         } else if let Some(&ai) = self.lib.visible.get(i) {
@@ -552,7 +561,7 @@ impl App {
                 self.g.text(&format!("/   {name}"), Rect::new(b.r + 6.0, b.t, m.r - 420.0, b.b), 13.5, SEMIBOLD, Align::Left, t.text);
             }
         }
-        if self.lib.open.is_none() {
+        if self.lib.open.is_none() && !self.radio_off() && (self.lib.real > 0 || self.lib.tab == LibTab::Radio) {
             let grid = self.lib_grid();
             let count = if grid { tr("{n} albums").replace("{n}", &self.lib.visible.len().to_string()) } else { tr("{n} entries").replace("{n}", &self.lib.gvisible.len().to_string()) };
             let right = if grid { self.lib_sort_rect().l - 10.0 } else { m.r - 20.0 };
@@ -616,7 +625,8 @@ impl App {
 
     /// `lib_view` in nova.cfg: tab index, sort index.
     pub fn lib_cfg(&self) -> String {
-        format!("{},{}", self.lib.tab as usize, self.lib.sort)
+        // not the Radio tab: a start of the player must not ask the internet for stations
+        format!("{},{}", if self.lib.tab == LibTab::Radio { 0 } else { self.lib.tab as usize }, self.lib.sort)
     }
     pub fn lib_load_cfg(&mut self, v: &str) {
         let mut n = v.split(',').map(|x| x.trim().parse::<usize>().unwrap_or(0));

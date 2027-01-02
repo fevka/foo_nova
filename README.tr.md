@@ -67,6 +67,8 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
   başlar. foo_playcount kuruluysa onun sayıları gösterilir.
 - **Yeniden keşfet** (Kütüphane sekmesi): her gün en çok 100 parça: yarım yıldır dinlemediğin favoriler (iki kez
   çalınmış ya da 4+ yıldızlı) ve hiç çalmadıkların.
+- **İnternet radyosu** (Kütüphane sekmesi, sen açana kadar kapalı): ücretsiz radio-browser.info dizininde ada ya da
+  etikete göre ara, favorileri yıldızla, çift tıkla çal. İstasyonlar *Radio* adlı çalma listesine eklenir.
 - **Kütüphane sağlığı** (Kütüphane sekmesi): kapağı, ReplayGain'i, yılı ya da türü eksik albümler ve 192 kbps
   altındaki kayıplı dosyalar. Yalnızca gösterir, hiçbir dosyayı değiştirmez.
 - **Dinleme kartı** (☰ > Dinleme kartı): son 7 gün, 30 gün ya da 12 ay, paylaşılacak tek bir resimde: süre,
@@ -114,7 +116,7 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
 - **Diller:** İngilizce (asıl dil), Almanca, İspanyolca, Fransızca, İtalyanca, Lehçe, Portekizce (Brezilya), Rusça, Türkçe,
   Japonca, Korece ve Basitleştirilmiş Çince içinde; *Otomatik* Windows'un dilini izler. Başka diller ve satır
   düzeltmeleri `.lang` dosyasıyla eklenir.
-- **Servisler** (her biri sen açana kadar kapalı): ListenBrainz'e scrobble, günlük güncelleme denetimi,
+- **Servisler** (her biri sen açana kadar kapalı): ListenBrainz ve Last.fm'e scrobble, internet radyosu, günlük güncelleme denetimi,
   ayar yedeği / geri yükleme / sıfırlama ve çökmeden sonra günlüğü gösteren bildirim.
 
 ## Ekran görüntüleri
@@ -222,7 +224,7 @@ Kaldırma: Components sayfasında Nova'yı kaldır ve başka bir arayüz modül�
 - **İstekler ve Discord:** istekleri önce onayla, istenebilecek en uzun parça, yasaklı kullanıcılar,
   yasaklı kelimeler ve parçalar, çalma geçmişini kaydet, Discord Rich Presence ve uygulama kimliği,
   onay bekleyen istekler listesi. Yazı satırları tıklanınca düzenleme kutusu açar (Enter kaydeder, Esc vazgeçer).
-- **Servisler:** ListenBrainz scrobble ve anahtarı, güncelleme denetimi, kapakları internette bulma, Wikipedia'dan sanatçı bilgisi, dinleme günlüğü, ayar yedeği, çökme raporu.
+- **Servisler:** ListenBrainz ve Last.fm scrobble, internet radyosu, güncelleme denetimi, kapakları internette bulma, Wikipedia'dan sanatçı bilgisi, dinleme günlüğü, ayar yedeği, çökme raporu.
 - **Sütunlar:** özel liste sütunları: ekle, sil, yukarı taşı, genişlik; düzenlemek için ada ya da desene tıkla.
 
 Görsel ayarların her biri, neyi değiştirdiğini gösteren küçük bir çizimden seçilir (görüntülerdeki arayüz İngilizce):
@@ -234,7 +236,7 @@ Görsel ayarların her biri, neyi değiştirdiğini gösteren küçük bir çizi
 | ![Hub sayfası](docs/images/settings-hub.png) | ![Overlay sayfası](docs/images/settings-overlay.png) |
 | **Hub**: ekran kenarındaki yüzen şerit: mod, konum, stil, boyut, hiza ve diğer pencerelerin üstünde mi altında mı duracağı. | **Overlay**: OBS overlay'inin stili, köşesi, gösterdiği bilgiler, otomatik gizleme ve boyutu; ayrıca gerektirdiği web sunucusu anahtarı. |
 | ![İstekler ve Discord sayfası](docs/images/settings-requests.png) | ![Servisler sayfası](docs/images/settings-services.png) |
-| **İstekler ve Discord**: önce onayla modu, en uzun parça, yasaklı kullanıcılar ve kelimeler, çalma geçmişi, Discord Rich Presence ve uygulama kimliği, onay bekleyen istekler. | **Servisler**: ListenBrainz scrobble ve anahtarı, güncelleme denetimi, kapaklar, sanatçı bilgisi, ayarları dışa / içe aktarma ve sıfırlama. Her servis açılana kadar kapalıdır. |
+| **İstekler ve Discord**: önce onayla modu, en uzun parça, yasaklı kullanıcılar ve kelimeler, çalma geçmişi, Discord Rich Presence ve uygulama kimliği, onay bekleyen istekler. | **Servisler**: ListenBrainz ve Last.fm scrobble ve anahtarları, internet radyosu, güncelleme denetimi, kapaklar, sanatçı bilgisi, ayarları dışa / içe aktarma ve sıfırlama. Her servis açılana kadar kapalıdır. |
 | ![Sütunlar sayfası](docs/images/settings-columns.png) | |
 | **Sütunlar**: çalma listesine en çok dört ek sütun; her biri bir ad, bir başlık biçimlendirme deseni ve bir genişlik. | |
 
@@ -298,6 +300,8 @@ kumanda) bilgisayarında ya da kendi ağında kalır.
 |---|---|---|---|
 | Şarkı sözü indirme | açık | Ayarlar > Görünüm > Şarkı sözlerini indir | Sözü olmayan parçanın sanatçısı ve adı, `lrclib.net` adresine. |
 | Scrobble | kapalı | Ayarlar > Servisler > ListenBrainz'e scrobble et | Parçanın sanatçısı, adı, albümü, süresi, başladığı an ve anahtarın, `api.listenbrainz.org` adresine. |
+| Last.fm | kapalı | Ayarlar > Servisler > Last.fm'e scrobble et | Aynı parça bilgisi, kendi API anahtarın ve oturumunla `ws.audioscrobbler.com` adresine. *Bağlan*, tarayıcında `www.last.fm` sayfasını açar. |
+| İnternet radyosu | kapalı | Ayarlar > Servisler > İnternet radyosu ya da Kütüphane'nin Radyo sekmesindeki düğme | Yalnızca o sekme açıkken: aradığın metin bir `radio-browser.info` sunucusuna. Çalınca istasyonun kendisine bağlanılır. |
 | Güncelleme denetimi | kapalı | Ayarlar > Servisler > Güncellemeleri denetle | Günde bir kez, açılışta `api.github.com` adresine Nova'nın en yeni sürüm etiketi sorulur. Sen ya da müziğin hakkında veri gitmez. |
 | Kapak arama | kapalı | Ayarlar > Servisler > Kapakları internette bul | Yalnızca *Kapağı internette bul*'a tıkladığında: albüm sanatçısı ve albüm adı `musicbrainz.org` adresine (saniyede en çok bir istek), sonra seçilen sürüm kimliği `coverartarchive.org` adresine. |
 | Sanatçı bilgisi | kapalı | Ayarlar > Servisler > Wikipedia'dan sanatçı bilgisi | Yalnızca **i** düğmesine basınca çalan sanatçının adı, `en.wikipedia.org` adresine; fotoğraf `thumb.wikimedia.org` ya da `upload.wikimedia.org` adresinden gelir. |
@@ -307,8 +311,13 @@ kopyala, **Ayarlar > Servisler > Anahtarı panodan yapıştır** de ve scrobble'
 Nova parça başlayınca *şimdi çalıyor* bilgisini, parça bitince de (yarısını ya da 4 dakikasını dinlediysen)
 tek bir dinleme kaydı gönderir; 30 saniyeden kısa parçalar ve radyo yayınları sayılmaz. Gönderilemeyen
 kayıtlar `profile\nova\scrobble-queue.txt` dosyasında bekler (en çok 200) ve sonraki parçada ya da sonraki
-açılışta gider. Last.fm desteklenmiyor: paylaşılan bir gizli anahtarla API anahtarı ister (bu, bir bileşenin
-içinde güvenle saklanamaz) ve tarayıcıda oturum açma akışı gerektirir.
+açılışta gider.
+
+**Scrobble (Last.fm).** Nova'nın kendi API anahtarı yoktur. <https://www.last.fm/api/account/create> sayfasında bir
+tane oluştur; **Ayarlar > Servisler** içinde API anahtarını, sonra gizli anahtarı yapıştır, *Bağlan* de, tarayıcıda
+Nova'ya izin ver, geri gelip *Bitir*'e bas. Kurallar yukarıdakiyle aynıdır; kuyruk `profile\nova\lastfm-queue.txt`.
+Anahtarlar ve oturum `nova.cfg` içinde durur ve hiç gösterilmez. *Bu parçayı Last.fm'de beğen* Ctrl+K içindedir.
+Bu özellik Last.fm hesabı olmadan yazıldı; gerçek servisle henüz denenmedi.
 
 **Güncelleme denetimi.** Daha yeni bir sürüm varsa ☰ > Nova menüsünde ve Servisler sayfasında
 *Güncelleme var: vX* görünür; tıklayınca sürüm sayfası açılır. Nova hiçbir şeyi kendiliğinden indirmez ya da kurmaz.
@@ -321,7 +330,7 @@ sonra yeniden sorulur. Metin Wikipedia'dan, CC BY-SA lisansıyla gelir; altında
 **Yedek.** *Ayarları dışa aktar…* tek bir `.novabackup` dosyası yazar: `nova.cfg`, temaların (resimleriyle)
 ve dil dosyaların. *Ayarları içe aktar…* onay aldıktan sonra yeniden başlatmadan geri yükler; aynı adlı
 temaların ve dillerin üzerine yazılır. *Varsayılanlara dön* her ayarı varsayılanına çevirir, tema ve dil
-dosyalarına dokunmaz. Web erişim anahtarı, ListenBrainz anahtarı ve pencere konumu dışa aktarılmaz; içe
+dosyalarına dokunmaz. Web erişim anahtarı, ListenBrainz ve Last.fm anahtarları ve pencere konumu dışa aktarılmaz; içe
 aktarma ve sıfırlama sendekileri korur. Dosya biçimi basittir: `NOVA-BACKUP 1` satırı, her dosya için
 `file <bayt> <ad>` satırı ve ardından tam o kadar bayt ile bir satır sonu, en sonda `end`.
 
@@ -380,6 +389,8 @@ ve **Ayarlar > Görünüm > Dil**'den seç.
 | `nova\listens.txt` | dinleme günlüğü: sayılan her çalmanın tarihi, dinlenen saniye, sanatçı, başlık, albüm, tür, biçim ve dosya yolu; yalnızca açıkken |
 | `nova\cards\` | hazırladığın dinleme kartları |
 | `nova\scrobble-queue.txt` | ListenBrainz'e henüz gönderilmemiş dinlemeler, yalnızca scrobble açıkken |
+| `nova\lastfm-queue.txt` | aynısı, Last.fm için |
+| `nova\radio.txt` | favori istasyonların, her satırda bir tane (sekmeyle ayrılmış) |
 | `nova-panic.log` | varsa son çökmenin nedeni |
 | Albüm klasöründe `cover.jpg` (profilin dışında) | *Kapağı internette bul* ile istediğin kapak; var olan bir dosyanın üstüne asla yazılmaz |
 | `nova\history.txt` | son çalınan parçalar (her biri sekmeyle ayrılmış bir satır), yalnızca *Çalma geçmişini kaydet* açıksa |
@@ -396,7 +407,7 @@ powershell -File package.ps1   # derler ve dist\foo_nova.fb2k-component dosyası
 Kaynak haritası: `lib.rs` (bileşen girişi), `fb.rs` (foobar2000 servisleri, elle yazılmış vtable'lar), `ui.rs`
 (user_interface, pencere işlemcisi), `app.rs` (durum ve girdi), `draw.rs` / `gfx.rs` (Direct2D çizimi),
 `vis.rs` / `bank.rs` (görselleştirmeler, filtre bankası), `library.rs`, `cols.rs` (özel sütunlar), `plays.rs` (çalma sayacı), `diary.rs` (dinleme günlüğü), `card.rs` (dinleme kartı), `health.rs`, `palette.rs` (Ctrl+K), `profile.rs` (ses profilleri), `tv.rs`, `abloop.rs`, `cue.rs`, `cover.rs` (kapak arama), `loud.rs` (gürlük ölçer), `bio.rs` (sanatçı bilgisi), `taskbar.rs`, `qr.rs`, `hub.rs`, `settings.rs`, `designer.rs`, `theme.rs`, `lang.rs`, `web.rs` / `api.rs`
-(HTTP sunucusu ve API), `npfile.rs`, `net.rs` (HTTPS), `scrobble.rs`, `update.rs`, `backup.rs`, `services.rs`. Mimari notları: [docs/MIMARI.md](docs/MIMARI.md).
+(HTTP sunucusu ve API), `npfile.rs`, `net.rs` (HTTPS), `scrobble.rs`, `lastfm.rs`, `radio.rs` (internet radyosu), `update.rs`, `backup.rs`, `services.rs`. Mimari notları: [docs/MIMARI.md](docs/MIMARI.md).
 
 foobar2000 SDK'sı yalnızca ikili arayüz için başvuru olarak kullanıldı; hiçbir parçası bu kodda yok.
 

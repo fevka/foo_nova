@@ -44,6 +44,11 @@ pub enum Cmd {
     Radio,
     Album(usize),
     Track(Ptr),
+    /// The Library's Radio tab.
+    Stations,
+    /// Plays a stream address: runs without the app borrowed.
+    Station(String),
+    Love,
 }
 
 pub struct Entry {
@@ -299,6 +304,7 @@ impl App {
         for (en, c) in [
             ("Playlist", Cmd::View(View::Playlist)),
             ("Library", Cmd::View(View::Library)),
+            ("Internet radio", Cmd::Stations),
             ("Queue", Cmd::Queue),
             ("TV mode", Cmd::Nova(id::TV)),
             ("Mini player", Cmd::Nova(id::MINI)),
@@ -309,6 +315,9 @@ impl App {
         }
         for (i, m) in crate::vis::MODES.iter().enumerate() {
             add(m, "Visualizer", Cmd::Vis(i as u32));
+        }
+        if self.svc.lastfm.keys().is_some() {
+            add("Love this track on Last.fm", "Playback", Cmd::Love);
         }
         add("Equalizer", "Sound", Cmd::Eq);
         for (i, s) in crate::settings::SECTIONS.iter().enumerate() {
@@ -364,12 +373,19 @@ impl App {
     }
     fn pal_exec(&mut self, c: Cmd) {
         match c {
-            Cmd::Nova(_) | Cmd::Menu(_) | Cmd::ProfileSave => {} // see run()
+            Cmd::Nova(_) | Cmd::Menu(_) | Cmd::ProfileSave | Cmd::Station(_) => {} // see run()
             Cmd::View(v) => {
                 self.queue_show(false);
                 self.set_mode(Mode::Full);
                 self.set_view(v);
             }
+            Cmd::Stations => {
+                self.queue_show(false);
+                self.set_mode(Mode::Full);
+                self.set_view(View::Library);
+                self.lib_set_tab(crate::library::LibTab::Radio);
+            }
+            Cmd::Love => self.love_playing(),
             Cmd::Queue => {
                 self.set_mode(Mode::Full);
                 self.set_view(View::Playlist);
@@ -523,6 +539,7 @@ pub unsafe fn run_pending(h: HWND) -> bool {
             fb::run_menu_path(p);
         }
         Some(Cmd::ProfileSave) => crate::profile::save(h),
+        Some(Cmd::Station(url)) => crate::radio::play(h, &url),
         Some(c) => {
             crate::ui::with_app(|a| a.pal_exec(c));
         }

@@ -168,8 +168,9 @@ Bu tablo 2026-12-17'de, v0.1.6 koduna (ve `feat-services` dalına) göre yeniden
 | Çökme güvenliği | kısmi | `panic=abort` + `nova-panic.log`; nova.cfg geçici dosya + yeniden adlandırma ile yazılır. Bkz. R2-R4. |
 | Çökme bildirimi | var | Açılışta `nova-panic.log` son onaylanandan yeniyse: üst çubukta bir satır, ☰ > Nova menüsünde ve Ayarlar > Servisler'de "Günlüğü aç / Raporu kopyala / Yoksay". Otomatik gönderim yok (`services.rs`). |
 | Scrobbling (ListenBrainz) | var | Varsayılan kapalı. Parça başında `playing_now`, süresinin yarısı ya da 4 dk dinlenince (parça ≥ 30 sn) parça bitince `single`. Gönderilemeyenler `profile\nova\scrobble-queue.txt` içinde bekler (en çok 200), sonraki parçada ve açılışta yeniden denenir (`scrobble.rs`). |
-| Scrobbling (Last.fm) | yok | API anahtarı + gizli anahtar, MD5 imzası ve tarayıcıda yetkilendirme akışı ister. Paylaşılan gizli anahtar DLL'e gömülemez; kullanıcının kendi anahtarıyla yapılabilir ama hesap olmadan sınanamadığı için eklenmedi. |
-| Ayar yedeği / geri yükleme / sıfırlama | var | Ayarlar > Servisler > Yedek. Tek dosya (`.novabackup`, biçimi `backup.rs` başında): nova.cfg + temalar + dil dosyaları. Web anahtarı, ListenBrainz anahtarı ve pencere konumu dışarı çıkmaz. |
+| Scrobbling (Last.fm) | var (gerçek servisle denenmedi) | Varsayılan kapalı. Kullanıcı kendi API anahtarını ve gizli anahtarını yapıştırır; masaüstü yetkilendirmesi (`auth.getToken`, tarayıcı, `auth.getSession`). Kurallar ve kuyruk ListenBrainz ile ortak (`scrobble.rs`), kuyruk `profile\nova\lastfm-queue.txt`. Hata 9: bağlantı silinir ve söylenir; 11/16/29: sonra yeniden denenir (`lastfm.rs`). |
+| İnternet radyosu | var | Varsayılan kapalı. Kütüphane > Radyo sekmesi, radio-browser.info araması, favoriler `profile\nova\radio.txt`, çalınan istasyon "Radio" listesine eklenir (`radio.rs`). |
+| Ayar yedeği / geri yükleme / sıfırlama | var | Ayarlar > Servisler > Yedek. Tek dosya (`.novabackup`, biçimi `backup.rs` başında): nova.cfg + temalar + dil dosyaları. Web anahtarı, ListenBrainz ve Last.fm anahtarları ve pencere konumu dışarı çıkmaz. |
 | Güncelleme denetimi | var | Varsayılan kapalı. Günde en çok bir kez, açılışta, arka planda GitHub `releases/latest`. Yeni sürüm varsa ☰ > Nova menüsünde ve Servisler sayfasında bir satır; hiçbir şey indirilmez (`update.rs`). |
 | Yayıncı: OBS overlay | var | `/overlay`, 5 stil (kart, bant, minimal, vinil, cam), ayarlardan canlı değişir, SSE |
 | Yayıncı: nowplaying.txt + cover.jpg | var | `profile\nova\stream` |
@@ -185,11 +186,13 @@ Bu tablo 2026-12-17'de, v0.1.6 koduna (ve `feat-services` dalına) göre yeniden
 - `plays.rs`: çalma sayacı. `metadb_display_field_provider` olarak `%play_count%` alanını foobar2000'e verir; foo_playcount yüklüyse alan verilmez, sayma sürer. `plays.txt` sona eklenir, açılışta gerekirse sıkıştırılır.
 - `scrobble.rs`: "nova-scrobble" iş parçacığı ilk işte başlar, kanal üzerinde uyur (zamanlayıcı yok). Dinleme süresi olaylardan (yeni parça, duraklat, dur) duvar saatiyle hesaplanır; pencere simge durumundayken de doğrudur. Kapanışta bekleyen dinleme kuyruk dosyasına ana iş parçacığında yazılır.
 - `update.rs`: "nova-update" iş parçacığı günde en çok bir kez, tek istek. Sonuç bir `Mutex<String>` içinde durur; menü açılırken okunur, pencereye mesaj gönderilmez.
+- `lastfm.rs`: imzalı istekler (MD5 burada), oturum açma adımları; tarayıcıdan dönüş yoklanmaz, kullanıcı "Bitir"e basar. Sonuçlar `WM_LASTFM` (WM_APP+42). Anahtarlar yalnızca POST gövdesindedir.
+- `radio.rs`: sunucu DNS SRV kaydından seçilir. Yalnızca sekme açıkken, yazma durduktan 400 ms sonra kısa ömürlü bir iş parçacığı sorar; sonuç `WM_RADIO` (WM_APP+41). Sekme açılışta geri yüklenmez, böylece açılışta istek yoktur. Tıklama sayımı (`/json/url`) bilerek gönderilmez.
 - `backup.rs`: kendi arşiv biçimi; geri yüklemede adlar beyaz listeden geçer (`nova.cfg`, `nova/themes/*`, `nova/lang/*.lang`). Geri yükleme ve sıfırlama `App::apply_config(varsayılanlar)` + `apply_config(yedek)` ile yeniden başlatmadan uygulanır; varsayılan metin `App::new` içinde, ayar dosyası okunmadan önce `config_text()` ile alınır.
-- `services.rs`: nova.cfg anahtarları (`scrobble_lb`, `lb_token`, `update_check`, `update_day`, `update_new`, `crash_ack`), komut kimlikleri (900-911), ☰ menüsü satırları ve çökme bildirimi.
+- `services.rs`: nova.cfg anahtarları (`scrobble_lb`, `lb_token`, `update_check`, `update_day`, `update_new`, `crash_ack`, `scrobble_lastfm`, `lastfm_key`, `lastfm_secret`, `lastfm_session`, `lastfm_user`, `radio`), komut kimlikleri (900-911, 920-925), ☰ menüsü satırları ve çökme bildirimi.
 - `bio.rs`: panel açılınca "nova-bio" iş parçacığı en çok 5 başlık dener, sonucu önbelleğe yazar ve `WM_BIO_READY` (WM_APP+11) gönderir. 200 ve 404 dışındaki yanıtlar önbelleğe yazılmaz.
 - `loud.rs`: `Spectrum::pcm_since` ile kendi konumunu tutar; filtre bankasının `pcm_new` konumunu değiştirmez. Yalnızca Gürlük görünümü ekrandayken çalışır.
-- Her ağ servisi varsayılan kapalıdır ve Ayarlar'da anahtarı vardır: LRCLIB sözleri (tek istisna: varsayılan açık), ListenBrainz, Wikipedia, GitHub güncelleme denetimi.
+- Her ağ servisi varsayılan kapalıdır ve Ayarlar'da anahtarı vardır: LRCLIB sözleri (tek istisna: varsayılan açık), ListenBrainz, Last.fm, internet radyosu, Wikipedia, GitHub güncelleme denetimi.
 
 ### Beefweb uçları: Stream Deck eklentilerinin çağırdıkları
 

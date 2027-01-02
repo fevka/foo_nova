@@ -1,18 +1,22 @@
-//! Scrobbling to ListenBrainz (listenbrainz.org). Off by default; needs the user's own token.
+//! Scrobbling to ListenBrainz (listenbrainz.org) and Last.fm (calls and sign-in: lastfm.rs). Both off by
+//! default; they need the user's own token / API key.
 //! Sent: artist, title, album and length of the track, nothing else. "playing_now" when a track starts,
 //! one "single" listen when it ends after being heard for half its length or 4 minutes (tracks under
-//! 30 s never count). Listens wait in profile\nova\scrobble-queue.txt until the server took them, so
+//! 30 s never count). Listens wait in a queue file per service (QUEUES) until the server took them, so
 //! being offline loses nothing. One background thread, asleep between tracks; no timers.
 
 use crate::app::App;
 use crate::web::js;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// Listens kept on disk at most; the oldest go first.
+/// Where listens go; the numbers index QUEUES and every [_; 2] below.
+const LISTENBRAINZ: usize = 0;
+const LASTFM: usize = 1;
+const QUEUES: [&str; 2] = ["scrobble-queue.txt", "lastfm-queue.txt"];
+/// Listens kept on disk at most per service; the oldest go first.
 const QUEUE_MAX: usize = 200;
 
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -96,12 +100,12 @@ pub fn outcome(status: Option<u32>) -> Sent {
 
 // ---------- queue file ----------
 
-/// Path of the queue file; the lock also keeps the worker and the shutdown write apart.
-static FILE: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// Paths of the queue files; the lock also keeps the worker and the shutdown write apart.
+static FILES: Mutex<[Option<PathBuf>; 2]> = Mutex::new([None, None]);
 
-fn with_queue(f: impl FnOnce(&mut Vec<String>)) {
-    let Ok(g) = FILE.lock() else { return };
-    let Some(p) = g.as_ref() else { return };
+fn with_queue(to: usize, f: impl FnOnce(&mut Vec<String>)) {
+    let Ok(g) = FILES.lock() else { return };
+    let Some(p) = g[to].as_ref() else { return };
     let mut v: Vec<String> = std::fs::read_to_string(p).unwrap_or_default().lines().filter(|l| !l.is_empty()).map(String::from).collect();
     let before = v.clone();
     f(&mut v);
@@ -115,23 +119,26 @@ fn with_queue(f: impl FnOnce(&mut Vec<String>)) {
     }
 }
 
-pub fn enqueue(l: &str) {
-    with_queue(|v| {
-        v.push(l.to_string());
-        keep_newest(v, QUEUE_MAX);
-    });
+fn enqueue(l: &str, to: [bool; 2]) {
+    for i in (0..2).filter(|&i| to[i]) {
+        with_queue(i, |v| {
+            v.push(l.to_string());
+            keep_newest(v, QUEUE_MAX);
+        });
+    }
 }
 
 // ---------- background sender ----------
 
 enum Job {
     Now(Track),
-    Listen(String),
+    Listen(String, [bool; 2]),
+    Love(Track),
     Flush,
 }
 static TX: Mutex<Option<Sender<Job>>> = Mutex::new(None);
+/// ListenBrainz token; empty while it is switched off.
 static TOKEN: Mutex<String> = Mutex::new(String::new());
-static ON: AtomicBool = AtomicBool::new(false);
 
 /// The sender thread starts with the first job.
 fn send(job: Job) {
@@ -163,39 +170,45 @@ fn worker(rx: Receiver<Job>) {
                     Err(RecvTimeoutError::Disconnected) => return,
                     Err(RecvTimeoutError::Timeout) => {}
                 }
-                submit(&json(&t, None));
+                (0..2).for_each(|to| drop(submit(to, &t, None)));
             }
-            Job::Listen(l) => enqueue(&l),
+            Job::Listen(l, to) => enqueue(&l, to),
+            Job::Love(t) => crate::lastfm::love(&t),
             Job::Flush => {}
         }
-        flush();
+        (0..2).for_each(flush);
     }
 }
 
-fn submit(body: &str) -> Sent {
+/// Now playing (`at` None) or a listen. A service that is off or has no keys answers Later without a request.
+fn submit(to: usize, t: &Track, at: Option<u64>) -> Sent {
+    if to == LASTFM {
+        return crate::lastfm::submit(t, at);
+    }
     let token = TOKEN.lock().map(|t| t.clone()).unwrap_or_default();
-    if token.is_empty() || !ON.load(Ordering::Acquire) {
+    if token.is_empty() {
         return Sent::Later;
     }
+    let body = json(t, at);
     let headers = format!("Authorization: Token {token}\r\nContent-Type: application/json\r\n");
     outcome(crate::net::request("POST", "api.listenbrainz.org", "/1/submit-listens", &headers, body.as_bytes()).map(|r| r.0))
 }
 
 /// Sends the queued listens, oldest first, until one cannot be sent now.
 /// shortcut: one request per listen; send them as one "import" batch if long offline queues hit the rate limit.
-fn flush() {
+fn flush(to: usize) {
     loop {
         let mut first = None;
-        with_queue(|v| first = v.first().cloned());
+        with_queue(to, |v| first = v.first().cloned());
         let Some(l) = first else { return };
         let sent = match parse_line(&l) {
-            Some((t, ts)) => submit(&json(&t, Some(ts))),
+            Some((t, ts)) => submit(to, &t, Some(ts)),
             None => Sent::Rejected,
         };
         if sent == Sent::Later {
             return;
         }
-        with_queue(|v| {
+        with_queue(to, |v| {
             if let Some(i) = v.iter().position(|x| *x == l) {
                 v.remove(i);
             }
@@ -203,17 +216,19 @@ fn flush() {
     }
 }
 
-/// Switch and token changed (or start-up). Listens left from earlier sessions go out now.
-pub fn configure(on: bool, token: &str, queue: Option<PathBuf>) {
+/// Switches and keys changed (or start-up); a service without keys is off. Listens left from earlier
+/// sessions go out now.
+fn configure(token: &str, lastfm: Option<crate::lastfm::Keys>, queues: [Option<PathBuf>; 2]) {
+    let on = [!token.is_empty(), lastfm.is_some()];
     if let Ok(mut t) = TOKEN.lock() {
         *t = token.to_string();
     }
-    let waiting = queue.as_ref().is_some_and(|p| p.exists());
-    if let Ok(mut f) = FILE.lock() {
-        *f = queue;
+    crate::lastfm::set_keys(lastfm);
+    let waiting = (0..2).any(|i| on[i] && queues[i].as_ref().is_some_and(|p| p.exists()));
+    if let Ok(mut f) = FILES.lock() {
+        *f = queues;
     }
-    ON.store(on && !token.is_empty(), Ordering::Release);
-    if on && !token.is_empty() && waiting {
+    if waiting {
         send(Job::Flush);
     }
 }
@@ -225,8 +240,8 @@ pub struct Listening {
     track: Track,
     /// Genre and codec for the diary; None while it is switched off.
     diary: Option<(String, String)>,
-    /// Goes to ListenBrainz; the play counter counts it either way.
-    scrobble: bool,
+    /// Goes to ListenBrainz, to Last.fm; the play counter counts it either way.
+    scrobble: [bool; 2],
     started: u64,
     played: Duration,
     /// Since when it has been playing without a pause; None while paused.
@@ -246,7 +261,7 @@ impl Listening {
     /// Counts the play when the track was heard long enough; the track when it was, and the queue line to scrobble.
     fn done(self) -> (Option<crate::fb::Ptr>, Option<String>) {
         let played = (self.played + self.since.map_or(Duration::ZERO, |s| s.elapsed())).as_secs_f64();
-        let l = (self.scrobble && eligible(played, self.track.secs)).then(|| line(&self.track, self.started));
+        let l = (self.scrobble.contains(&true) && eligible(played, self.track.secs)).then(|| line(&self.track, self.started));
         let counted = heard(played, self.track.secs).then_some(self.handle);
         if let Some(h) = &counted {
             crate::plays::add(h);
@@ -264,16 +279,18 @@ impl App {
     pub fn scrobble_events(&mut self, flags: u32) {
         use crate::ui::ev::*;
         if flags & (NEW_TRACK | STOP) != 0 {
+            let to = self.svc.listening.as_ref().map_or([false; 2], |l| l.scrobble);
             let (counted, l) = self.svc.listening.take().map_or((None, None), Listening::done);
             if let Some(l) = l {
-                send(Job::Listen(l));
+                send(Job::Listen(l, to));
             }
             let np = &self.np;
             let handle = self.pb.as_ref().and_then(|p| p.now_playing());
             if let (true, Some(handle)) = (flags & NEW_TRACK != 0 && self.playing, handle) {
                 let track = Track { artist: np.artist.clone(), title: np.title.clone(), album: np.album.clone(), secs: np.length };
-                let scrobble = self.svc.lb_on && !self.svc.lb_token.is_empty() && !track.artist.trim().is_empty() && !track.title.trim().is_empty();
-                if scrobble {
+                let named = !track.artist.trim().is_empty() && !track.title.trim().is_empty();
+                let scrobble = self.scrobbling().map(|on| on && named);
+                if scrobble.contains(&true) {
                     send(Job::Now(track.clone()));
                 }
                 let diary = (!self.svc.diary_off).then(|| {
@@ -301,17 +318,33 @@ impl App {
 
     /// foobar2000 is closing: the sender thread will not live to send, so the listen goes to the queue file.
     pub fn scrobble_shutdown(&mut self) {
+        let to = self.svc.listening.as_ref().map_or([false; 2], |l| l.scrobble);
         if let Some(l) = self.svc.listening.take().and_then(|l| l.done().1) {
-            enqueue(&l);
+            enqueue(&l, to);
         }
     }
 
-    /// Applies the switch and token to the sender.
-    pub fn scrobble_configure(&mut self) {
-        if let (false, Some(l)) = (self.svc.lb_on, self.svc.listening.as_mut()) {
-            l.scrobble = false;
+    /// Which services are switched on and have their keys.
+    fn scrobbling(&self) -> [bool; 2] {
+        let s = &self.svc;
+        [s.lb_on && !s.lb_token.is_empty(), s.lastfm.keys().is_some()]
+    }
+
+    /// "Love this track on Last.fm" (command palette).
+    pub fn love_playing(&self) {
+        let (artist, title) = (self.np.artist.clone(), self.np.title.clone());
+        if self.playing && self.scrobbling()[LASTFM] && !artist.trim().is_empty() {
+            send(Job::Love(Track { artist, title, ..Default::default() }));
         }
-        configure(self.svc.lb_on, &self.svc.lb_token, crate::ui::nova_dir("scrobble-queue.txt"));
+    }
+
+    /// Applies the switches and keys to the sender.
+    pub fn scrobble_configure(&mut self) {
+        let on = self.scrobbling();
+        if let Some(l) = self.svc.listening.as_mut() {
+            (0..2).for_each(|i| l.scrobble[i] &= on[i]);
+        }
+        configure(if on[LISTENBRAINZ] { &self.svc.lb_token } else { "" }, self.svc.lastfm.keys(), QUEUES.map(crate::ui::nova_dir));
     }
 }
 
@@ -342,6 +375,22 @@ mod tests {
         let mut v: Vec<String> = (0..5).map(|i| i.to_string()).collect();
         keep_newest(&mut v, 3);
         assert_eq!(v, ["2", "3", "4"]);
+    }
+
+    #[test]
+    fn queues_are_separate() {
+        let dir = std::env::temp_dir().join(format!("nova-queues-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        *FILES.lock().unwrap() = QUEUES.map(|q| Some(dir.join(q)));
+        let l = |ts| line(&Track { artist: "a".into(), title: "t".into(), album: String::new(), secs: 100.0 }, ts);
+        enqueue(&l(1), [true, true]);
+        enqueue(&l(2), [false, true]);
+        enqueue(&l(3), [false, false]);
+        flush(LASTFM); // not connected: nothing is sent and nothing is lost
+        let read = |i: usize| std::fs::read_to_string(dir.join(QUEUES[i])).unwrap().lines().map(String::from).collect::<Vec<_>>();
+        assert_eq!((read(LISTENBRAINZ), read(LASTFM)), (vec![l(1)], vec![l(1), l(2)]));
+        *FILES.lock().unwrap() = [None, None];
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

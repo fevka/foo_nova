@@ -45,6 +45,8 @@ mod cover;
 mod lyrics;
 mod net;
 mod scrobble;
+mod lastfm;
+mod radio;
 mod services;
 mod update;
 mod hub;
