@@ -301,13 +301,16 @@ impl App {
                 }
             }
         }
+        if flags & (QUEUE | ORDER) != 0 && crate::web::guests() {
+            self.publish_web(); // their page lists the queue
+        }
         if self.stream.discord_on && flags & (NEW_TRACK | STOP | PAUSE | SEEK | EDITED | DYN) != 0 {
             self.discord_update();
         }
     }
 
     /// The first queued track, else the next playlist item when the order is predictable.
-    fn next_up_now(&mut self) -> String {
+    pub(crate) fn next_up_now(&mut self) -> String {
         let Some(pls) = &self.pls else { return String::new() };
         let h = match pls.queue_contents().into_iter().next() {
             Some(q) => Some(q.handle),
@@ -323,6 +326,13 @@ impl App {
         h.filter(|h| !h.is_null()).map_or(String::new(), |h| self.track_name(&h))
     }
 
+    /// A queued track's "Artist - Title" and who asked for it (empty: nobody).
+    pub(crate) fn queued_name(&mut self, h: &Ptr) -> (String, String) {
+        let path = crate::fb::track_path(h);
+        let by = self.stream.queued.iter().find(|(p, _)| *p == path).map_or(String::new(), |(_, u)| u.clone());
+        (self.track_name(h), by)
+    }
+
     /// Chat line for `!queue`: the next few queued tracks with their requesters.
     pub fn queue_text(&mut self) -> String {
         let items = self.pls.as_ref().map(|p| p.queue_contents()).unwrap_or_default();
@@ -332,9 +342,8 @@ impl App {
         let total = items.len();
         let mut parts = Vec::new();
         for (n, h) in items.iter().map(|q| &q.handle).take(5).enumerate() {
-            let name = self.track_name(h);
-            let path = crate::fb::track_path(h);
-            let by = self.stream.queued.iter().find(|(p, _)| *p == path).map_or(String::new(), |(_, u)| format!(" (@{u})"));
+            let (name, by) = self.queued_name(h);
+            let by = if by.is_empty() { by } else { format!(" (@{by})") };
             parts.push(format!("{}. {name}{by}", n + 1));
         }
         let more = if total > 5 { format!(" · +{}", total - 5) } else { String::new() };

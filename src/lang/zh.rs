@@ -591,4 +591,12 @@ pub static T: &[(&str, &str)] = &[
     ("Remove folder (its playlists stay)", "移除文件夹（保留其中的播放列表）"),
     ("Disc {n}", "碟 {n}"),
     ("Show in Explorer", "在资源管理器中显示"),
+    ("Guest link", "访客链接"),
+    ("A second address for guests: they see what plays and request songs, nothing else.", "给访客的第二个地址：只能查看正在播放的曲目并点歌。"),
+    ("Full control", "完全控制"),
+    ("Guest", "访客"),
+    ("New guest link", "新建访客链接"),
+    ("Your name", "你的名字"),
+    ("Request", "点歌"),
+    ("This link no longer works. Ask for a new one.", "此链接已失效，请索取新链接。"),
 ];

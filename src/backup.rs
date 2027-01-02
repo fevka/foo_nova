@@ -23,7 +23,7 @@ const MAGIC: &str = "NOVA-BACKUP 1";
 /// A file larger than this is not put into a backup, and a backup larger than twice this is not read.
 const MAX_FILE: u64 = 32 << 20;
 /// nova.cfg keys that stay on this machine.
-pub const PRIVATE: [&str; 6] = ["web_key", "lb_token", "update_day", "update_new", "crash_ack", "window"];
+pub const PRIVATE: [&str; 7] = ["web_key", "web_guest_key", "lb_token", "update_day", "update_new", "crash_ack", "window"];
 
 /// The cfg text without the lines that stay on this machine.
 pub fn public_cfg(text: &str) -> String {
@@ -183,6 +183,7 @@ fn apply(a: &mut App, cfg: &str) {
     a.design_applied();
     a.hub_set(a.hub_on);
     a.hub_restyle();
+    a.guest_sync();
     if web != (a.web_on, a.web_port, a.web_lan) {
         crate::web::stop();
         if a.web_on {
@@ -243,7 +244,7 @@ mod tests {
 
     #[test]
     fn secrets_stay_out() {
-        let cfg = "dark=1\nweb_key=abc\nlb_token=secret\ntheme=Neon\nupdate_day=5\nupdate_new=v9\ncrash_ack=7\nweb_keys=kept\nwindow=1,2,3,4,0\nnoequals\n";
+        let cfg = "dark=1\nweb_key=abc\nweb_guest_key=def\nlb_token=secret\ntheme=Neon\nupdate_day=5\nupdate_new=v9\ncrash_ack=7\nweb_keys=kept\nwindow=1,2,3,4,0\nnoequals\n";
         assert_eq!(public_cfg(cfg), "dark=1\ntheme=Neon\nweb_keys=kept\n");
     }
 }

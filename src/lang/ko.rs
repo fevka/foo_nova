@@ -591,4 +591,12 @@ pub static T: &[(&str, &str)] = &[
     ("Remove folder (its playlists stay)", "폴더 제거(재생목록은 유지)"),
     ("Disc {n}", "디스크 {n}"),
     ("Show in Explorer", "탐색기에서 보기"),
+    ("Guest link", "게스트 링크"),
+    ("A second address for guests: they see what plays and request songs, nothing else.", "게스트용 두 번째 주소입니다. 재생 중인 곡을 보고 곡을 신청하는 것만 됩니다."),
+    ("Full control", "전체 제어"),
+    ("Guest", "게스트"),
+    ("New guest link", "새 게스트 링크"),
+    ("Your name", "이름"),
+    ("Request", "신청"),
+    ("This link no longer works. Ask for a new one.", "이 링크는 더 이상 작동하지 않습니다. 새 링크를 요청하세요."),
 ];

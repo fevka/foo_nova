@@ -527,6 +527,10 @@ pub struct App {
     pub hidden: bool,
     pub web_lan: bool,
     pub web_key: String,
+    /// Guests of the phone remote are welcome, and their key (guest.rs).
+    pub web_guest: bool,
+    pub web_guest_key: String,
+    pub guest_searched: u64,
     pub web_port: u16,
     pub np_format: String,
     pub hub: Option<Box<crate::hub::Hub>>,
@@ -667,6 +671,9 @@ impl App {
             hidden: false,
             web_lan: false,
             web_key: String::new(),
+            web_guest: false,
+            web_guest_key: String::new(),
+            guest_searched: 0,
             web_port: 8880,
             np_format: "[%artist% - ]$if2(%title%,%filename%)".into(),
             hub: None,
@@ -1902,8 +1909,8 @@ impl App {
             if moved {
                 self.hover_again();
             }
-            if moved && self.web_on && self.ov.lyric {
-                self.publish_web(); // the overlay shows the line
+            if moved && self.web_on && (self.ov.lyric || crate::web::guests()) {
+                self.publish_web(); // the overlay and the guests' page show the line
             }
         }
         self.lyric_words();
@@ -3397,6 +3404,8 @@ impl App {
                 Some(("lang", v)) => self.lang = v.to_string(),
                 Some(("web_lan", v)) => self.web_lan = v == "1",
                 Some(("web_key", v)) => self.web_key = v.to_string(),
+                Some(("web_guest", v)) => self.web_guest = v == "1",
+                Some(("web_guest_key", v)) => self.web_guest_key = v.to_string(),
                 Some(("web_port", v)) => self.web_port = v.parse().unwrap_or(8880),
                 Some(("requests", v)) => self.requests_on = v == "1",
                 Some(("safe_mode", v)) => self.safe_mode = v == "1",
@@ -3496,6 +3505,7 @@ impl App {
                 + &format!("profiles={}\n", crate::profile::to_cfg(&self.profiles))
                 + &self.dsp_off.as_ref().map(|c| format!("dsp_off={}\n", crate::profile::chain_to(c))).unwrap_or_default()
                 + &format!("artist_bio={}\n", self.bio_on as u8)
+                + &format!("web_guest={}\nweb_guest_key={}\n", self.web_guest as u8, self.web_guest_key)
         }
     }
     fn window_cfg(&self) -> String {

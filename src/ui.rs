@@ -728,6 +728,7 @@ pub(crate) mod id {
     pub const OPEN_REMOTE: u32 = 421;
     pub const COPY_NP: u32 = 422;
     pub const COPY_REQ: u32 = 423;
+    pub const COPY_GUEST: u32 = 424;
     pub const LAN: u32 = 430;
     pub const REQ: u32 = 431;
     pub const SAFE: u32 = 432;
@@ -916,6 +917,11 @@ fn nova_command(cmd: u32, themes: &[String]) {
                 };
                 copy(a, url);
             }
+            id::COPY_GUEST => {
+                if let Some(ip) = crate::web::lan_ip().filter(|_| a.web_guest) {
+                    copy(a, crate::web::lan_remote_url(ip, port, &a.web_guest_key));
+                }
+            }
             id::OPEN_REMOTE => open(a.hwnd, &format!("{local}/remote")),
             id::LAN => {
                 a.web_lan = !a.web_lan;
@@ -1003,7 +1009,7 @@ mod tests {
     }
 }
 
-fn random_key() -> String {
+pub(crate) fn random_key() -> String {
     use std::hash::{BuildHasher, Hasher};
     let r = || std::collections::hash_map::RandomState::new().build_hasher().finish();
     format!("{:016x}{:016x}", r(), r() ^ unsafe { GetTickCount64() })
@@ -1093,6 +1099,7 @@ unsafe extern "system" fn ui_init(_: *mut Service, hook: usize) -> HWND {
             crate::web::start(h, port, lan, &key, nova_dir("stream"));
         }
         with_app(|a| {
+            a.guest_sync();
             a.publish_web();
             if a.hub_on {
                 a.hub_set(true);

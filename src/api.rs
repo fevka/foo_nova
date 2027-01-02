@@ -8,6 +8,8 @@ use crate::web::{self, js, jbool, jnum, jstr, Req, Resp};
 
 const BEEFWEB_VERSION: &str = "0.11";
 const REQUEST_QUEUE_MAX: usize = 20;
+/// Tracks a guest's search lists; a request looks as far, so that it finds the one tapped.
+pub const GUEST_SEARCH_MAX: usize = 60;
 
 impl App {
     pub fn on_web(&mut self) {
@@ -93,8 +95,9 @@ impl App {
                     None => Resp::code(404),
                 }
             }
-            (_, "/nova/request") => Resp::text(self.song_request(r.q("q").unwrap_or(""), r.q("user").unwrap_or(""))),
+            (_, "/nova/request") => Resp::text(self.song_request(r.q("q").unwrap_or(""), r.q("user").unwrap_or(""), None)),
             (false, "/nova/search") => Resp::json(self.search_json(r.q("q").unwrap_or(""))),
+            (_, p) if p.starts_with("/guest/") => self.guest_api(r),
             (false, "/nova/last") => Resp::text(self.last_text()),
             (false, "/nova/queue") => Resp::text(self.queue_text()),
             (false, "/api/nova/history") => Resp::json(self.stream.history_json()),
@@ -153,6 +156,15 @@ impl App {
         format!("[{}]", out.join(","))
     }
 
+    pub(crate) fn accent_hex(&self) -> String {
+        let a = self.accent;
+        format!("#{:02x}{:02x}{:02x}", (a.r * 255.0) as u8, (a.g * 255.0) as u8, (a.b * 255.0) as u8)
+    }
+    /// The line being sung; empty without synced lyrics.
+    pub(crate) fn lyric_now(&self) -> String {
+        self.lyrics.current.filter(|_| self.lyrics.synced).and_then(|i| self.lyrics.lines.get(i)).map_or(String::new(), |l| l.1.clone())
+    }
+
     fn player_json(&mut self, cols: Option<&str>) -> String {
         let columns = self.columns_now(cols);
         let (playing, paused) = self.pb.as_ref().map_or((false, false), |p| (p.is_playing(), p.is_paused()));
@@ -163,9 +175,7 @@ impl App {
         let state = if !playing { "stopped" } else if paused { "paused" } else { "playing" };
         let (order, names) = self.pls.as_ref().map_or((0, Vec::new()), |p| (p.order(), (0..p.order_count()).map(|i| js(&p.order_name(i))).collect()));
         let names = names.join(",");
-        let a = self.accent;
-        let accent = format!("#{:02x}{:02x}{:02x}", (a.r * 255.0) as u8, (a.g * 255.0) as u8, (a.b * 255.0) as u8);
-        let lyric = self.lyrics.current.filter(|_| self.lyrics.synced).and_then(|i| self.lyrics.lines.get(i)).map_or(String::new(), |l| l.1.clone());
+        let (accent, lyric) = (self.accent_hex(), self.lyric_now());
         format!(
             concat!(
                 "{{\"info\":{{\"name\":\"foobar2000\",\"title\":\"foobar2000 (Nova)\",\"version\":\"2\",\"pluginVersion\":\"{bw}\"}},",
@@ -323,7 +333,7 @@ impl App {
 
     /// (playlist, index, "artist\ttitle") of every item whose text holds all words of `q`.
     /// shortcut: formats every playlist item per search; fine for a few thousand tracks, index it beyond that.
-    fn find_tracks(&mut self, q: &str, max: usize) -> Vec<(usize, usize, String)> {
+    pub(crate) fn find_tracks(&mut self, q: &str, max: usize) -> Vec<(usize, usize, String)> {
         let find = crate::find::Words::new(q);
         if find.is_empty() {
             return Vec::new();
@@ -373,7 +383,8 @@ impl App {
     }
 
     /// Chat-bot song request: `!sr <words>` -> queue the first match. Returns the line the bot should post.
-    fn song_request(&mut self, q: &str, user: &str) -> String {
+    /// `device`: the address of a guest of the phone remote, who can type any name: the wait belongs to the device.
+    pub(crate) fn song_request(&mut self, q: &str, user: &str, device: Option<&str>) -> String {
         if !self.requests_on {
             return crate::lang::tr("Song requests are closed right now.").into();
         }
@@ -382,14 +393,14 @@ impl App {
             return crate::lang::tr("Usage: !sr artist or song title").into();
         }
         let user = user.trim().trim_start_matches('@');
-        if stream::in_list(&self.stream.banned_users, user) {
+        if stream::in_list(&self.stream.banned_users, user) || device.is_some_and(|d| stream::in_list(&self.stream.banned_users, d)) {
             return crate::lang::tr("@{user} cannot make requests.").replace("{user}", user);
         }
         if stream::has_banned(&self.stream.banned_words, q) {
             return crate::lang::tr("That request is not allowed.").into();
         }
         let now = unsafe { crate::win::GetTickCount64() };
-        let who = user.to_lowercase();
+        let who = device.map_or_else(|| user.to_lowercase(), |d| format!("\u{1}{d}")); // no chat name starts like this
         if let Some(secs) = request_wait(&self.req_until, self.req_searched, &who, now) {
             let name = if user.is_empty() { "chat" } else { user };
             return crate::lang::tr("@{user} wait a bit: you can request again in {n} s.").replace("{user}", name).replace("{n}", &secs.to_string());
@@ -405,11 +416,15 @@ impl App {
         self.req_until.retain(|_, t| *t > now);
         self.req_until.insert(who.clone(), now + cooldown.min(RETRY_MS));
         // the first match that is not a banned track
-        let found = self.find_tracks(q, 8);
+        let found = self.find_tracks(q, if device.is_some() { GUEST_SEARCH_MAX } else { 8 });
         if found.is_empty() {
             return crate::lang::tr("\"{q}\" was not found in the library.").replace("{q}", q);
         }
-        let Some((pl, i, text)) = found.into_iter().find(|(_, _, t)| !stream::has_banned(&self.stream.banned_words, t)) else {
+        let mut free = found.into_iter().filter(|(_, _, t)| !stream::has_banned(&self.stream.banned_words, t));
+        let first = free.next();
+        // the phone page sends the whole line of the track that was tapped
+        let tapped = first.as_ref().filter(|f| f.2.trim() != q).and_then(|_| free.find(|f| f.2.trim() == q));
+        let Some((pl, i, text)) = tapped.or(first) else {
             return crate::lang::tr("That request is not allowed.").into();
         };
         let Some(handle) = self.pls.as_ref().and_then(|p| p.item(pl, i)) else { return crate::lang::tr("The player is not ready.").into() };
@@ -451,7 +466,7 @@ fn request_wait(until: &std::collections::HashMap<String, u64>, searched: u64, w
 }
 
 /// Stable small id for a path (cover cache-busting in pages).
-fn hash(s: &str) -> u64 {
+pub fn hash(s: &str) -> u64 {
     s.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3)) % 1_000_000_007
 }
 

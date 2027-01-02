@@ -68,6 +68,7 @@ mod plays;
 mod profile;
 mod plman;
 mod folders;
+mod guest;
 mod queue;
 mod sleep;
 mod wave;

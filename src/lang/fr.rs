@@ -591,4 +591,12 @@ pub static T: &[(&str, &str)] = &[
     ("Remove folder (its playlists stay)", "Retirer le dossier (ses playlists restent)"),
     ("Disc {n}", "Disque {n}"),
     ("Show in Explorer", "Afficher dans l'Explorateur"),
+    ("Guest link", "Lien invité"),
+    ("A second address for guests: they see what plays and request songs, nothing else.", "Une seconde adresse pour les invités : voir le titre en cours et demander des morceaux, rien d'autre."),
+    ("Full control", "Contrôle total"),
+    ("Guest", "Invité"),
+    ("New guest link", "Nouveau lien invité"),
+    ("Your name", "Ton nom"),
+    ("Request", "Demander"),
+    ("This link no longer works. Ask for a new one.", "Ce lien ne fonctionne plus. Demandes-en un nouveau."),
 ];

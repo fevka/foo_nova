@@ -749,6 +749,14 @@ pub static TR: &[(&str, &str)] = &[
     ("Remove folder (its playlists stay)", "Klasörü kaldır (listeleri kalır)"),
     ("Disc {n}", "Disk {n}"),
     ("Show in Explorer", "Gezgin'de göster"),
+    ("Guest link", "Misafir bağlantısı"),
+    ("A second address for guests: they see what plays and request songs, nothing else.", "Misafirler için ikinci bir adres: çalanı görür ve şarkı isterler, başka bir şey yapamazlar."),
+    ("Full control", "Tam kontrol"),
+    ("Guest", "Misafir"),
+    ("New guest link", "Yeni misafir bağlantısı"),
+    ("Your name", "Adın"),
+    ("Request", "İste"),
+    ("This link no longer works. Ask for a new one.", "Bu bağlantı artık çalışmıyor. Yenisini iste."),
 ];
 
 #[cfg(test)]

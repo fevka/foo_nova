@@ -3,6 +3,7 @@
 //! called from the main thread: requests that need the player are posted to the window (WM_WEB) and
 //! answered through a channel by `App::on_web`.
 
+use crate::guest::{allowed, who, Who};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{IpAddr, TcpListener, TcpStream};
@@ -21,6 +22,8 @@ pub struct Req {
     pub path: String,
     pub query: Vec<(String, String)>,
     pub body: String,
+    /// IP address of the client.
+    pub from: String,
     pub reply: Sender<Resp>,
     pub at: Instant,
 }
@@ -67,6 +70,11 @@ static RUN: AtomicU32 = AtomicU32::new(0); // server run: start and stop only; f
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static CONNS: AtomicUsize = AtomicUsize::new(0);
 static KEY: Mutex<String> = Mutex::new(String::new());
+/// The guests' key; empty while they are not welcome.
+static GUEST: Mutex<String> = Mutex::new(String::new());
+/// Open guest pages, and how many may be: the rest of the connections stay free for the owner and the overlay.
+static GUESTS: AtomicUsize = AtomicUsize::new(0);
+const GUESTS_MAX: usize = 32;
 static STREAM_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 static REMOTE_HTML: &str = include_str!("../assets/web/remote.html");
@@ -102,9 +110,24 @@ pub fn set_lan(on: bool) {
     if LAN.swap(on, Ordering::AcqRel) == on || !RUNNING.load(Ordering::Acquire) {
         return;
     }
+    wake(); // guest pages end with network access
     let gen = GEN.fetch_add(1, Ordering::AcqRel) + 1;
     let _ = TcpStream::connect_timeout(&([127, 0, 0, 1], PORT.load(Ordering::Acquire)).into(), Duration::from_millis(300)); // wakes accept()
     spawn("nova-web", move || listen(gen));
+}
+
+fn wake() {
+    let _g = PUB.lock().unwrap();
+    CHANGED.notify_all();
+}
+/// Sets the guests' key ("": no guests). Pages opened with another one end now.
+pub fn set_guest(key: &str) {
+    *GUEST.lock().unwrap() = key.to_string();
+    wake();
+}
+/// A guest's page is open somewhere.
+pub fn guests() -> bool {
+    GUESTS.load(Ordering::Acquire) > 0
 }
 
 pub fn stop() {
@@ -191,7 +214,8 @@ fn listen(gen: u32) {
             continue; // dropped: too many open connections
         }
         if !spawn("nova-conn", move || {
-            serve(s);
+            let peer = s.peer_addr().map(|a| a.ip()).ok();
+            serve(s, peer);
             CONNS.fetch_sub(1, Ordering::AcqRel);
         }) {
             CONNS.fetch_sub(1, Ordering::AcqRel);
@@ -205,6 +229,7 @@ struct Http {
     query: Vec<(String, String)>,
     headers: HashMap<String, String>,
     body: String,
+    from: String,
 }
 
 fn read_request(s: &mut TcpStream) -> Option<Http> {
@@ -250,7 +275,7 @@ fn read_request(s: &mut TcpStream) -> Option<Http> {
     }
     body.truncate(len);
     let (p, q) = target.split_once('?').unwrap_or((target, ""));
-    Some(Http { method, path: decode(p, false), query: parse_query(q), headers, body: String::from_utf8_lossy(&body).into_owned() })
+    Some(Http { method, path: decode(p, false), query: parse_query(q), headers, body: String::from_utf8_lossy(&body).into_owned(), from: String::new() })
 }
 
 pub fn parse_query(q: &str) -> Vec<(String, String)> {
@@ -320,25 +345,28 @@ fn cookie(h: &Http, name: &str) -> Option<String> {
     h.headers.get("cookie")?.split(';').filter_map(|c| c.trim().split_once('=')).find(|(k, _)| *k == name).map(|(_, v)| v.to_string())
 }
 
-fn serve(mut s: TcpStream) {
+fn serve(mut s: TcpStream, peer: Option<IpAddr>) {
     let _ = s.set_write_timeout(Some(Duration::from_secs(5)));
     let _ = s.set_nodelay(true);
-    let peer = s.peer_addr().map(|a| a.ip()).ok();
-    let Some(h) = read_request(&mut s) else { return };
+    let Some(mut h) = read_request(&mut s) else { return };
+    h.from = peer.map_or(String::new(), |p| p.to_string());
     let host = h.headers.get("host").cloned().unwrap_or_default();
     if !host_ok(&host) {
         return write(&mut s, Resp::code(403), &[]);
     }
     let local = peer.is_some_and(|p| p.is_loopback());
     let key = KEY.lock().unwrap().clone();
-    let given = h.query.iter().find(|(k, _)| k == "key").map(|(_, v)| v.clone()).or_else(|| cookie(&h, "nova_key"));
-    if !local && (!LAN.load(Ordering::Acquire) || key.is_empty() || given.as_deref() != Some(key.as_str())) {
+    let guest = GUEST.lock().unwrap().clone();
+    let asked = h.query.iter().find(|(k, _)| k == "key").map(|(_, v)| v.as_str());
+    let who = who(local, LAN.load(Ordering::Acquire), &key, &guest, asked, cookie(&h, "nova_key").as_deref(), cookie(&h, "nova_guest").as_deref());
+    let Some(who) = who else {
         return write(&mut s, Resp { status: 401, ctype: "text/plain; charset=utf-8", body: crate::lang::tr("Nova: access key required (copy the remote URL from the Nova menu).").into(), art: None }, &[]);
-    }
-    if !origin_ok(&h.method, &h.path, &host, &h.headers) {
+    };
+    if (who == Who::Guest && !allowed(&h.method, &h.path)) || !origin_ok(&h.method, &h.path, &host, &h.headers) {
         return write(&mut s, Resp::code(403), &[]);
     }
-    let mut set_cookie = if !local && h.path == "/remote" { format!("Set-Cookie: nova_key={key}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000\r\n") } else { String::new() };
+    let (name, value) = if who == Who::Guest { ("nova_guest", &guest) } else { ("nova_key", &key) };
+    let mut set_cookie = if !local && h.path == "/remote" { format!("Set-Cookie: {name}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000\r\n") } else { String::new() };
     // local plugin pages (Stream Deck, OBS docks) run from file:// and need CORS for JSON POSTs and canvas artwork
     if let Some(o) = h.headers.get("origin").filter(|o| *o == "null" || o.starts_with("file://")) {
         set_cookie += &format!("Access-Control-Allow-Origin: {o}\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: content-type\r\nAccess-Control-Max-Age: 86400\r\n");
@@ -347,6 +375,7 @@ fn serve(mut s: TcpStream) {
     let resp = match (h.method.as_str(), h.path.as_str()) {
         ("OPTIONS", _) => Resp::code(204),
         ("GET", "/") => return write_raw(&mut s, "HTTP/1.1 302 Found\r\nLocation: /remote\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+        ("GET", "/remote") if who == Who::Guest => page(&REMOTE_HTML.replacen("<body>", "<body class=\"guest\">", 1)),
         ("GET", "/remote") => page(REMOTE_HTML),
         ("GET", "/overlay") => page(OVERLAY_HTML),
         ("GET", "/manifest.webmanifest") => Resp { status: 200, ctype: "application/manifest+json", body: MANIFEST.into(), art: None },
@@ -357,8 +386,17 @@ fn serve(mut s: TcpStream) {
             Some(b) => Resp { status: 200, ctype: mime(&b), body: b.to_vec(), art: None },
             None => Resp::code(404),
         },
-        ("GET", "/api/query/updates") => return sse(s, h, &set_cookie),
-        (_, p) if p.starts_with("/api/") || p.starts_with("/nova/") => match ask(&h) {
+        ("GET", "/api/query/updates") => return sse(s, h, "/api/query", &set_cookie, None),
+        ("GET", "/guest/updates") => {
+            if GUESTS.fetch_add(1, Ordering::AcqRel) < GUESTS_MAX {
+                sse(s, h, "/guest/state", &set_cookie, (who == Who::Guest).then_some(guest));
+            } else {
+                write(&mut s, Resp::code(503), &[]);
+            }
+            GUESTS.fetch_sub(1, Ordering::AcqRel);
+            return;
+        }
+        (_, p) if p.starts_with("/api/") || p.starts_with("/nova/") || p.starts_with("/guest/") => match ask(&h) {
             Some(Resp { art: Some(path), .. }) => match read_art(&path) {
                 Some(b) => Resp { status: 200, ctype: mime(&b), body: b, art: None },
                 None => Resp::code(404),
@@ -377,7 +415,7 @@ fn ask(h: &Http) -> Option<Resp> {
         return None;
     }
     let (tx, rx) = channel();
-    INBOX.lock().unwrap().push(Req { method: h.method.clone(), path: h.path.clone(), query: h.query.clone(), body: h.body.clone(), reply: tx, at: Instant::now() });
+    INBOX.lock().unwrap().push(Req { method: h.method.clone(), path: h.path.clone(), query: h.query.clone(), body: h.body.clone(), from: h.from.clone(), reply: tx, at: Instant::now() });
     unsafe { crate::win::PostMessageW(hwnd as _, WM_WEB, 0, 0) };
     rx.recv_timeout(ASK_TIMEOUT).ok()
 }
@@ -411,11 +449,13 @@ fn write_raw(s: &mut TcpStream, text: &str) {
     let _ = s.write_all(text.as_bytes());
 }
 
-/// Server-sent events: the full /api/query answer after every state change, a comment every 20 s otherwise.
-fn sse(mut s: TcpStream, mut h: Http, extra: &str) {
+/// Server-sent events: the full answer of `path` after every state change, a comment every 20 s otherwise.
+/// `guest`: the key a guest came in with; the stream ends when it is no longer the one.
+fn sse(mut s: TcpStream, mut h: Http, path: &str, extra: &str, guest: Option<String>) {
     h.method = "GET".into();
-    h.path = "/api/query".into();
+    h.path = path.into();
     let run = RUN.load(Ordering::Acquire);
+    let over = || RUN.load(Ordering::Acquire) != run || guest.as_ref().is_some_and(|k| *GUEST.lock().unwrap() != *k || !LAN.load(Ordering::Acquire));
     let head = format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: keep-alive\r\n{extra}\r\n");
     if s.write_all(head.as_bytes()).is_err() {
         return;
@@ -424,10 +464,10 @@ fn sse(mut s: TcpStream, mut h: Http, extra: &str) {
     loop {
         let v = {
             let g = PUB.lock().unwrap();
-            let (g, _) = CHANGED.wait_timeout_while(g, Duration::from_secs(20), |p| p.version == seen && RUN.load(Ordering::Acquire) == run).unwrap();
+            let (g, _) = CHANGED.wait_timeout_while(g, Duration::from_secs(20), |p| p.version == seen && !over()).unwrap();
             g.version
         };
-        if RUN.load(Ordering::Acquire) != run {
+        if over() {
             return;
         }
         let msg = if v != seen {
@@ -617,6 +657,91 @@ mod tests {
         let other = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = other.local_addr().unwrap().port();
         assert!(bind_free([0, 0, 0, 0].into(), port).is_none()); // a plain bind would succeed
+    }
+    /// Real requests over a socket, served as if they came from another device; the test answers for the player.
+    #[test]
+    fn guests_over_http() {
+        let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = l.local_addr().unwrap();
+        spawn("test-web", move || {
+            for s in l.incoming().flatten() {
+                spawn("test-conn", move || serve(s, Some([192, 0, 2, 7].into())));
+            }
+        });
+        spawn("test-player", || loop {
+            for r in take_requests() {
+                let _ = r.reply.send(Resp::text(format!("{} {} from {}", r.method, r.path, r.from)));
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        });
+        *KEY.lock().unwrap() = "FULLKEY".into();
+        LAN.store(true, Ordering::Release);
+        HWND.store(1, Ordering::Release); // no such window: posting to it does nothing
+        set_guest("GUEST1");
+        let open = |method: &str, path: &str, cookies: &str| {
+            let mut s = TcpStream::connect(addr).unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            s.write_all(format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\nCookie: {cookies}\r\nContent-Length: 3\r\n\r\nq=x").as_bytes()).unwrap();
+            s
+        };
+        let get = |method: &str, path: &str, cookies: &str| {
+            let mut t = String::new();
+            open(method, path, cookies).read_to_string(&mut t).unwrap();
+            (t[9..12].parse::<u16>().unwrap(), t)
+        };
+        const G: &str = "nova_guest=GUEST1";
+        // the link gives a guest's cookie and page, and nowhere the full key
+        let (code, page) = get("GET", "/remote?key=GUEST1", "");
+        assert!(code == 200 && page.contains("Set-Cookie: nova_guest=GUEST1;") && page.contains("<body class=\"guest\">") && !page.contains("FULLKEY") && !page.contains("nova_key"));
+        let (code, page) = get("GET", "/remote?key=FULLKEY", "");
+        assert!(code == 200 && page.contains("Set-Cookie: nova_key=FULLKEY;") && page.contains("<body>") && !page.contains("GUEST1"));
+        // what a guest may do, encoded or not
+        assert_eq!(get("GET", "/guest/search?q=x", G).0, 200);
+        assert_eq!(get("GET", "/%72emote", G).0, 200);
+        assert!(get("POST", "/guest/request", G).1.ends_with("POST /guest/request from 192.0.2.7"));
+        // and may not
+        for (m, p) in [
+            ("GET", "/api/player"), ("GET", "/api/query?player=true&trcolumns=%25path%25"), ("GET", "/api/query/updates?player=true&trcolumns=%25path%25"), ("GET", "/%61pi/player"), ("GET", "/api//player"),
+            ("GET", "//api/player"), ("GET", "/guest/%2e%2e/api/player"), ("GET", "/guest/../api/player"), ("GET", "/api/artwork/current/../../player"), ("GET", "/api/artwork/p0/0"), ("get", "/remote"),
+            ("GET", "/guest/search/"), ("GET", "/guest/state"), ("GET", "/GUEST/search"), ("POST", "/api/player/next"), ("post", "/guest/request"), ("OPTIONS", "/guest/request"), ("GET", "/guest/request"),
+            ("POST", "/api/playqueue/add"), ("GET", "/api/nova/history"), ("GET", "/nova/requests"), ("POST", "/nova/requests/approve?id=1"), ("GET", "/nova/request?q=x"), ("GET", "/overlay"),
+        ] {
+            let (code, text) = get(m, p, G);
+            assert!(code == 403 && text.ends_with("\r\n\r\n"), "{m} {p}: {text}");
+        }
+        // a key in the wrong cookie, or none
+        for c in ["", "nova_key=GUEST1", "nova_guest=FULLKEY", "nova_guest=", "nova_key="] {
+            assert_eq!(get("GET", "/api/player", c).0, 401, "{c}");
+            assert_eq!(get("GET", "/guest/search?q=x", c).0, 401, "{c}");
+        }
+        assert_eq!(get("GET", "/api/player", "nova_key=FULLKEY").0, 200);
+        // a new guest link ends open pages at once, and the old cookie
+        let ends = |change: &dyn Fn()| {
+            let mut s = open("GET", "/guest/updates?player=true&trcolumns=%25path%25", "nova_guest=GUEST1");
+            let (mut t, mut b) = (Vec::new(), [0u8; 512]);
+            while !String::from_utf8_lossy(&t).contains("data: GET /guest/state from 192.0.2.7\n\n") {
+                let n = s.read(&mut b).unwrap();
+                assert!(n > 0);
+                t.extend_from_slice(&b[..n]);
+            }
+            assert!(guests());
+            let at = Instant::now();
+            change();
+            s.read_to_end(&mut t).unwrap();
+            assert!(at.elapsed() < Duration::from_secs(2));
+            assert_eq!(get("GET", "/guest/search?q=x", G).0, 401);
+        };
+        ends(&|| set_guest("GUEST2"));
+        assert_eq!(get("GET", "/guest/search?q=x", "nova_guest=GUEST2").0, 200);
+        set_guest("GUEST1");
+        ends(&|| set_guest("")); // guests switched off
+        set_guest("GUEST1");
+        ends(&|| {
+            LAN.store(false, Ordering::Release);
+            wake();
+        });
+        HWND.store(0, Ordering::Release);
+        set_guest("");
     }
     #[test]
     fn sniff() {

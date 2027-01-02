@@ -77,6 +77,9 @@ pub enum Act {
     Cmd(u32),
     /// Approve (true) or reject the pending song request with this id.
     Req(u32, bool),
+    /// Shows the guests' address of the phone remote (true) or the owner's.
+    Link(bool),
+    NewGuest,
     Field(Field),
     /// Column n (ignored for Add).
     Col(usize, ColOp),
@@ -116,6 +119,7 @@ pub enum Key {
     HubCloseMin,
     HubFullscreen,
     Lan,
+    Guest,
     Requests,
     Safe,
     NpFile,
@@ -165,6 +169,8 @@ pub struct Settings {
     lan_ip: Option<Option<std::net::IpAddr>>,
     /// QR code of the phone remote address (Streamer kit page), made again only when the address changes.
     qr: Option<(String, crate::qr::Qr)>,
+    /// The code is the guests' one.
+    qr_guest: bool,
 }
 
 impl Drop for Settings {
@@ -223,7 +229,7 @@ impl Settings {
             return None;
         };
         g.dpi = GetDpiForWindow(hwnd).max(96) as f32;
-        Some(Settings { field: None, hwnd, g, section: 0, hot: None, press: None, anims: crate::anim::Anims::new(), scroll: 0.0, scroll_max: 0.0, services_h: H, grab: None, items: Vec::new(), themes: crate::theme::all(), langs: crate::lang::choices(), lan_ip: None, qr: None })
+        Some(Settings { field: None, hwnd, g, section: 0, hot: None, press: None, anims: crate::anim::Anims::new(), scroll: 0.0, scroll_max: 0.0, services_h: H, grab: None, items: Vec::new(), themes: crate::theme::all(), langs: crate::lang::choices(), lan_ip: None, qr: None, qr_guest: false })
     }
 }
 
@@ -290,6 +296,7 @@ impl App {
             Key::HubCloseMin => self.close_min,
             Key::HubFullscreen => self.hub_fullscreen_hide,
             Key::Lan => self.web_lan,
+            Key::Guest => self.web_guest,
             Key::Requests => self.requests_on,
             Key::Safe => self.safe_mode,
             Key::NpFile => !self.np_dir.is_empty(),
@@ -342,7 +349,7 @@ impl App {
     }
 
     fn settings_paint(&mut self) {
-        const ALL_KEYS: [Key; 31] = [Key::Radio, Key::TvVinyl, Key::TvColors, Key::Diary, Key::Scrobble, Key::UpdateCheck, Key::CoverOnline, Key::ArtistBio, Key::WebOn, Key::Spectrum, Key::Waveform, Key::LyricsOnline, Key::Hub, Key::HubPop, Key::HubCloseMin, Key::HubFullscreen, Key::Lan, Key::Requests, Key::Safe, Key::NpFile, Key::OvCover, Key::OvProgress, Key::OvAlbum, Key::OvTime, Key::AccentCover, Key::OvLyric, Key::OvNext, Key::OvBy, Key::Moderate, Key::History, Key::Discord];
+        const ALL_KEYS: [Key; 32] = [Key::Guest, Key::Radio, Key::TvVinyl, Key::TvColors, Key::Diary, Key::Scrobble, Key::UpdateCheck, Key::CoverOnline, Key::ArtistBio, Key::WebOn, Key::Spectrum, Key::Waveform, Key::LyricsOnline, Key::Hub, Key::HubPop, Key::HubCloseMin, Key::HubFullscreen, Key::Lan, Key::Requests, Key::Safe, Key::NpFile, Key::OvCover, Key::OvProgress, Key::OvAlbum, Key::OvTime, Key::AccentCover, Key::OvLyric, Key::OvNext, Key::OvBy, Key::Moderate, Key::History, Key::Discord];
         const ALL_PICKS: [Pick; 18] = [Pick::DCorners, Pick::DBars, Pick::LibMode, Pick::HubStyle, Pick::HubSize, Pick::HubPos, Pick::HubLayer, Pick::HubMode, Pick::HubAlign, Pick::OvStyle, Pick::OvPos, Pick::OvHide, Pick::OvScale, Pick::DStyle, Pick::DGlow, Pick::DBg, Pick::DDim, Pick::ReqMax];
         // only the Requests & Discord page reads these
         let on_requests = self.settings.as_ref().is_some_and(|st| st.section == SEC_REQUESTS);
@@ -368,7 +375,8 @@ impl App {
         let port = crate::web::port();
         let corners = self.theme.corners;
         let (has_token, new_version, crash) = (!self.svc.lb_token.is_empty(), crate::update::available(), self.svc.crash_pending);
-        let web_key = self.web_key.clone();
+        let guest = self.web_guest && self.settings.as_ref().is_some_and(|st| st.qr_guest);
+        let web_key = if guest { &self.web_guest_key } else { &self.web_key }.clone();
         let Some(st) = self.settings.as_mut() else { return };
         let lan_ip = if (st.section == 4 || st.section == 6) && on(Key::Lan) { *st.lan_ip.get_or_insert_with(crate::web::lan_ip) } else { None };
         if st.section == 4 {
@@ -388,7 +396,7 @@ impl App {
         unsafe { GetClientRect(st.hwnd, &mut rc) };
         let dip = st.g.scale();
         let (ww, wh) = ((rc.right as f32 / dip).max(W), rc.bottom as f32 / dip);
-        let ph = wh.max(if st.section == SEC_SERVICES { st.services_h.max(H) } else { H }); // page height
+        let ph = wh.max(if st.section == SEC_SERVICES || (st.section == 4 && on(Key::Lan)) { st.services_h.max(H) } else { H }); // page height
         let mut services_h = st.services_h;
         st.scroll_max = ph - wh;
         st.scroll = st.scroll.clamp(0.0, st.scroll_max);
@@ -702,6 +710,10 @@ impl App {
                 switch!(Key::WebOn, "Web server", kit_desc);
                 y += 4.0;
                 switch!(Key::Lan, "Allow network access", tr("Phone and tablet remote, protected by a key. Windows Firewall may ask."));
+                let guests = on(Key::Lan) && on(Key::Guest);
+                if on(Key::Lan) {
+                    switch!(Key::Guest, "Guest link", tr("A second address for guests: they see what plays and request songs, nothing else."));
+                }
                 switch!(Key::Requests, "Accept song requests", tr("A chat bot adds the track to the queue with !sr."));
                 switch!(Key::Safe, "Stream safe mode", tr("Tracks tagged NOSTREAM are skipped automatically."));
                 let np_desc = if np_dir.is_empty() { tr("For overlays that read a file. Off: nothing is written to disk.").to_string() } else { format!("{}{np_dir}\\nowplaying.json", tr("Writing: ")) };
@@ -720,15 +732,28 @@ impl App {
                 // the buttons leave the bottom-right corner to the phone remote's QR code
                 const QR: f32 = 164.0;
                 // in the corner, lower when two-line descriptions push the rows down
-                let qb = Rect::xywh(x1 - QR, (ph - 30.0 - QR).max(y - 40.0), QR, QR);
+                let qb = Rect::xywh(x1 - QR, (ph - 30.0 - QR).max(y + if guests { 14.0 } else { -40.0 }), QR, QR);
+                if on(Key::Lan) {
+                    services_h = y + if guests { 210.0 } else { 164.0 };
+                }
+                if guests {
+                    let row = (y, rh);
+                    (y, rh) = (qb.t - 38.0, 32.0);
+                    seg_acts!(vec![(Act::Link(false), tr("Full control").to_string(), !guest), (Act::Link(true), tr("Guest").to_string(), guest)]);
+                    (y, rh) = row;
+                }
                 let bw = (x1 - x0 - QR - 30.0) / 2.0;
                 button!(Rect::xywh(x0, y, bw, 32.0), "Now playing (!song)", Act::Cmd(crate::ui::id::COPY_NP));
                 button!(Rect::xywh(x0 + bw + 10.0, y, bw, 32.0), "Song request (!sr)", Act::Cmd(crate::ui::id::COPY_REQ));
                 y += 42.0;
-                button!(Rect::xywh(x0, y, bw, 32.0), "Remote address", Act::Cmd(crate::ui::id::COPY_REMOTE));
+                button!(Rect::xywh(x0, y, bw, 32.0), "Remote address", Act::Cmd(if guest { crate::ui::id::COPY_GUEST } else { crate::ui::id::COPY_REMOTE }));
                 button!(Rect::xywh(x0 + bw + 10.0, y, bw, 32.0), "Stream files folder…", Act::Cmd(crate::ui::id::STREAM_DIR));
                 y += 42.0;
                 button!(Rect::xywh(x0, y, bw * 2.0 + 10.0, 32.0), "Request moderation, history, Discord…", Act::Section(SEC_REQUESTS));
+                if guests && guest {
+                    y += 42.0;
+                    button!(Rect::xywh(x0, y, bw * 2.0 + 10.0, 32.0), "New guest link", Act::NewGuest);
+                }
                 if qr.is_some() {
                     g.para(tr("Phone does not open the page? Allow foobar2000 in Windows Firewall; phone and PC must be on the same network."), Rect::new(x0, y + 40.0, x0 + bw * 2.0 + 10.0, ph - 4.0), 11.5, 400, Align::Left, t.dim);
                 }
@@ -1187,6 +1212,10 @@ impl App {
                     self.web_lan = !self.web_lan;
                     crate::web::set_lan(self.web_lan);
                 }
+                Key::Guest => {
+                    self.web_guest = !self.web_guest;
+                    self.guest_sync();
+                }
                 Key::Requests => self.requests_on = !self.requests_on,
                 Key::Safe => self.safe_mode = !self.safe_mode,
                 Key::NpFile => self.np_file_toggle(),
@@ -1321,6 +1350,15 @@ impl App {
                 }
                 Pick::ReqMax => self.stream.max_min = v,
             },
+            Act::Link(guest) => {
+                if let Some(st) = self.settings.as_mut() {
+                    st.qr_guest = guest;
+                }
+            }
+            Act::NewGuest => {
+                self.web_guest_key.clear(); // the old link and its cookies stop working
+                self.guest_sync();
+            }
             Act::Cooldown(s) => self.req_cooldown_s = s,
             Act::Cmd(c) => return Some(c),
         }

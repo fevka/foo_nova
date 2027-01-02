@@ -54,9 +54,10 @@ li.now .tt { color: var(--a); font-weight: 600; }
 li .q { padding: 6px 10px; border-radius: 8px; background: var(--panel); color: var(--dim); font-size: 13px; }
 #more { width: 100%; padding: 12px; color: var(--dim); }
 .cap { font-size: 12.5px; color: var(--dim); margin: 4px 6px; }
-#toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #1e2128; border: 1px solid var(--line); padding: 10px 16px; border-radius: 12px; font-size: 14px; opacity: 0; transition: opacity .3s; pointer-events: none; }
+#toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #1e2128; border: 1px solid var(--line); padding: 10px 16px; border-radius: 12px; font-size: 14px; width: max-content; max-width: 90vw; opacity: 0; transition: opacity .3s; pointer-events: none; }
 #toast.on { opacity: 1; }
-[hidden] { display: none !important; }
+#ly { min-height: 22px; margin: 14px 0; text-align: center; font-size: 16px; }
+[hidden], .guest .own, body:not(.guest) .gst { display: none !important; }
 </style>
 </head>
 <body>
@@ -67,24 +68,25 @@ li .q { padding: 6px 10px; border-radius: 8px; background: var(--panel); color: 
   <div id="ti" class="ell">—</div>
   <div id="ar" class="ell"></div>
   <div id="al" class="ell"></div>
-  <input type="range" id="sk" min="0" max="1000" value="0" aria-label="{{Position}}">
-  <div class="times"><span id="t0">0:00</span><span id="t1">0:00</span></div>
-  <div class="ctl">
+  <div id="ly" class="gst"></div>
+  <input type="range" id="sk" class="own" min="0" max="1000" value="0" aria-label="{{Position}}">
+  <div class="times own"><span id="t0">0:00</span><span id="t1">0:00</span></div>
+  <div class="ctl own">
     <button id="pv" aria-label="{{Previous}}"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
     <button id="pp" aria-label="{{Play/pause}}"><svg viewBox="0 0 24 24"><path id="ppi" d="M8 5v14l11-7z"/></svg></button>
     <button id="nx" aria-label="{{Next}}"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
     <button id="sp" aria-label="{{Stop}}"><svg viewBox="0 0 24 24"><path d="M7 7h10v10H7z"/></svg></button>
   </div>
-  <div class="row">
+  <div class="row own">
     <svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 5V4L8 9z"/></svg>
     <input type="range" id="vo" min="0" max="100" value="100" aria-label="{{Volume}}">
   </div>
-  <div class="row">
+  <div class="row own">
     <svg viewBox="0 0 24 24"><path d="M4 7h11v2H4zm0 4h11v2H4zm0 4h7v2H4zm13-3 4 3-4 3z"/></svg>
     <select id="or" aria-label="{{Playback order}}"></select>
   </div>
-  <div class="tabs"><button id="tl" class="on">{{List}}</button><button id="ts">{{Search}}</button><button id="th">{{History}}</button><button id="tr" hidden>{{Requests}}</button></div>
-  <section id="pl">
+  <div class="tabs own"><button id="tl" class="on">{{List}}</button><button id="ts">{{Search}}</button><button id="th">{{History}}</button><button id="tr" hidden>{{Requests}}</button></div>
+  <section id="pl" class="own">
     <div class="row"><select id="ps" aria-label="{{Playlist}}"></select></div>
     <ul id="items"></ul>
     <button id="more" hidden>{{Show more}}</button>
@@ -92,6 +94,14 @@ li .q { padding: 6px 10px; border-radius: 8px; background: var(--panel); color: 
   <section id="se" hidden>
     <div class="row"><input class="search" id="q" type="search" placeholder="{{Song, artist, album…}}" autocomplete="off"></div>
     <ul id="res"></ul>
+  </section>
+  <section class="gst">
+    <div id="shut" class="cap" hidden>{{Song requests are closed right now.}}</div>
+    <div class="row"><input class="search" id="gn" maxlength="30" placeholder="{{Your name}}" aria-label="{{Your name}}" autocomplete="nickname"></div>
+    <div class="row"><input class="search" id="gq" type="search" placeholder="{{Song, artist, album…}}" aria-label="{{Search}}" autocomplete="off"></div>
+    <ul id="gr"></ul>
+    <div class="cap" style="margin-top:20px">{{Next up}}</div>
+    <ul id="gu"></ul>
   </section>
   <section id="hi" hidden>
     <div class="cap">{{Recently played}}</div>
@@ -101,7 +111,7 @@ li .q { padding: 6px 10px; border-radius: 8px; background: var(--panel); color: 
     <ul id="reqs"></ul>
   </section>
 </main>
-<div id="toast"></div>
+<div id="toast" role="status"></div>
 <script>
 // Nova phone remote. State comes by server-sent events; the seek position is extrapolated locally.
 const $ = id => document.getElementById(id);
@@ -110,7 +120,7 @@ const fmt = s => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s /
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let P = null, at = 0, dragging = false, plSel = null, plCount = -1, shown = 200, art = null, timer = 0, hk = null, pend = 0;
 
-function toast(t) { const e = $('toast'); e.textContent = t; e.classList.add('on'); clearTimeout(e._t); e._t = setTimeout(() => e.classList.remove('on'), 2200); }
+function toast(t, ms = 2200) { const e = $('toast'); e.textContent = t; e.classList.add('on'); clearTimeout(e._t); e._t = setTimeout(() => e.classList.remove('on'), ms); }
 function pct(el) { el.style.setProperty('--p', (el.value - el.min) / (el.max - el.min) * 100 + '%'); }
 function pos() { if (!P) return 0; const a = P.activeItem; return a.position + (P.playbackState === 'playing' ? (performance.now() - at) / 1000 : 0); }
 
@@ -121,9 +131,8 @@ function tick() {
   $('t0').textContent = fmt(p); $('t1').textContent = d ? '-' + fmt(d - p) : '0:00';
 }
 
-function player(p) {
-  P = p; at = performance.now();
-  const n = p.nova || {};
+// what both pages show of the playing track
+function track(n) {
   document.documentElement.style.setProperty('--a', n.accent || '#a77bff');
   $('ti').textContent = n.title || '{{Not playing}}';
   $('ar').textContent = n.artist || '';
@@ -136,6 +145,12 @@ function player(p) {
     $('bgc').style.backgroundImage = `url("${src}")`;
     if ('mediaSession' in navigator && n.title) navigator.mediaSession.metadata = new MediaMetadata({ title: n.title, artist: n.artist, album: n.album, artwork: [{ src }] });
   }
+}
+
+function player(p) {
+  P = p; at = performance.now();
+  const n = p.nova || {};
+  track(n);
   $('ppi').setAttribute('d', p.playbackState === 'playing' ? 'M7 5h4v14H7zm6 0h4v14h-4z' : 'M8 5v14l11-7z');
   const v = p.volume.isMuted ? 0 : Math.round(Math.pow(10, p.volume.value / 40) * 100);
   if (document.activeElement !== $('vo')) { $('vo').value = v; pct($('vo')); }
@@ -233,7 +248,8 @@ $('res').onclick = e => {
   else post(`/api/player/play/${li.dataset.p}/${li.dataset.i}`);
 };
 
-if ('mediaSession' in navigator) {
+const guest = document.body.classList.contains('guest');
+if (!guest && 'mediaSession' in navigator) {
   navigator.mediaSession.setActionHandler('play', () => post('/api/player/play-pause'));
   navigator.mediaSession.setActionHandler('pause', () => post('/api/player/play-pause'));
   navigator.mediaSession.setActionHandler('nexttrack', () => post('/api/player/next'));
@@ -246,7 +262,48 @@ function connect() {
   es.onmessage = e => { const j = JSON.parse(e.data); if (j.player) player(j.player); if (j.playlists) playlists(j.playlists); };
   es.onerror = () => { $('dot').classList.remove('ok'); es.close(); setTimeout(connect, 3000); };
 }
-connect();
+
+// A guest's page has routes of its own; the server answers no others.
+let gt = 0;
+function gshow(n) {
+  track(n);
+  $('ly').textContent = n.lyric;
+  $('shut').hidden = n.open;
+  $('gu').innerHTML = n.queue.map(x => `<li><div class="x"><div class="tt ell">${esc(x.name)}</div><div class="sa ell">${x.by ? '@' + esc(x.by) : ''}</div></div></li>`).join('') || '<li><div class="sa">—</div></li>';
+}
+async function gsearch() {
+  const q = $('gq').value.trim();
+  if (q.length < 2) { $('gr').innerHTML = ''; return; }
+  const r = await fetch('/guest/search?q=' + encodeURIComponent(q));
+  if (r.status === 429) { clearTimeout(gt); gt = setTimeout(gsearch, 400); return; } // another guest searched just now
+  if (!r.ok) return;
+  const list = (await r.json()).results;
+  if (q !== $('gq').value.trim()) return;
+  $('gr').innerHTML = list.map(x => `<li><div class="x"><div class="tt ell">${esc(x.title)}</div><div class="sa ell">${esc([x.artist, x.album].filter(Boolean).join(' · '))}</div></div><button class="q">{{Request}}</button></li>`).join('') || '<li><div class="sa">{{No results}}</div></li>';
+  $('gr').querySelectorAll('button').forEach((b, i) => b.onclick = () => gask(b, [list[i].artist, list[i].title, list[i].album].join('\t')));
+}
+async function gask(b, q) {
+  b.disabled = true;
+  try { toast(await fetch('/guest/request', { method: 'POST', body: new URLSearchParams({ q, name: $('gn').value }) }).then(r => r.text()), 6000); }
+  finally { b.disabled = false; }
+}
+function gconnect() {
+  const es = new EventSource('/guest/updates');
+  es.onopen = () => $('dot').classList.add('ok');
+  es.onmessage = e => gshow(JSON.parse(e.data));
+  es.onerror = async () => {
+    $('dot').classList.remove('ok'); es.close();
+    const r = await fetch('/icon.png').catch(() => null);
+    if (r && r.status === 401) toast('{{This link no longer works. Ask for a new one.}}', 1e9);
+    else setTimeout(gconnect, 3000);
+  };
+}
+if (guest) {
+  $('gn').value = localStorage.nova_name || '';
+  $('gn').oninput = () => localStorage.nova_name = $('gn').value;
+  $('gq').oninput = () => { clearTimeout(gt); gt = setTimeout(gsearch, 300); };
+  gconnect();
+} else connect();
 </script>
 </body>
 </html>
