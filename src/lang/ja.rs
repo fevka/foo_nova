@@ -210,6 +210,8 @@ pub static T: &[(&str, &str)] = &[
     ("Endless play", "エンドレス再生"),
     ("Endless play is on", "エンドレス再生はオンです"),
     ("Endless play is off", "エンドレス再生はオフです"),
+    ("Rating", "評価"),
+    ("No rating", "評価なし"),
     ("Medium", "中"),
     ("Strong", "強"),
     ("BACKGROUND", "背景"),

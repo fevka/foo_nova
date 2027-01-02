@@ -811,7 +811,7 @@ pub unsafe fn raw_location(track: *mut Service) -> Option<(*const c_char, u32)> 
 pub fn track_location(track: &Ptr) -> Option<(String, u32)> {
     unsafe { raw_location(track.0).map(|(p, n)| (cstr(p), n)) }
 }
-/// Tells the whole player that what Nova's %play_count% says about `track` changed (metadb.h:63,
+/// Tells the whole player that what Nova's %play_count% or %rating% says about `track` changed (metadb.h:63,
 /// metadb_io slot 15: dispatch_refresh).
 pub fn refresh_track(track: &Ptr) {
     if let Some(io) = get(&METADB_IO) {

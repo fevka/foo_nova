@@ -39,6 +39,8 @@ pub enum Cmd {
     Eq,
     StopAfter,
     Endless,
+    /// Stars of the playing track; 0 clears them.
+    Rate(u8),
     Mute,
     DspOff,
     BigCover,
@@ -351,6 +353,12 @@ impl App {
         for c in 0..crate::sleep::CHOICES {
             own(crate::sleep::label(c), "Sleep timer", Cmd::Nova(id::SLEEP0 + c as u32));
         }
+        if self.np.valid && self.stats.can_rate() {
+            for n in 1..=5 {
+                own(format!("{n} {}", "★".repeat(n as usize)), "Rating", Cmd::Rate(n));
+            }
+            own(tr("No rating").to_string(), "Rating", Cmd::Rate(0));
+        }
         for (i, p) in self.profiles.iter().enumerate() {
             own(p.name.clone(), "Sound profile", Cmd::Profile(i));
         }
@@ -448,6 +456,8 @@ impl App {
                 }
             }
             Cmd::Endless => self.endless_toggle(),
+            Cmd::Rate(n) if n == self.np.rating => {} // a second click on a star would clear it
+            Cmd::Rate(n) => self.rate_playing(n),
             Cmd::Mute => self.toggle_mute(),
             Cmd::DspOff => self.dsp_toggle(),
             Cmd::BigCover => {

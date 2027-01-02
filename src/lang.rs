@@ -368,6 +368,8 @@ pub static TR: &[(&str, &str)] = &[
     ("Endless play", "Bitince benzerleriyle sürdür"),
     ("Endless play is on", "Liste bitince benzer parçalar çalacak"),
     ("Endless play is off", "Liste bitince çalma duracak"),
+    ("Rating", "Puan"),
+    ("No rating", "Puanı kaldır"),
     ("Medium", "Orta"),
     ("Strong", "Güçlü"),
     ("BACKGROUND", "ARKA PLAN"),

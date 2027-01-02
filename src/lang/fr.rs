@@ -210,6 +210,8 @@ pub static T: &[(&str, &str)] = &[
     ("Endless play", "Lecture sans fin"),
     ("Endless play is on", "Lecture sans fin activée"),
     ("Endless play is off", "Lecture sans fin désactivée"),
+    ("Rating", "Note"),
+    ("No rating", "Sans note"),
     ("Medium", "Moyen"),
     ("Strong", "Fort"),
     ("BACKGROUND", "ARRIÈRE-PLAN"),
