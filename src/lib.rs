@@ -48,6 +48,7 @@ mod scrobble;
 mod services;
 mod update;
 mod hub;
+mod diary;
 mod plays;
 mod plman;
 mod queue;

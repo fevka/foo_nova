@@ -28,6 +28,8 @@ pub struct Svc {
     pub update_on: bool,
     /// "Find cover online" in the album and cover menus (cover.rs).
     pub cover_on: bool,
+    /// The listening diary (diary.rs) is switched off; on by default.
+    pub diary_off: bool,
     /// Day (days since 1970, UTC) of the last update check.
     pub update_day: u64,
     /// Time stamp of the newest nova-panic.log the user has dismissed.
@@ -47,6 +49,7 @@ impl Svc {
             "lb_token" => self.lb_token = crate::scrobble::clean_token(v),
             "update_check" => self.update_on = v == "1",
             "cover_online" => self.cover_on = v == "1",
+            "diary" => self.diary_off = v == "0",
             "update_day" => self.update_day = v.parse().unwrap_or(0),
             "update_new" => crate::update::remember(v),
             "crash_ack" => self.crash_ack = v.parse().unwrap_or(0),
@@ -55,11 +58,12 @@ impl Svc {
     }
     pub fn save(&self) -> String {
         format!(
-            "scrobble_lb={}\nlb_token={}\nupdate_check={}\ncover_online={}\nupdate_day={}\nupdate_new={}\ncrash_ack={}\n",
+            "scrobble_lb={}\nlb_token={}\nupdate_check={}\ncover_online={}\ndiary={}\nupdate_day={}\nupdate_new={}\ncrash_ack={}\n",
             self.lb_on as u8,
             self.lb_token,
             self.update_on as u8,
             self.cover_on as u8,
+            !self.diary_off as u8,
             self.update_day,
             crate::update::available().unwrap_or_default(),
             self.crash_ack

@@ -41,7 +41,7 @@ fn parse(text: &str) -> (HashMap<String, u32>, usize) {
 fn line(key: &str, n: u32) -> String {
     format!("\n{n}\t{key}")
 }
-fn key(path: &str, subsong: u32) -> Cow<'_, str> {
+pub fn key(path: &str, subsong: u32) -> Cow<'_, str> {
     if subsong == 0 { Cow::Borrowed(path) } else { Cow::Owned(format!("{path}|{subsong}")) }
 }
 

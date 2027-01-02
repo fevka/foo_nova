@@ -223,6 +223,8 @@ pub fn configure(on: bool, token: &str, queue: Option<PathBuf>) {
 pub struct Listening {
     handle: crate::fb::Ptr,
     track: Track,
+    /// Genre and codec for the diary; None while it is switched off.
+    diary: Option<(String, String)>,
     /// Goes to ListenBrainz; the play counter counts it either way.
     scrobble: bool,
     started: u64,
@@ -248,6 +250,10 @@ impl Listening {
         let counted = heard(played, self.track.secs).then_some(self.handle);
         if let Some(h) = &counted {
             crate::plays::add(h);
+            if let (Some((genre, codec)), Some((path, sub))) = (self.diary, crate::fb::track_location(h)) {
+                let Track { artist, title, album, .. } = self.track;
+                crate::diary::add(&crate::diary::Entry { at: self.started, secs: played as u32, artist, title, album, genre, codec, key: crate::plays::key(&path, sub).into_owned() });
+            }
         }
         (counted, l)
     }
@@ -270,8 +276,15 @@ impl App {
                 if scrobble {
                     send(Job::Now(track.clone()));
                 }
+                let diary = (!self.svc.diary_off).then(|| {
+                    let mut s = crate::fb::PfcStr::new();
+                    if let Some(tf) = crate::fb::Script::compile("[$meta(genre,0)]$char(9)[%codec%]") {
+                        tf.format(&handle, &mut s);
+                    }
+                    s.as_str().split_once('\t').map_or_else(Default::default, |(g, c)| (g.to_string(), c.to_string()))
+                });
                 let started = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-                self.svc.listening = Some(Listening { handle, track, scrobble, started, played: Duration::ZERO, since: (!self.paused).then(Instant::now) });
+                self.svc.listening = Some(Listening { handle, track, diary, scrobble, started, played: Duration::ZERO, since: (!self.paused).then(Instant::now) });
             }
             if let Some(h) = counted {
                 crate::fb::refresh_track(&h);

@@ -120,6 +120,7 @@ pub enum Key {
     UpdateCheck,
     CoverOnline,
     ArtistBio,
+    Diary,
 }
 
 pub struct Settings {
@@ -271,6 +272,7 @@ impl App {
             Key::UpdateCheck => self.svc.update_on,
             Key::CoverOnline => self.svc.cover_on,
             Key::ArtistBio => self.bio_on,
+            Key::Diary => !self.svc.diary_off,
         }
     }
 
@@ -299,7 +301,7 @@ impl App {
     }
 
     fn settings_paint(&mut self) {
-        const ALL_KEYS: [Key; 27] = [Key::Scrobble, Key::UpdateCheck, Key::CoverOnline, Key::ArtistBio, Key::WebOn, Key::Spectrum, Key::Waveform, Key::LyricsOnline, Key::Hub, Key::HubPop, Key::HubCloseMin, Key::HubFullscreen, Key::Lan, Key::Requests, Key::Safe, Key::NpFile, Key::OvCover, Key::OvProgress, Key::OvAlbum, Key::OvTime, Key::AccentCover, Key::OvLyric, Key::OvNext, Key::OvBy, Key::Moderate, Key::History, Key::Discord];
+        const ALL_KEYS: [Key; 28] = [Key::Diary, Key::Scrobble, Key::UpdateCheck, Key::CoverOnline, Key::ArtistBio, Key::WebOn, Key::Spectrum, Key::Waveform, Key::LyricsOnline, Key::Hub, Key::HubPop, Key::HubCloseMin, Key::HubFullscreen, Key::Lan, Key::Requests, Key::Safe, Key::NpFile, Key::OvCover, Key::OvProgress, Key::OvAlbum, Key::OvTime, Key::AccentCover, Key::OvLyric, Key::OvNext, Key::OvBy, Key::Moderate, Key::History, Key::Discord];
         const ALL_PICKS: [Pick; 18] = [Pick::DCorners, Pick::DBars, Pick::LibMode, Pick::HubStyle, Pick::HubSize, Pick::HubPos, Pick::HubLayer, Pick::HubMode, Pick::HubAlign, Pick::OvStyle, Pick::OvPos, Pick::OvHide, Pick::OvScale, Pick::DStyle, Pick::DGlow, Pick::DBg, Pick::DDim, Pick::ReqMax];
         // only the Requests & Discord page reads these
         let on_requests = self.settings.as_ref().is_some_and(|st| st.section == SEC_REQUESTS);
@@ -766,6 +768,7 @@ impl App {
                 }
                 switch!(Key::CoverOnline, "Find covers online", tr("Adds \"Find cover online\" to the menu of an album without a cover: it asks MusicBrainz and saves the picture as cover.jpg in the album's folder."));
                 switch!(Key::ArtistBio, "Artist info from Wikipedia", tr("An \"i\" next to the playing artist opens their Wikipedia summary and photo. Asked for only when you open it; kept in profile\\nova\\bio for 30 days."));
+                switch!(Key::Diary, "Listening diary", tr("Notes the date of every play in profile\\nova\\listens.txt, for the listening card and Rediscover. It stays on this computer."));
                 y += 20.0;
                 group!("BACKUP");
                 let bw = (x1 - x0 - 20.0) / 3.0;
@@ -1066,6 +1069,7 @@ impl App {
                     self.update_check();
                 }
                 Key::CoverOnline => self.svc.cover_on = !self.svc.cover_on,
+                Key::Diary => self.svc.diary_off = !self.svc.diary_off,
                 Key::ArtistBio => {
                     self.bio_on = !self.bio_on;
                     self.bio = None;
