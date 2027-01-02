@@ -38,6 +38,7 @@ mod discord;
 mod stream;
 mod lang;
 mod library;
+mod ftree;
 mod smart;
 mod stats;
 mod cols;

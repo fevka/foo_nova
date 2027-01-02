@@ -188,7 +188,12 @@ impl App {
                 let l = self.list();
                 let join = |title: &str, artist: &str, length: &str| [title, artist, length].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(", ");
                 let state = STATE_SELECTABLE | focused(on);
-                if self.queue.open {
+                if self.view == View::Library && self.lib_tree() {
+                    // MSAA: the value of an outline item is its level, from 0
+                    let (name, level, open, place) = self.tree_acc()?;
+                    let open = open.map_or(0, |o| if o { STATE_EXPANDED } else { STATE_COLLAPSED });
+                    (name, level.to_string(), ROLE_OUTLINEITEM, state | STATE_SELECTED | open, place)
+                } else if self.queue.open {
                     let q = self.queue.rows.get(self.queue.sel)?;
                     (join(&q.title, &q.artist, &q.length), String::new(), ROLE_LISTITEM, state | STATE_SELECTED, l)
                 } else {
@@ -213,6 +218,7 @@ impl App {
         }
         match self.hit(x, y) {
             Hit::QueueRow(_) => CHILD_ROW,
+            Hit::Group(i) if self.lib_tree() && self.lib.sel == Some(i) => CHILD_ROW,
             Hit::Line(i) if matches!(self.pl.lines.get(i).map(|l| l.kind), Some(LineKind::Row(_))) => CHILD_ROW,
             _ => 0,
         }
@@ -232,15 +238,19 @@ pub const CHILD_ROW: i32 = 6;
 const CHILDREN: i32 = 6;
 
 pub const EVENT_FOCUS: u32 = 0x8005; // EVENT_OBJECT_FOCUS
+pub const EVENT_STATE: u32 = 0x800A; // EVENT_OBJECT_STATECHANGE
 pub const EVENT_VALUE: u32 = 0x800E; // EVENT_OBJECT_VALUECHANGE
 pub const WM_GETOBJECT: u32 = 0x003D;
 pub const OBJID_CLIENT: i32 = -4;
 const ROLE_CLIENT: i32 = 0x0A;
 const ROLE_LISTITEM: i32 = 0x22;
+const ROLE_OUTLINEITEM: i32 = 0x24;
 const ROLE_STATICTEXT: i32 = 0x29;
 const ROLE_PUSHBUTTON: i32 = 0x2B;
 const STATE_SELECTED: i32 = 0x2;
 const STATE_FOCUSED: i32 = 0x4;
+const STATE_EXPANDED: i32 = 0x200;
+const STATE_COLLAPSED: i32 = 0x400;
 const STATE_READONLY: i32 = 0x40;
 const STATE_FOCUSABLE: i32 = 0x10_0000;
 const STATE_SELECTABLE: i32 = 0x20_0000;

@@ -91,7 +91,9 @@ impl App {
         self.health.scan = None;
         self.health.bare = Some(bare);
         if self.lib.tab != LibTab::Health {
-            self.lib.groups_of = None;
+            if self.lib.groups_of == Some(LibTab::Health) {
+                self.lib.groups_of = None;
+            }
             return;
         }
         let key = self.lib_group_key();

@@ -79,11 +79,8 @@ pub fn year_of(date: &str) -> &str {
 }
 
 /// The group list of `tab` over `albums`. Artists and genres by name with the unnamed group last,
-/// years newest first, folders as a tree in path order.
+/// years newest first. Folders are a tree of their own (ftree.rs).
 pub fn groups(tab: LibTab, albums: &[Album]) -> Vec<GroupRow> {
-    if tab == LibTab::Folders {
-        return folders(albums);
-    }
     let mut map: HashMap<String, usize> = HashMap::new();
     let mut out: Vec<GroupRow> = Vec::new();
     for (i, a) in albums.iter().enumerate() {
@@ -111,44 +108,6 @@ pub fn groups(tab: LibTab, albums: &[Album]) -> Vec<GroupRow> {
         out.sort_by(|a, b| b.key.cmp(&a.key));
     } else {
         out.sort_by(|a, b| (a.key.is_empty(), &a.key).cmp(&(b.key.is_empty(), &b.key)));
-    }
-    out
-}
-
-/// Folder tree as indented rows in path order; a row holds every album at or under its folder.
-/// Folders above the one all albums share are left out.
-/// shortcut: the tree is always fully open; add collapsing when libraries with thousands of folders ask for it
-fn folders(albums: &[Album]) -> Vec<GroupRow> {
-    let mut dirs: Vec<(Vec<String>, Vec<&str>, usize)> = albums
-        .iter()
-        .enumerate()
-        .map(|(i, a)| {
-            let dir = a.path.rsplit_once(['\\', '/']).map_or("", |d| d.0);
-            let parts: Vec<&str> = dir.split(['\\', '/']).filter(|c| !c.is_empty()).collect();
-            (parts.iter().map(|c| c.to_lowercase()).collect(), parts, i)
-        })
-        .filter(|d| !d.1.is_empty())
-        .collect();
-    dirs.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
-    let Some(first) = dirs.first().map(|d| d.0.clone()) else { return Vec::new() };
-    let shared = |d: &[String], o: &[String]| d.iter().zip(o).take_while(|(a, b)| a == b).count();
-    let common = dirs.iter().map(|d| shared(&d.0, &first)).min().unwrap_or(0);
-    let skip = common.min(dirs.iter().map(|d| d.0.len()).min().unwrap_or(1) - 1);
-    let mut out: Vec<GroupRow> = Vec::new();
-    let mut stack: Vec<usize> = Vec::new(); // rows of the current path, one per depth
-    let mut prev: &[String] = &[];
-    for (low, parts, album) in &dirs {
-        let same = shared(low, prev).max(skip);
-        stack.truncate(same - skip);
-        for ci in same..low.len() {
-            stack.push(out.len());
-            out.push(GroupRow { key: low[..=ci].join("\\"), name: parts[ci].to_string(), depth: (ci - skip).min(40) as u8, albums: Vec::new(), tracks: 0 });
-        }
-        for &row in &stack {
-            out[row].albums.push(*album as u32);
-            out[row].tracks += albums[*album].tracks.len() as u32;
-        }
-        prev = low;
     }
     out
 }
@@ -268,6 +227,7 @@ impl App {
         let tab = self.lib.tab;
         self.lib.real = self.lib.albums.len();
         self.lib.groups.clear();
+        self.lib.tree.clear();
         self.lib.groups_of = None;
         self.lib.group = None;
         self.lib.sel = None;
@@ -288,13 +248,18 @@ impl App {
         }
         let tab = self.lib.tab;
         if tab.grouped() && self.lib.groups_of != Some(tab) {
+            if self.lib.groups_of == Some(LibTab::Folders) {
+                let rows = std::mem::take(&mut self.lib.groups);
+                self.lib.tree.put_away(rows);
+            }
             self.lib.groups = self.lib_groups(tab);
             self.lib.groups_of = Some(tab);
             self.lib.group = None;
         }
-        let lib = &mut self.lib;
         let find = crate::find::Words::new(&self.search);
-        lib.gvisible = if tab.grouped() { find.pick(lib.groups.iter().map(|g| g.name.clone())) } else { Vec::new() };
+        let tree = if tab == LibTab::Folders { self.tree_filter(&find) } else { Vec::new() };
+        let lib = &mut self.lib;
+        lib.gvisible = if tab == LibTab::Folders { tree } else if tab.grouped() { find.pick(lib.groups.iter().map(|g| g.name.clone())) } else { Vec::new() };
         let mut v: Vec<usize> = match lib.group.filter(|_| tab.grouped()).and_then(|g| lib.groups.get(g)) {
             Some(g) => g.albums.iter().map(|&i| i as usize).filter(|&i| i < lib.real).collect(),
             None => (0..lib.real).collect(),
@@ -310,7 +275,11 @@ impl App {
         self.clamp_scroll();
     }
     fn lib_groups(&mut self, tab: LibTab) -> Vec<GroupRow> {
-        if tab == LibTab::Health { self.health_groups() } else { groups(tab, &self.lib.albums) }
+        match tab {
+            LibTab::Health => self.health_groups(),
+            LibTab::Folders => self.tree_rows(),
+            _ => groups(tab, &self.lib.albums),
+        }
     }
     pub fn lib_set_tab(&mut self, tab: LibTab) {
         self.lib.tab = tab;
@@ -370,6 +339,9 @@ impl App {
     /// Shows the albums of group row `vi`.
     pub fn lib_drill(&mut self, vi: usize) {
         let Some(&g) = self.lib.gvisible.get(vi) else { return };
+        if self.lib_tree() {
+            self.tree_reveal(g);
+        }
         if !self.search.is_empty() {
             // the search found the group; left in place it would go on to filter the group's albums by name
             self.search.clear();
@@ -402,6 +374,10 @@ impl App {
     pub fn lib_activate(&mut self, i: usize) {
         if let Some(ai) = self.lib.open {
             self.play_album(ai, i);
+        } else if self.lib_tree() {
+            if let Some(&g) = self.lib.gvisible.get(i) {
+                self.play_tracks(&self.tree_handles(g), 0);
+            }
         } else if self.lib_group_list() {
             self.lib_drill(i);
         } else if let Some(&ai) = self.lib.visible.get(i) {
@@ -412,6 +388,9 @@ impl App {
     /// Arrow keys, Page Up / Down, Home / End and Enter in the Library; false for a key that is not one of these
     /// (left / right stay seek keys in a one-column list, and in the grid until up / down or a click selected a tile).
     pub fn lib_key(&mut self, vk: u32) -> bool {
+        if matches!(vk, 0x25 | 0x27) && self.lib_tree() {
+            return self.tree_key(vk == 0x27);
+        }
         let (n, cols, row_h) = if self.lib.open.is_some() {
             (self.lib.rows.len(), 1, ALBUM_ROW)
         } else if self.lib_group_list() {
@@ -451,7 +430,7 @@ impl App {
         true
     }
     /// Scrolls the selected item into view.
-    fn lib_show_sel(&mut self) {
+    pub fn lib_show_sel(&mut self) {
         let Some(i) = self.lib.sel else { return };
         let r = if self.lib.open.is_some() {
             self.album_row_rect(i)
@@ -470,6 +449,9 @@ impl App {
         }
         self.clamp_scroll();
         self.invalidate(self.main());
+        if self.lib_tree() {
+            self.acc_notify(crate::a11y::EVENT_FOCUS, crate::a11y::CHILD_ROW);
+        }
     }
 
     pub fn lib_handles(&self, t: LibTarget) -> Vec<Ptr> {
@@ -477,6 +459,7 @@ impl App {
         match t {
             LibTarget::Album(ai) => of(ai).collect(),
             LibTarget::Track(ai, i) => of(ai).skip(i).take(1).collect(),
+            LibTarget::Group(g) if self.lib.tab == LibTab::Folders => self.tree_handles(g),
             LibTarget::Group(g) => self.lib.groups.get(g).into_iter().flat_map(|g| g.albums.iter()).flat_map(|&ai| of(ai as usize)).collect(),
         }
     }
@@ -597,6 +580,7 @@ impl App {
             self.g.text(tr(if ok { "Nothing to fix" } else { "Nothing matches the search" }), l, 14.0, NORMAL, Align::Center, t.faint);
             return;
         }
+        let tree = self.lib_tree();
         self.g.clip(l);
         for vi in ((self.lib.scroll - 8.0).max(0.0) / GROUP_ROW) as usize..n {
             let r = self.group_row_rect(vi);
@@ -605,15 +589,23 @@ impl App {
             }
             let Some(g) = self.lib.groups.get(self.lib.gvisible[vi]).filter(|_| r.intersects(&dirty)) else { continue };
             let name = if g.name.is_empty() { tr("(unknown)").to_string() } else { g.name.clone() };
-            let meta = format!("{}  ·  {}", tr("{n} albums").replace("{n}", &g.albums.len().to_string()), tr("{n} tracks").replace("{n}", &g.tracks.to_string()));
-            let (x, top) = (r.l + 14.0 + g.depth.min(12) as f32 * 18.0, g.depth == 0);
+            let gi = self.lib.gvisible[vi];
+            let tracks = tr("{n} tracks").replace("{n}", &g.tracks.to_string());
+            let (x, mw, meta) = if tree { (self.tree_name_x(r, gi), 120.0, tracks) } else { (r.l + 14.0, 240.0, format!("{}  ·  {}", tr("{n} albums").replace("{n}", &g.albums.len().to_string()), tracks)) };
+            let top = g.depth == 0;
             if self.lib.sel == Some(vi) {
                 self.g.round(r, 7.0, self.accent.alpha(0.20));
             } else if self.hover == Hit::Group(vi) {
                 self.g.round(r, 7.0, t.panel);
             }
-            self.g.text(&name, Rect::new(x, r.t, r.r - 240.0, r.b), 13.5, if top { SEMIBOLD } else { NORMAL }, Align::Left, t.text);
-            self.g.text(&meta, Rect::new(r.r - 240.0, r.t, r.r - 12.0, r.b), 12.0, NORMAL, Align::Right, t.faint);
+            if let Some(open) = tree.then(|| self.tree_state(gi)).flatten() {
+                // ▾ open, ▸ closed
+                let (cx, cy) = (x - 13.0, r.cy());
+                let p = if open { [(-4.0, -2.0), (0.0, 2.0), (4.0, -2.0)] } else { [(-2.0, -4.0), (2.0, 0.0), (-2.0, 4.0)] };
+                self.g.polyline(&p.map(|(dx, dy)| (cx + dx, cy + dy)), t.dim, 1.6);
+            }
+            self.g.text(&name, Rect::new(x, r.t, r.r - mw, r.b), 13.5, if top { SEMIBOLD } else { NORMAL }, Align::Left, t.text);
+            self.g.text(&meta, Rect::new(r.r - mw, r.t, r.r - 12.0, r.b), 12.0, NORMAL, Align::Right, t.faint);
         }
         self.g.unclip();
     }
@@ -632,14 +624,18 @@ impl App {
 /// The Library right-click menu: Play, Open, Play next, Add to playlist, then foobar2000's own track menu.
 /// Menus run their own message loop: call with the app NOT borrowed.
 pub unsafe fn menu(h: HWND, x: i32, y: i32, target: LibTarget) {
-    let Some((handles, lists, find)) = crate::ui::with_app(|a| {
+    let Some((handles, lists, find, folder)) = crate::ui::with_app(|a| {
         let lists: Vec<(String, bool)> = a.pls.as_ref().map_or(Vec::new(), |p| (0..p.count().min(800)).map(|i| p.name(i)).zip(fb::autoplaylists(p.count())).collect());
         // "Find cover online" for an album whose tile shows no cover (artist, album, a track path)
         let find = match target {
             LibTarget::Album(ai) => a.lib.albums.get(ai).filter(|al| a.cover_findable(&std::path::Path::new(&al.path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())).map(|al| (al.artist.clone(), al.title.clone(), al.path.clone())),
             _ => None,
         };
-        (a.lib_handles(target), lists, find)
+        let folder = match target {
+            LibTarget::Group(g) if a.lib.tab == LibTab::Folders => a.lib.tree.explorer_path(g),
+            _ => None,
+        };
+        (a.lib_handles(target), lists, find, folder)
     }) else { return };
     if handles.is_empty() {
         return;
@@ -665,6 +661,9 @@ pub unsafe fn menu(h: HWND, x: i32, y: i32, target: LibTarget) {
         add(sub, if *auto { MF_GRAYED } else { MF_STRING }, 100 + i, &name.replace('&', "&&"));
     }
     add(m, MF_POPUP, sub as usize, tr("Add to playlist"));
+    if folder.is_some() {
+        add(m, MF_STRING, 6, tr("Show in Explorer"));
+    }
     if find.is_some() {
         add(m, MF_STRING, 5, tr("Find cover online"));
     }
@@ -686,6 +685,11 @@ pub unsafe fn menu(h: HWND, x: i32, y: i32, target: LibTarget) {
         5 => {
             if let Some((artist, album, path)) = &find {
                 crate::ui::with_app(|a| a.cover_find(artist, album, path));
+            }
+        }
+        6 => {
+            if let Some(p) = &folder {
+                crate::ui::open(h, p);
             }
         }
         99.. => {
@@ -733,20 +737,6 @@ mod tests {
         assert_eq!(names(&groups(LibTab::Years, &a)), [("2004", 1, 10), ("2001", 1, 12), ("1998", 1, 10), ("", 1, 1)]);
         assert_eq!(groups(LibTab::Genres, &a)[0].albums, [0, 2]);
         assert!(groups(LibTab::Artists, &[]).is_empty());
-    }
-
-    #[test]
-    fn folder_tree() {
-        let a = lib();
-        let f = folders(&a);
-        // "D:" is shared by everything and left out; "Music" stays because one album sits right in it
-        let rows: Vec<(&str, u8, usize)> = f.iter().map(|g| (g.name.as_str(), g.depth, g.albums.len())).collect();
-        assert_eq!(rows, [("Music", 0, 4), ("Air", 1, 2), ("Moon Safari", 2, 1), ("Talkie Walkie", 2, 1), ("zero 7", 1, 1), ("Simple Things", 2, 1), ("CD1", 3, 1)]);
-        assert_eq!(f[1].key, "d:\\music\\air");
-        assert_eq!(f[0].tracks, 33);
-        // one folder only: it is the single row
-        assert_eq!(names(&folders(&a[..1])), [("Moon Safari", 1, 10)]);
-        assert!(folders(&[album("", "x", "", "no-folder.mp3", &[], 1)]).is_empty());
     }
 
     #[test]

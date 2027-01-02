@@ -590,4 +590,5 @@ pub static T: &[(&str, &str)] = &[
     ("Rename folder", "重命名文件夹"),
     ("Remove folder (its playlists stay)", "移除文件夹（保留其中的播放列表）"),
     ("Disc {n}", "碟 {n}"),
+    ("Show in Explorer", "在资源管理器中显示"),
 ];

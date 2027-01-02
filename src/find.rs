@@ -15,6 +15,10 @@ impl Words {
     pub fn hit(&self, hay: &str) -> bool {
         self.0.iter().all(|w| hay.contains(w.as_str()))
     }
+    /// One of the words occurs in `hay` (folded).
+    pub fn any(&self, hay: &str) -> bool {
+        self.0.iter().any(|w| hay.contains(w.as_str()))
+    }
     /// Every word occurs, give or take a typo. For when nothing is a `hit`.
     pub fn near(&self, hay: &str) -> bool {
         self.0.iter().all(|w| hay.contains(w.as_str()) || hay.split(|c: char| !c.is_alphanumeric()).any(|t| close(w, t)))

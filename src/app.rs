@@ -393,6 +393,7 @@ pub struct LibView {
     pub groups: Vec<crate::library::GroupRow>,
     pub groups_of: Option<crate::library::LibTab>,
     pub gvisible: Vec<usize>,
+    pub tree: crate::ftree::Tree,
     pub group: Option<usize>,
     pub group_scroll: f32,
     /// Selected item of what is on screen: album tile, group row or album page track.
@@ -2629,6 +2630,7 @@ impl App {
                     _ => self.click_line(i, ctrl, shift, dbl),
                 }
             }
+            Hit::Group(i) if self.tree_click(i, x) => {}
             // one click selects, the second opens / drills in / plays
             Hit::Album(i) | Hit::Group(i) | Hit::AlbumTrack(i) => {
                 if dbl {
@@ -3221,6 +3223,9 @@ impl App {
     pub fn play_first_match(&mut self) {
         if self.view == View::Radio {
             return self.radio_play(0);
+        }
+        if self.view == View::Library && self.lib_tree() {
+            return self.tree_play_found();
         }
         if self.view == View::Library {
             if let Some(&ai) = self.lib.visible.first() {

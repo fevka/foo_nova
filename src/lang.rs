@@ -748,6 +748,7 @@ pub static TR: &[(&str, &str)] = &[
     ("Rename folder", "Klasörü yeniden adlandır"),
     ("Remove folder (its playlists stay)", "Klasörü kaldır (listeleri kalır)"),
     ("Disc {n}", "Disk {n}"),
+    ("Show in Explorer", "Gezgin'de göster"),
 ];
 
 #[cfg(test)]

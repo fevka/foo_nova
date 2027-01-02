@@ -590,4 +590,5 @@ pub static T: &[(&str, &str)] = &[
     ("Rename folder", "Rinomina cartella"),
     ("Remove folder (its playlists stay)", "Rimuovi cartella (le playlist restano)"),
     ("Disc {n}", "Disco {n}"),
+    ("Show in Explorer", "Mostra in Esplora file"),
 ];
