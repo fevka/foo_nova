@@ -23,7 +23,7 @@ pub struct Tv {
     last: Option<std::time::Instant>,
     /// Clock of the last full repaint for the moving colours.
     painted: f32,
-    bmp: Option<(u32, Com)>,
+    pub bmp: Option<(u32, Com)>,
 }
 impl Default for Tv {
     fn default() -> Tv {
@@ -63,12 +63,13 @@ pub fn lights(clock: f32, bg: Color, pal: &[Color; 3]) -> Vec<u8> {
     px
 }
 
+/// Where the cover or record is in a view of w x h.
+pub fn disc(w: f32, h: f32) -> Rect {
+    let size = (h * 0.56).min(w * 0.38);
+    Rect::xywh(w * 0.08, (h * 0.86 - size) / 2.0, size, size)
+}
+
 impl App {
-    fn tv_disc(&self) -> Rect {
-        let (w, h) = (self.w, self.h);
-        let size = (h * 0.56).min(w * 0.38);
-        Rect::xywh(w * 0.08, (h * 0.86 - size) / 2.0, size, size)
-    }
     /// One timer tick of a playing track.
     pub fn tv_tick(&mut self) {
         let now = std::time::Instant::now();
@@ -76,9 +77,18 @@ impl App {
         self.tv.clock += dt;
         if self.tv.colors && self.tv.clock - self.tv.painted >= 0.095 {
             self.tv.painted = self.tv.clock;
-            self.invalidate_all();
+            self.tv_dirty();
+        } else if self.tv.vinyl && !self.tv.colors && self.tvwin.is_some() {
+            self.tvwin_dirty_disc();
         } else if self.tv.vinyl {
-            self.invalidate(self.tv_disc().inset(-4.0, -4.0));
+            self.tv_dirty();
+        }
+    }
+    fn tv_dirty(&self) {
+        if self.mode == crate::app::Mode::Tv {
+            self.invalidate_all();
+        } else {
+            self.tvwin_dirty();
         }
     }
 
@@ -135,7 +145,7 @@ impl App {
         let full = Rect::new(0.0, 0.0, w, h);
         self.g.clear(t.bg);
         self.tv_background(t, full);
-        let c = self.tv_disc();
+        let c = disc(w, h);
         let path = self.np.path.clone();
         if self.tv.vinyl && self.np.valid {
             self.tv_record(c, t);

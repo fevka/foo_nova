@@ -544,4 +544,7 @@ pub static T: &[(&str, &str)] = &[
     ("Equalizer preset (*.feq)", "이퀄라이저 프리셋 (*.feq)"),
     ("This file is not an equalizer preset.", "이 파일은 이퀄라이저 프리셋이 아닙니다."),
     ("Could not write the file.", "파일을 쓸 수 없습니다."),
+    ("TV mode screen", "TV 모드 화면"),
+    ("Another screen: a window of its own.", "다른 화면: 별도 창."),
+    ("This screen", "이 화면"),
 ];

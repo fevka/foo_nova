@@ -544,4 +544,7 @@ pub static T: &[(&str, &str)] = &[
     ("Equalizer preset (*.feq)", "Préréglage d'égaliseur (*.feq)"),
     ("This file is not an equalizer preset.", "Ce fichier n'est pas un préréglage d'égaliseur."),
     ("Could not write the file.", "Impossible d'écrire le fichier."),
+    ("TV mode screen", "Écran du mode TV"),
+    ("Another screen: a window of its own.", "Autre écran : fenêtre à part."),
+    ("This screen", "Cet écran"),
 ];

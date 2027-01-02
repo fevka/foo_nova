@@ -77,6 +77,13 @@ pub struct Taskbar {
     sent: (u32, u64),
 }
 
+impl Taskbar {
+    /// ITaskbarList2::MarkFullscreenWindow: the taskbar of that screen stays below `h`.
+    pub fn full_screen(&self, h: HWND) {
+        unsafe { vcall!(self.list, 8, (HWND, i32) -> i32, h, 1) };
+    }
+}
+
 impl Drop for Taskbar {
     fn drop(&mut self) {
         for i in self.icons {

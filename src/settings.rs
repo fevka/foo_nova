@@ -96,6 +96,7 @@ pub enum Pick {
     OvHide,
     OvScale,
     LibMode,
+    TvScreen,
     DStyle,
     DGlow,
     DCorners,
@@ -323,6 +324,7 @@ impl App {
             Pick::OvHide => self.ov.hide,
             Pick::OvScale => self.ov.scale,
             Pick::LibMode => self.lib_mode,
+            Pick::TvScreen => 0, // drawn from the list of connected screens
             Pick::DStyle => th.style as u32,
             Pick::DGlow => nearest(th.glow, &[0, 30, 60, 100]),
             Pick::DCorners => nearest(th.corners, &[0, 35, 100]),
@@ -344,7 +346,10 @@ impl App {
         let t = self.theme();
         let a = self.accent;
         let cur_theme = self.theme_name.clone();
-        let mode = self.mode;
+        let mode = if self.tvwin.is_some() { Mode::Tv } else { self.mode };
+        // only the Appearance page shows them
+        let screens = if self.settings.as_ref().is_some_and(|st| st.section == 0) { crate::tvwin::screens() } else { Vec::new() };
+        let tv_screen = screens.iter().position(|s| s.name == self.tv_screen).map_or(0, |i| i as u32 + 1);
         let toggles: Vec<(Key, bool)> = ALL_KEYS.into_iter().map(|k| (k, self.toggle_value(k))).collect();
         let on = |k: Key| toggles.iter().find(|(kk, _)| *kk == k).is_some_and(|(_, v)| *v);
         let picks: Vec<(Pick, u32)> = ALL_PICKS.into_iter().map(|p| (p, self.pick_value(p))).collect();
@@ -595,9 +600,19 @@ impl App {
                 pics!(x0, "WINDOW", Mini::Window, 84.0, modes);
                 pics!(col2, "LIBRARY LAYOUT", Mini::Lib, 84.0, pk(Pick::LibMode, &[(0, "Large grid"), (1, "Small grid"), (2, "List")]));
                 y += 106.0;
+                if screens.len() > 1 {
+                    label!("TV mode screen", tr("Another screen: a window of its own."));
+                    let mut opts = vec![(Act::Pick(Pick::TvScreen, 0), tr("This screen").to_string(), tv_screen == 0)];
+                    opts.extend(screens.iter().enumerate().map(|(i, s)| (Act::Pick(Pick::TvScreen, i as u32 + 1), s.label(), tv_screen == i as u32 + 1)));
+                    seg_acts!(opts);
+                    next!();
+                }
                 switch!(Key::TvColors, "Moving colours in TV mode", tr("The cover's colours drift slowly over the background while music plays."));
                 switch!(Key::TvVinyl, "Record in TV mode", tr("The cover turns as a record while music plays."));
-                g.para(tr("Other languages: copy profile\\nova\\lang\\_template.lang to <code>.lang and fill it in; it shows up here."), Rect::new(x0, ph - 40.0, x1, ph - 6.0), 11.5, 400, Align::Left, t.faint);
+                // a tip: in languages with longer texts the rows need the room
+                if y < ph - 46.0 {
+                    g.para(tr("Other languages: copy profile\\nova\\lang\\_template.lang to <code>.lang and fill it in; it shows up here."), Rect::new(x0, ph - 40.0, x1, ph - 6.0), 11.5, 400, Align::Left, t.faint);
+                }
             }
             1 => {
                 let (cw, ch, gap) = (112.0, 72.0, 14.0);
@@ -1222,6 +1237,16 @@ impl App {
                 Pick::OvPos => self.ov.pos = v,
                 Pick::OvHide => self.ov.hide = v,
                 Pick::OvScale => self.ov.scale = v,
+                Pick::TvScreen => {
+                    self.tv_screen = (v as usize).checked_sub(1).and_then(|i| crate::tvwin::screens().into_iter().nth(i)).map_or(String::new(), |s| s.name);
+                    if self.tvwin.is_some() {
+                        // move an open one; back to "this screen" closes it
+                        self.tvwin_close();
+                        if let Some(s) = self.tv_target() {
+                            self.tvwin_open(&s);
+                        }
+                    }
+                }
                 Pick::LibMode => {
                     self.lib_mode = v;
                     self.lib.scroll = 0.0;

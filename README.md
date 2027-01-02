@@ -89,7 +89,8 @@ repaints only what changed.
 - **Window modes:** full window, always-on-top mini player, TV mode (F11).
 - **TV mode:** full screen for a second monitor or a television: big cover or a turning record, as many lyric
   lines as fit, and slowly moving colours from the cover. Both effects have a switch in Settings > Appearance
-  and are drawn only while music plays.
+  and are drawn only while music plays. With two or more monitors, *TV mode screen* in Settings > Appearance
+  opens it in a window of its own on the chosen one, and the main window stays usable.
 - **Taskbar:** previous / play-pause / next buttons under the taskbar preview, and the track's progress on the
   taskbar button (yellow while paused).
 - **Hub:** a small floating strip at the screen edge (Island / Compact / Control modes) that opens into a

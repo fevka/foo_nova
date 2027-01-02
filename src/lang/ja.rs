@@ -544,4 +544,7 @@ pub static T: &[(&str, &str)] = &[
     ("Equalizer preset (*.feq)", "イコライザープリセット (*.feq)"),
     ("This file is not an equalizer preset.", "このファイルはイコライザープリセットではありません。"),
     ("Could not write the file.", "ファイルを書き込めませんでした。"),
+    ("TV mode screen", "TVモードの画面"),
+    ("Another screen: a window of its own.", "別の画面では独立したウィンドウ。"),
+    ("This screen", "この画面"),
 ];

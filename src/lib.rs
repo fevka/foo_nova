@@ -58,6 +58,7 @@ mod cue;
 mod health;
 mod palette;
 mod tv;
+mod tvwin;
 mod plays;
 mod profile;
 mod plman;

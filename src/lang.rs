@@ -694,6 +694,9 @@ pub static TR: &[(&str, &str)] = &[
     ("Equalizer preset (*.feq)", "Ekolayzer ayarı (*.feq)"),
     ("This file is not an equalizer preset.", "Bu dosya bir ekolayzer ayarı değil."),
     ("Could not write the file.", "Dosya yazılamadı."),
+    ("TV mode screen", "TV modu ekranı"),
+    ("Another screen: a window of its own.", "Diğer ekranda ayrı pencere olur."),
+    ("This screen", "Bu ekran"),
 ];
 
 #[cfg(test)]

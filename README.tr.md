@@ -92,6 +92,7 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
 - **Pencere modları:** tam pencere, her zaman üstte mini oynatıcı, TV modu (F11).
 - **TV modu:** ikinci ekran ya da televizyon için tam ekran: büyük kapak ya da dönen plak, sığdığı kadar söz satırı ve
   kapaktan gelen, yavaşça gezinen renkler. İki efektin de anahtarı Ayarlar > Görünüm'de; yalnızca müzik çalarken çizilirler.
+  İki ya da daha çok monitörde Ayarlar > Görünüm > *TV modu ekranı* onu seçilen monitörde ayrı bir pencere olarak açar; ana pencere kullanılmaya devam eder.
 - **Hub:** ekran kenarında küçük yüzen bir şerit (Ada / Kompakt / Kontrol modları); üstüne gelince oynatıcı
   kartına dönüşür, istenirse diğer pencerelerin altında kalır.
 - **Görev çubuğu:** önizlemenin altında önceki / oynat-duraklat / sonraki düğmeleri, görev çubuğu simgesinde parçanın

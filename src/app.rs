@@ -374,9 +374,9 @@ pub struct Lyrics {
     pub manual: Option<f32>,
 }
 
-struct CoverSlot {
+pub struct CoverSlot {
     bmp: Option<Com>,
-    pending: bool,
+    pub pending: bool,
     used: u64,
     bytes: usize,
     accent: Option<img::Pal>,
@@ -403,7 +403,7 @@ pub struct App {
     pub paused: bool,
     pub pos: f64,
     pub vol_db: f32,
-    covers: HashMap<(String, u32), CoverSlot>,
+    pub covers: HashMap<(String, u32), CoverSlot>,
     tick: u64,
     jobs: Sender<img::Job>,
     done: Receiver<img::Done>,
@@ -489,6 +489,9 @@ pub struct App {
     pub req_cooldown_s: u64,
     pub settings: Option<Box<crate::settings::Settings>>,
     pub eq: Option<Box<crate::eq::Eq>>,
+    /// TV mode in its own window, and the screen it goes to (device name; empty: the main window's screen).
+    pub tvwin: Option<Box<crate::tvwin::TvWin>>,
+    pub tv_screen: String,
     /// Equalizer values, kept here while it is switched off.
     pub eq_values: crate::eq::Values,
     pub theme_image: Option<String>, // "file:<path>" of the theme's background picture
@@ -619,6 +622,8 @@ impl App {
             req_cooldown_s: 120,
             settings: None,
             eq: None,
+            tvwin: None,
+            tv_screen: String::new(),
             eq_values: [0; crate::eq::BANDS],
             theme_image: None,
             rename: None,
@@ -796,11 +801,15 @@ impl App {
     }
     pub fn invalidate_all(&self) {
         unsafe { InvalidateRect(self.hwnd, std::ptr::null(), 0) };
+        self.tvwin_dirty();
     }
 
     // ---------- foobar events ----------
     pub fn on_events(&mut self, flags: u32) {
         use crate::ui::ev::*;
+        if flags & (NEW_TRACK | EDITED | DYN | STOP | PAUSE | SEEK) != 0 {
+            self.tvwin_dirty();
+        }
         if flags & PLAYLIST != 0 {
             self.pl.dirty = true; // first: the handlers below then work on fresh rows
             self.invalidate(self.main());
@@ -1012,23 +1021,25 @@ impl App {
     }
 
     pub fn update_timer(&mut self) {
-        let iconic = unsafe { IsIconic(self.hwnd) != 0 };
+        let tv = self.tvwin.is_some();
+        let small = unsafe { IsIconic(self.hwnd) != 0 };
+        let iconic = small && !tv; // the TV window goes on while the main one is minimized
         let run = self.playing && !self.paused;
         // 30 fps only while bars are on screen; position, seekbar and lyrics are fine at 4 per second;
         // minimized, only the taskbar progress moves, once a second
-        let fast = self.fade.is_some() || (self.mode == Mode::Full && (self.show_spectrum || self.view == View::Visual));
+        let fast = self.fade.is_some() || (!small && self.mode == Mode::Full && (self.show_spectrum || self.view == View::Visual));
         let want = if !run || (iconic && self.taskbar.is_none() && self.ab.b.is_none()) {
             0
         } else if iconic {
             if self.ab.b.is_some() { 250 } else { 1000 }
         } else if fast {
             33
-        } else if self.mode == Mode::Tv {
+        } else if self.mode == Mode::Tv || tv {
             self.tv.interval()
         } else {
             250
         };
-        if !run || self.mode != Mode::Tv {
+        if !run || (self.mode != Mode::Tv && !tv) {
             self.tv.pause();
         }
         if want != self.timer {
@@ -1257,17 +1268,25 @@ impl App {
                 continue;
             }
             any = true;
-            let bmp = d.img.as_ref().and_then(|i| self.g.bitmap(i.w, i.h, &i.px));
+            let id = (d.key, d.size);
+            // the TV window waits for the same picture on its own render target
+            if let Some(w) = self.tvwin.as_mut().filter(|w| w.covers.get(&id).is_some_and(|s| s.pending)) {
+                let bmp = d.img.as_ref().and_then(|i| w.gfx().bitmap(i.w, i.h, &i.px));
+                let s = w.covers.get_mut(&id).unwrap();
+                s.retry = if d.img.is_some() && bmp.is_none() { s.retry + 1 } else { 0 };
+                (s.bmp, s.pending) = (bmp, false);
+            }
+            let bmp = d.img.as_ref().filter(|_| self.covers.contains_key(&id)).and_then(|i| self.g.bitmap(i.w, i.h, &i.px));
             let accent = d.img.as_ref().and_then(|i| i.accent);
             if let Some(a) = accent {
-                if d.key == self.np.path {
+                if id.0 == self.np.path {
                     self.set_cover_accent(a);
                     self.publish_web(); // overlays follow the cover colour
                 }
             }
             let lost = d.img.is_some() && bmp.is_none();
             let bytes = d.img.as_ref().filter(|_| !lost).map_or(0, |i| i.px.len());
-            if let Some(s) = self.covers.get_mut(&(d.key, d.size)) {
+            if let Some(s) = self.covers.get_mut(&id) {
                 s.bmp = bmp;
                 s.bytes = bytes;
                 s.pending = false;
@@ -1287,6 +1306,9 @@ impl App {
     /// Forgets the covers of a folder and its tracks, so the next paint reads them again.
     pub fn reload_covers(&mut self, dir: &str) {
         self.covers.retain(|(k, _), _| !k.starts_with(dir));
+        if let Some(w) = self.tvwin.as_mut() {
+            w.covers.retain(|(k, _), _| !k.starts_with(dir));
+        }
         self.invalidate_all();
     }
     fn evict_covers(&mut self) {
@@ -1768,6 +1790,7 @@ impl App {
             let moved = cur != self.lyrics.current;
             self.lyrics.current = cur;
             self.invalidate(self.lyrics_rect());
+            self.tvwin_dirty();
             if moved && self.web_on && self.ov.lyric {
                 self.publish_web(); // the overlay shows the line
             }
@@ -1792,11 +1815,13 @@ impl App {
         let old = self.pos;
         self.pos = pb.position();
         self.ab_tick();
-        if unsafe { IsIconic(self.hwnd) != 0 } {
+        let small = unsafe { IsIconic(self.hwnd) != 0 };
+        if small && self.tvwin.is_none() {
             self.taskbar_sync(); // nothing else is on screen
             return;
         }
         if old.floor() != self.pos.floor() {
+            self.tvwin_dirty();
             self.taskbar_sync();
         }
         if old.floor() != self.pos.floor() || self.seek_moved(old) {
@@ -1806,13 +1831,13 @@ impl App {
             self.np_file_update();
         }
         self.fade_tick();
-        if self.mode == Mode::Tv {
+        if self.mode == Mode::Tv || self.tvwin.is_some() {
             self.tv_tick();
         }
         self.update_lyric_line(false);
         self.wave_sample();
-        let bars = self.show_spectrum && self.mode == Mode::Full;
-        let vis = self.view == View::Visual && self.mode == Mode::Full;
+        let bars = !small && self.show_spectrum && self.mode == Mode::Full;
+        let vis = !small && self.view == View::Visual && self.mode == Mode::Full;
         // the filter bank runs only while something shows its bands
         let fed = (bars || (vis && self.vis.uses_bands())) && self.feed_bank();
         if bars && fed {
@@ -2483,7 +2508,18 @@ impl App {
     }
 
     pub fn set_mode(&mut self, m: Mode) {
+        if m == Mode::Tv && self.mode != Mode::Tv {
+            if self.tvwin.is_some() {
+                return self.tvwin_close(); // F11 again
+            }
+            if let Some(s) = self.tv_target() {
+                return self.tvwin_open(&s);
+            }
+        }
         if m == self.mode {
+            if m == Mode::Full {
+                self.tvwin_close();
+            }
             return;
         }
         let h = self.hwnd;
@@ -3171,6 +3207,7 @@ impl App {
                 Some(("waveform", v)) => self.wave.on = v == "1",
                 Some(("sleep_fade", v)) => self.sleep.fade = v == "1",
                 Some(("eq", v)) => self.eq_values = crate::eq::from_cfg(v),
+                Some(("tv_screen", v)) => self.tv_screen = v.to_string(),
                 Some(("tv_vinyl", v)) => self.tv.vinyl = v == "1",
                 Some(("tv_colors", v)) => self.tv.colors = v == "1",
                 Some(("profiles", v)) => self.profiles = crate::profile::from_cfg(v),
@@ -3239,6 +3276,7 @@ impl App {
                 self.window_cfg()
             ) + &self.stream.cfg()
                 + &format!("columns={}\n", crate::cols::save(&self.cols))
+                + &format!("tv_screen={}\n", self.tv_screen)
                 + &format!("tv_vinyl={}\ntv_colors={}\neq={}\n", self.tv.vinyl as u8, self.tv.colors as u8, crate::eq::to_cfg(&self.eq_values))
                 + &format!("profiles={}\n", crate::profile::to_cfg(&self.profiles))
                 + &format!("artist_bio={}\n", self.bio_on as u8)
