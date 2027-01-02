@@ -1079,12 +1079,12 @@ unsafe extern "system" fn ui_init(_: *mut Service, hook: usize) -> HWND {
         cbClsExtra: 0,
         cbWndExtra: 0,
         hInstance: inst,
-        hIcon: crate::win::LoadIconW(inst, 1 as *const u16), // foobar2000.exe's own icon
+        hIcon: crate::taskbar::logo_icons().0,
         hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW as *const u16),
         hbrBackground: std::ptr::null_mut(),
         lpszMenuName: std::ptr::null(),
         lpszClassName: CLASS.as_ptr(),
-        hIconSm: std::ptr::null_mut(),
+        hIconSm: crate::taskbar::logo_icons().1,
     };
     RegisterClassExW(&wc);
     let saved = App::saved_window();

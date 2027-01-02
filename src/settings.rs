@@ -192,12 +192,12 @@ impl Settings {
                 cbClsExtra: 0,
                 cbWndExtra: 0,
                 hInstance: inst,
-                hIcon: LoadIconW(inst, 1 as *const u16),
+                hIcon: crate::taskbar::logo_icons().0,
                 hCursor: LoadCursorW(null_mut(), IDC_ARROW as *const u16),
                 hbrBackground: null_mut(),
                 lpszMenuName: std::ptr::null(),
                 lpszClassName: CLASS.as_ptr(),
-                hIconSm: null_mut(),
+                hIconSm: crate::taskbar::logo_icons().1,
             };
             RegisterClassExW(&wc);
         }

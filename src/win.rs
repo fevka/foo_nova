@@ -124,7 +124,6 @@ extern "system" {
     pub fn PostMessageW(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> BOOL;
     pub fn ScreenToClient(h: HWND, p: *mut POINT) -> BOOL;
     pub fn ClientToScreen(h: HWND, p: *mut POINT) -> BOOL;
-    pub fn LoadIconW(inst: *mut c_void, name: *const u16) -> *mut c_void;
     pub fn GetForegroundWindow() -> HWND;
     pub fn GetClassNameW(h: HWND, s: *mut u16, n: i32) -> i32;
     pub fn SetWinEventHook(min: u32, max: u32, m: *mut c_void, f: WinEventProc, pid: u32, tid: u32, flags: u32) -> *mut c_void;

@@ -154,9 +154,37 @@ impl Taskbar {
 
 /// Glyph in the grey `ink` on transparent, 4×4 supersampled.
 fn make_icon(s: Shape, n: usize, ink: u8) -> *mut c_void {
-    let bgra = icon_pixels(s, n, ink);
+    icon(n, &icon_pixels(s, n, ink))
+}
+/// An icon of n x n BGRA pixels (alpha not multiplied in).
+fn icon(n: usize, bgra: &[u8]) -> *mut c_void {
     let and = vec![0u8; n.div_ceil(16) * 2 * n]; // 1 bpp, WORD-aligned rows; all 0: the alpha channel decides
     unsafe { CreateIcon(std::ptr::null_mut(), n as i32, n as i32, 1, 32, and.as_ptr(), bgra.as_ptr()) }
+}
+
+/// Nova's logo as n x n icon pixels, without the empty border the picture has.
+fn logo_pixels(n: usize) -> Option<Vec<u8>> {
+    let img = crate::img::load_now("nova:logo", (n * 4).div_ceil(3) as u32)?;
+    let (w, skip) = (img.w as usize, (img.w as usize).checked_sub(n)? / 2);
+    let mut out = Vec::with_capacity(n * n * 4);
+    for y in skip..skip + n {
+        for p in img.px[(y * w + skip) * 4..][..n * 4].chunks_exact(4) {
+            let a = p[3] as u32;
+            out.extend(p[..3].iter().map(|&c| (c as u32 * 255).checked_div(a).unwrap_or(0).min(255) as u8));
+            out.push(p[3]);
+        }
+    }
+    Some(out)
+}
+/// The logo as (large, small) icon for Nova's windows and the notification area; made once, kept for good.
+pub fn logo_icons() -> (*mut c_void, *mut c_void) {
+    static ICONS: std::sync::OnceLock<(usize, usize)> = std::sync::OnceLock::new();
+    let make = |metric: i32| {
+        let n = unsafe { GetSystemMetrics(metric) }.clamp(16, 96) as usize;
+        logo_pixels(n).map_or(0, |p| icon(n, &p) as usize)
+    };
+    let (big, small) = *ICONS.get_or_init(|| (make(11), make(49))); // SM_CXICON, SM_CXSMICON
+    (big as _, small as _)
 }
 
 /// BGRA pixels, top row first.
@@ -197,6 +225,15 @@ fn icon_pixels(s: Shape, n: usize, ink: u8) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn logo_icon() {
+        for n in [16usize, 28, 96] {
+            let p = super::logo_pixels(n).unwrap();
+            assert_eq!(p.len(), n * n * 4);
+            assert!(p[3] == 0 && p.chunks_exact(4).any(|q| q[3] > 200)); // an empty corner, a solid middle
+            assert!(!super::icon(n, &p).is_null());
+        }
+    }
     #[test]
     fn thumb_button_layout() {
         // THUMBBUTTON on x64: hIcon at 16, szTip at 24, dwFlags at 544, size 552

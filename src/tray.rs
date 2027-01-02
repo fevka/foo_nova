@@ -47,9 +47,6 @@ extern "system" {
 #[link(name = "user32")]
 extern "system" {
     fn RegisterWindowMessageW(s: *const u16) -> u32;
-    fn LoadImageW(inst: *mut c_void, name: *const u16, kind: u32, w: i32, h: i32, flags: u32) -> *mut c_void;
-    fn DestroyIcon(i: *mut c_void) -> BOOL;
-    fn GetSystemMetrics(i: i32) -> i32;
 }
 
 /// The tip of the icon; None while the switch is off.
@@ -84,15 +81,10 @@ fn notify(h: HWND, msg: u32, tip: &str) -> bool {
             }
         }
         if msg == NIM_ADD {
-            let px = GetSystemMetrics(49); // SM_CXSMICON
-            d.icon = LoadImageW(GetModuleHandleW(std::ptr::null()), 1 as *const u16, 1, px, px, 0); // foobar2000.exe's own icon
+            d.icon = crate::taskbar::logo_icons().1;
             d.flags |= 2;
         }
-        let ok = Shell_NotifyIconW(msg, &d) != 0;
-        if !d.icon.is_null() {
-            DestroyIcon(d.icon); // the shell keeps a copy
-        }
-        ok
+        Shell_NotifyIconW(msg, &d) != 0
     }
 }
 fn add(h: HWND, tip: &str) {
