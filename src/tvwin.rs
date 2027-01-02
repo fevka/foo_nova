@@ -322,6 +322,11 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 _ => {}
             }
         }
+        WM_RBUTTONUP => {
+            let mut p = POINT::default();
+            GetCursorPos(&mut p);
+            crate::quick::menu(h, p.x, p.y, crate::quick::What::Tv);
+        }
         // two quick clicks on a line are not meant to close the window
         WM_LBUTTONDBLCLK if !matches!(hover(), Hit::Lyric(_)) => {
             PostMessageW(h, WM_CLOSE, 0, 0);

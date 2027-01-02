@@ -38,6 +38,8 @@ static REGISTERED: AtomicBool = AtomicBool::new(false);
 static CLASS: [u16; 13] = wide("NovaSettings");
 
 pub const SECTIONS: [&str; 11] = ["Appearance", "Themes", "Designer", "Hub", "Streamer kit", "Overlay", "Stream Deck", "Requests & Discord", "Services", "Columns", "About"];
+pub const SEC_APPEARANCE: usize = 0;
+pub const SEC_DESIGNER: usize = 2;
 const SEC_REQUESTS: usize = 7;
 const SEC_SERVICES: usize = 8;
 const SEC_COLUMNS: usize = 9;
@@ -288,7 +290,7 @@ impl App {
         }
     }
 
-    fn toggle_value(&self, k: Key) -> bool {
+    pub fn toggle_value(&self, k: Key) -> bool {
         match k {
             Key::Spectrum => self.show_spectrum,
             Key::Waveform => self.wave.on,
@@ -326,7 +328,7 @@ impl App {
         }
     }
 
-    fn pick_value(&self, p: Pick) -> u32 {
+    pub fn pick_value(&self, p: Pick) -> u32 {
         let th = &self.theme;
         match p {
             Pick::HubStyle => self.hub_style,
@@ -1153,6 +1155,10 @@ impl App {
         if let Some(st) = self.settings.as_mut() {
             st.press = Some(act.clone());
         }
+        self.settings_act(act)
+    }
+    /// Does what a click on `act` does (also from the right-click menus). Returns a menu command to run unborrowed.
+    pub fn settings_act(&mut self, act: Act) -> Option<u32> {
         let mut designed = false;
         match act {
             Act::Req(id, approve) => {

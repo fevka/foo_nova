@@ -192,8 +192,8 @@ pub enum Popup {
     LibMenu(i32, i32, crate::library::LibTarget),
     /// Right-click on a station of the Radio tab.
     RadioMenu(i32, i32, crate::radio::Station),
-    /// Right-click on the now-playing cover while it shows none: "Find cover online".
-    CoverMenu(i32, i32),
+    /// Right-click shortcuts to settings.
+    Quick(i32, i32, crate::quick::What),
     LyricsMenu(i32, i32),
 }
 
@@ -2600,12 +2600,7 @@ impl App {
                 self.save_config();
                 self.invalidate(self.main());
             }
-            Hit::VisMode(i) => {
-                self.vis.clear();
-                self.vis.mode = i;
-                self.save_config();
-                self.invalidate(self.main());
-            }
+            Hit::VisMode(i) => self.vis_set(i),
             Hit::PlTab(i) if dbl && !self.queue.open => self.pl_start_rename(i),
             Hit::PlTab(_) => {
                 self.sel.find.clear();
@@ -2908,6 +2903,12 @@ impl App {
         pls.set_selection(self.pl.playlist, &Bits::new(BitsKind::All(true)), &Bits::new(BitsKind::Set(sel)));
     }
 
+    pub fn vis_set(&mut self, i: u32) {
+        self.vis.clear();
+        self.vis.mode = i;
+        self.save_config();
+        self.invalidate(self.main());
+    }
     pub fn on_right_up(&mut self, x: f32, y: f32) -> Option<Popup> {
         self.sync_playlist();
         self.hide_tip();
@@ -2931,6 +2932,9 @@ impl App {
         if self.mode == Mode::Full && self.np.valid && self.bio.is_none() && !over_pop && self.lyrics_rect().contains(x, y) {
             self.close_pop();
             return Some(Popup::LyricsMenu(p.x, p.y));
+        }
+        if let Some(what) = self.quick_at(x, y) {
+            return Some(Popup::Quick(p.x, p.y, what));
         }
         match self.hit(x, y) {
             Hit::Album(vi) => {
@@ -2965,7 +2969,6 @@ impl App {
                 let r = self.seek_rect();
                 self.ab_mark(((x - r.l) / r.w()).clamp(0.0, 1.0) as f64 * self.np.length);
             }
-            Hit::Cover if self.np.valid && self.cover_findable(&self.np.path) => return Some(Popup::CoverMenu(p.x, p.y)),
             _ => {}
         }
         if let Hit::Line(i) = self.hit(x, y) {

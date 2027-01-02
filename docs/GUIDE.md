@@ -135,6 +135,9 @@
   band), **Horizon** (a sun over a moving grid) and **Loudness**; spectrum style bars / thin / LED / peaks. The bands come
   from a filter bank, one band-pass filter per band instead of an FFT, so bass notes show as they are
   played; it runs only while a spectrum is on screen.
+- **Right-click shortcuts:** the settings of what is under the mouse, without opening Settings: backgrounds, record and
+  screen in TV mode; the visual in Visuals; the style of the bars at the bottom left; cover colours on the cover and
+  the theme button; the layout on free space in the library.
 - **Window modes:** full window, always-on-top mini player, TV mode (F11).
 - **TV mode:** full screen for a second monitor or a television: big cover or a turning record, as many lyric
   lines as fit, and slowly moving colours from the cover, drawn only while music plays. With two or more monitors, *TV mode screen* in Settings > Appearance

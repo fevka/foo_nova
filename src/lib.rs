@@ -73,6 +73,7 @@ mod plman;
 mod folders;
 mod guest;
 mod queue;
+mod quick;
 mod sleep;
 mod wave;
 mod npfile;

@@ -59,6 +59,7 @@ Kaynak kodda hazır, indirilen pakette henüz yok:
 - Liste bitince benzerleriyle sürdürme, ek bileşen istemeyen yıldızlar, bildirim alanında simge
 - Masaüstünde sözler, çeviri satırları, TV modunda sözlerin arkasında görselleştirme
 - Gerçek klasör ağacı, yinelenen parçaları bulma ve telefon kumandası için misafir bağlantısı
+- Farenin altındaki şeyin ayarlarına sağ tıkla ulaşma, TV modunda da
 
 ## 0.1.11'de yeni
 

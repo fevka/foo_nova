@@ -59,6 +59,7 @@ Already in the source, not yet in the download:
 - Endless play, star ratings without another component, an icon in the notification area
 - Lyrics on the desktop, translated lines, visualisers behind the lyrics in TV mode
 - A real folder tree, duplicate finder, and a guest link for the phone remote
+- Right-click shortcuts to the settings of what is under the mouse, TV mode included
 
 ## New in 0.1.11
 

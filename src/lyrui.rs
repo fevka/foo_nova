@@ -150,6 +150,13 @@ impl App {
 
     // ---------- lines ----------
     /// Rows of the synced lines in the side panel or TV mode.
+    pub fn lyrics_trans_toggle(&mut self) {
+        self.lyrics_trans = !self.lyrics_trans;
+        self.lyric_heights();
+        self.desk_sync();
+        self.save_config();
+        self.invalidate_all();
+    }
     pub fn lyric_rows(&self) -> Option<Rows> {
         if !self.lyrics.synced {
             return None;
@@ -405,13 +412,7 @@ pub unsafe fn menu(h: HWND, x: i32, y: i32) {
                 }
             }
             6 => {
-                crate::ui::with_app(|a| {
-                    a.lyrics_trans = !a.lyrics_trans;
-                    a.lyric_heights();
-                    a.desk_sync();
-                    a.save_config();
-                    a.invalidate_all();
-                });
+                crate::ui::with_app(|a| a.lyrics_trans_toggle());
             }
             7 => {
                 crate::ui::with_app(|a| a.desk_toggle());

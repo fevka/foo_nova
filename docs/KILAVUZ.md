@@ -138,6 +138,9 @@
   banda bağlı yıldızlar), **Ufuk** (akan bir ızgara üstünde güneş) ve **Gürlük**; spektrum biçimi çubuk / ince / LED /
   tepe. Bantlar FFT yerine her bant için ayrı bir filtreyle hesaplanır, bu yüzden bas notaları çalındıkları
   anda görünür; yalnızca ekranda bir spektrum varken çalışır.
+- **Sağ tık kısayolları:** farenin altındaki şeyin ayarları, Ayarlar'ı açmadan: TV modunda arka plan, plak ve ekran;
+  Görsel'de görselleştirme; sol alttaki çubukların biçimi; kapakta ve tema düğmesinde kapak renkleri; kütüphanenin
+  boş yerinde görünüm.
 - **Pencere modları:** tam pencere, her zaman üstte mini oynatıcı, TV modu (F11).
 - **TV modu:** ikinci ekran ya da televizyon için tam ekran: büyük kapak ya da dönen plak, sığdığı kadar söz satırı ve
   kapaktan gelen, yavaşça gezinen renkler; yalnızca müzik çalarken çizilirler.

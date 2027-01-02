@@ -685,19 +685,7 @@ unsafe fn show_popup(h: HWND, p: Popup, scale: f32) {
         Popup::LibMenu(x, y, target) => crate::library::menu(h, x, y, target),
         Popup::LyricsMenu(x, y) => crate::lyrui::menu(h, x, y),
         Popup::RadioMenu(x, y, s) => crate::radio::menu(h, x, y, &s),
-        Popup::CoverMenu(x, y) => {
-            let m = CreatePopupMenu();
-            let l = utf16(&format!("{}\0", crate::lang::tr("Find cover online")));
-            AppendMenuW(m, MF_STRING, 1, l.as_ptr());
-            let id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, 0, h, std::ptr::null());
-            DestroyMenu(m);
-            if id == 1 {
-                with_app(|a| {
-                    let (artist, album, path) = (a.np.album_artist.clone(), a.np.album.clone(), a.np.path.clone());
-                    a.cover_find(&artist, &album, &path);
-                });
-            }
-        }
+        Popup::Quick(x, y, what) => crate::quick::menu(h, x, y, what),
         Popup::RowMenu(x, y) => {
             let m = CreatePopupMenu();
             for (id, label) in [(1usize, "Play"), (4, "Add to queue\tQ"), (5, "Remove from queue"), (0, ""), (3, "Remove from playlist\tDel")] {
