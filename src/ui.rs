@@ -491,18 +491,20 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             with_app(|a| a.on_search(text));
             0
         }
-        WM_CTLCOLOREDIT => {
-            let dc = wp as HDC;
-            match with_app(|a| (a.edit_colors(), a.edit_brush)) {
-                Some(((fg, bg), brush)) => {
-                    SetTextColor(dc, fg);
-                    SetBkColor(dc, bg);
-                    brush as LRESULT
-                }
-                None => DefWindowProcW(h, msg, wp, lp),
-            }
-        }
+        WM_CTLCOLOREDIT => edit_color(h, wp, lp),
         _ => DefWindowProcW(h, msg, wp, lp),
+    }
+}
+/// WM_CTLCOLOREDIT: text boxes in the theme's colours.
+pub unsafe fn edit_color(h: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let dc = wp as HDC;
+    match with_app(|a| (a.edit_colors(), a.edit_brush)) {
+        Some(((fg, bg), brush)) => {
+            SetTextColor(dc, fg);
+            SetBkColor(dc, bg);
+            brush as LRESULT
+        }
+        None => DefWindowProcW(h, WM_CTLCOLOREDIT, wp, lp),
     }
 }
 
@@ -579,8 +581,8 @@ unsafe fn show_popup(h: HWND, p: Popup, scale: f32) {
             DestroyMenu(m); // destroys the sort submenu too
             if id == 8 && count > 0 {
                 // the box runs its own message loop: pl_delete checks that tab i is still this playlist
-                let text = utf16(&format!("{}\0", crate::lang::tr("Delete the playlist \"{name}\" ({n} tracks)?").replace("{name}", &name).replace("{n}", &count.to_string())));
-                if MessageBoxW(h, text.as_ptr(), utf16("Nova\0").as_ptr(), MB_YESNO_WARN) != IDYES {
+                let text = crate::lang::tr("Delete the playlist \"{name}\" ({n} tracks)?").replace("{name}", &name).replace("{n}", &count.to_string());
+                if !crate::dialog::confirm(h, &text, true) {
                     return;
                 }
             }

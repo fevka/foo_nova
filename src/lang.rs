@@ -50,6 +50,11 @@ pub fn tr(en: &str) -> &str {
     CUR.read().ok().and_then(|m| m.as_ref().and_then(|m| m.get(en).copied())).unwrap_or(en)
 }
 
+/// The text in every built-in language, for searching.
+pub fn everywhere(en: &str) -> String {
+    BUILTIN.iter().filter_map(|b| b.3.iter().find(|(k, _)| *k == en)).map(|(_, v)| *v).collect::<Vec<_>>().join(" ")
+}
+
 pub fn dir() -> Option<PathBuf> {
     crate::fb::profile_path().map(|p| PathBuf::from(p).join("nova").join("lang"))
 }
@@ -676,6 +681,8 @@ pub static TR: &[(&str, &str)] = &[
     ("Horizon", "Ufuk"),
     ("The listening diary has no plays from this time yet. A track counts once half of it was heard.", "Dinleme günlüğünde bu döneme ait çalma henüz yok. Bir parça yarısı dinlenince sayılır."),
     ("The card could not be saved.", "Kart kaydedilemedi."),
+    ("OK", "Tamam"),
+    ("Yes", "Evet"),
 ];
 
 #[cfg(test)]

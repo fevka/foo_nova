@@ -48,6 +48,7 @@ mod scrobble;
 mod services;
 mod update;
 mod hub;
+mod dialog;
 mod diary;
 mod abloop;
 mod card;

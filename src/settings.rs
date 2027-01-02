@@ -885,7 +885,6 @@ impl App {
         unsafe {
             let s = GetDpiForWindow(st.hwnd).max(96) as f32 / 96.0;
             let cls = utf16("EDIT\0");
-            // shortcut: a plain system edit box (white, also on dark themes); theme it via WM_CTLCOLOREDIT if it bothers
             let e = CreateWindowExW(
                 0, cls.as_ptr(), text.as_ptr(), WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | 0x0080_0000 /*WS_BORDER*/,
                 ((r.l + if col { 5.0 } else { 10.0 }) * s) as i32, ((r.t + if col { 4.5 } else { 26.0 }) * s) as i32, ((r.w() - if col { 10.0 } else { 84.0 }) * s) as i32, (23.0 * s) as i32,
@@ -1529,6 +1528,7 @@ unsafe extern "system" fn settings_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
             }
             0
         }
+        WM_CTLCOLOREDIT => crate::ui::edit_color(h, wp, lp),
         WM_SIZE => {
             let (w, hh) = ((lp & 0xFFFF) as u32, ((lp >> 16) & 0xFFFF) as u32);
             with_app(|a| {

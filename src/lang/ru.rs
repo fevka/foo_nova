@@ -531,4 +531,6 @@ pub static T: &[(&str, &str)] = &[
     ("Horizon", "Горизонт"),
     ("The listening diary has no plays from this time yet. A track counts once half of it was heard.", "В дневнике пока нет прослушиваний за это время. Трек засчитывается, когда прослушана половина."),
     ("The card could not be saved.", "Не удалось сохранить карточку."),
+    ("OK", "ОК"),
+    ("Yes", "Да"),
 ];

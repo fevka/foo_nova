@@ -531,4 +531,6 @@ pub static T: &[(&str, &str)] = &[
     ("Horizon", "ホライズン"),
     ("The listening diary has no plays from this time yet. A track counts once half of it was heard.", "再生日記にはこの期間の再生がまだありません。曲は半分聴くと 1 回と数えられます。"),
     ("The card could not be saved.", "カードを保存できませんでした。"),
+    ("OK", "OK"),
+    ("Yes", "はい"),
 ];

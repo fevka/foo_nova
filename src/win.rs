@@ -282,7 +282,6 @@ extern "system" {
     pub fn SetWindowLongPtrW(h: HWND, i: i32, v: isize) -> isize;
     pub fn GetParent(h: HWND) -> HWND;
     pub fn CallWindowProcW(prev: isize, h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT;
-    pub fn MessageBoxW(h: HWND, text: *const u16, caption: *const u16, flags: u32) -> i32;
     pub fn GetWindowLongPtrW(h: HWND, i: i32) -> isize;
     pub fn MonitorFromWindow(h: HWND, flags: u32) -> *mut c_void;
     pub fn GetMonitorInfoW(m: *mut c_void, mi: *mut MONITORINFO) -> BOOL;
@@ -404,11 +403,10 @@ pub const WM_CHAR: u32 = 0x0102;
 pub const WM_KILLFOCUS: u32 = 0x0008;
 pub const EM_SETSEL: u32 = 0x00B1;
 pub const GWLP_WNDPROC: i32 = -4;
-pub const MB_YESNO_WARN: u32 = 0x0004 | 0x0030 | 0x0100; // MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2
-pub const IDYES: i32 = 6;
 pub const WM_COMMAND: u32 = 0x0111;
 pub const WM_TIMER: u32 = 0x0113;
 pub const WM_CTLCOLOREDIT: u32 = 0x0133;
+pub const GWLP_USERDATA: i32 = -21;
 pub const WM_MOUSEMOVE: u32 = 0x0200;
 pub const WM_LBUTTONDOWN: u32 = 0x0201;
 pub const WM_LBUTTONUP: u32 = 0x0202;

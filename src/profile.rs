@@ -124,8 +124,7 @@ pub unsafe fn save(owner: HWND) {
     } else {
         format!("{name}  +  DSP: {preset}")
     };
-    let font = crate::ui::with_app(|a| a.edit_font_handle()).unwrap_or(std::ptr::null_mut());
-    let Some(v) = crate::smart::prompt(owner, font, tr("New sound profile"), &[(tr("Name"), "")], &hint, tr("Save")) else { return };
+    let Some(v) = crate::dialog::prompt(owner, tr("New sound profile"), &[(tr("Name"), "")], &hint, tr("Save")) else { return };
     let n = crate::cols::clean(&v[0]);
     let p = Profile { name: if n.is_empty() { name } else { n }, out, dev, preset };
     crate::ui::with_app(|a| {

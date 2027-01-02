@@ -48,12 +48,22 @@ pub enum Cmd {
 pub struct Entry {
     /// What the query is matched with: label and side text, folded.
     fold: String,
+    /// A command's name in every built-in language, folded: "radyo" finds "Radio" in an English Nova too.
+    alt: String,
     label: String,
     side: String,
     cmd: Cmd,
 }
 fn entry(label: String, side: &str, english: &str, cmd: Cmd) -> Entry {
-    Entry { fold: fold(&format!("{label} {side} {english}")), label, side: side.to_string(), cmd }
+    Entry { fold: fold(&format!("{label} {side} {english}")), alt: String::new(), label, side: side.to_string(), cmd }
+}
+
+impl Entry {
+    /// Names in other languages come after everything that matches as shown, and only from the start of a word.
+    fn rank(&self, words: &[String]) -> Option<u32> {
+        let n = words.len() as u32;
+        rank(&self.fold, words).or_else(|| rank(&self.alt, words).filter(|&r| r <= n).map(|r| r + 3 * n))
+    }
 }
 
 #[derive(Default)]
@@ -85,7 +95,7 @@ impl Palette {
         } else {
             let mut v: Vec<(u32, u8, usize)> = Vec::new();
             for (k, list, max) in [(0u8, Some(&self.cmds), 20), (1, Some(&self.albums), 15), (2, self.tracks.as_ref(), MAX_ROWS)] {
-                let mut hits: Vec<(u32, u8, usize)> = list.into_iter().flatten().enumerate().filter_map(|(i, e)| rank(&e.fold, &words).map(|r| (r, k, i))).collect();
+                let mut hits: Vec<(u32, u8, usize)> = list.into_iter().flatten().enumerate().filter_map(|(i, e)| e.rank(&words).map(|r| (r, k, i))).collect();
                 hits.sort_unstable();
                 v.extend(hits.into_iter().take(max));
             }
@@ -268,7 +278,10 @@ impl App {
     fn pal_commands(&self) -> Vec<Entry> {
         use crate::ui::id;
         let mut v = Vec::new();
-        let mut add = |en: &str, side: &str, cmd: Cmd| v.push(entry(tr(en).to_string(), tr(side), &format!("{en} {side}"), cmd));
+        let mut add = |en: &str, side: &str, cmd: Cmd| {
+            let alt = fold(&format!("{} {}", crate::lang::everywhere(en), crate::lang::everywhere(side)));
+            v.push(Entry { alt, ..entry(tr(en).to_string(), tr(side), &format!("{en} {side}"), cmd) })
+        };
         for (en, c) in [
             ("Play / pause", Cmd::PlayPause),
             ("Next", Cmd::Transport(fb::CMD_NEXT)),
@@ -309,7 +322,7 @@ impl App {
         add("Copy remote URL", "Streamer kit", Cmd::Nova(id::COPY_REMOTE));
         add("Copy OBS overlay URL", "Streamer kit", Cmd::Nova(id::OVERLAY_LIVE));
         // names of the user's own things are shown as they are
-        let mut own = |name: String, side: &str, cmd: Cmd| v.push(entry(name, tr(side), side, cmd));
+        let mut own = |name: String, side: &str, cmd: Cmd| v.push(Entry { alt: fold(&crate::lang::everywhere(side)), ..entry(name, tr(side), side, cmd) });
         for c in 0..crate::sleep::CHOICES {
             own(crate::sleep::label(c), "Sleep timer", Cmd::Nova(id::SLEEP0 + c as u32));
         }
@@ -428,18 +441,21 @@ impl App {
         }
     }
     /// Plays 50 random library tracks that share a genre (without one: the artist) with the playing track.
+    /// Nothing playing: starts from a random album. Nothing alike in the library: any tracks.
     fn radio(&mut self) {
-        let Some(now) = self.pb.as_ref().and_then(|p| p.now_playing()) else { return };
+        let now = self.pb.as_ref().and_then(|p| p.now_playing()).map_or(std::ptr::null_mut(), |p| p.0);
         self.build_library();
         let lib = &self.lib.albums[..self.lib.real];
-        let Some(a) = lib.iter().find(|a| a.tracks.iter().any(|t| t.1 .0 == now.0)) else { return };
-        let mut pool: Vec<Ptr> = lib
+        let seed = crate::discord::now_ms();
+        let Some(a) = lib.iter().find(|a| a.tracks.iter().any(|t| t.1 .0 == now)).or_else(|| lib.get(seed as usize % lib.len().max(1))) else { return };
+        let others = |v: &mut dyn Iterator<Item = &crate::app::Album>| -> Vec<Ptr> { v.flat_map(|b| &b.tracks).map(|t| t.1.clone()).filter(|h| h.0 != now).collect() };
+        let mut pool = others(&mut lib
             .iter()
-            .filter(|b| if a.genres.is_empty() { a.artist == b.artist } else { a.genres.iter().any(|g| b.genres.iter().any(|x| x.eq_ignore_ascii_case(g))) })
-            .flat_map(|b| b.tracks.iter().map(|t| t.1.clone()))
-            .filter(|h| h.0 != now.0)
-            .collect();
-        shuffle(&mut pool, crate::discord::now_ms());
+            .filter(|b| if a.genres.is_empty() { a.artist == b.artist } else { a.genres.iter().any(|g| b.genres.iter().any(|x| x.eq_ignore_ascii_case(g))) }));
+        if pool.is_empty() {
+            pool = others(&mut lib.iter());
+        }
+        shuffle(&mut pool, seed);
         pool.truncate(50);
         if !pool.is_empty() {
             self.play_tracks(&pool, 0);
@@ -540,5 +556,14 @@ mod tests {
         assert_ne!(v, (0..50).collect::<Vec<_>>());
         v.sort();
         assert_eq!(v, (0..50).collect::<Vec<_>>());
+    }
+    #[test]
+    fn finds_commands_in_every_language() {
+        let en = "Radio: more like this track";
+        let e = Entry { alt: fold(&crate::lang::everywhere(en)), ..entry(en.into(), "Playback", "", Cmd::Radio) };
+        let r = |q: &str| e.rank(&[fold(q)]);
+        assert_eq!(r("radio"), Some(0));
+        assert!(r("radyo").is_some_and(|r| r >= 3) && r("Радио").is_some());
+        assert!(r("adyo").is_none() && r("xyz").is_none()); // not from the middle of a word
     }
 }

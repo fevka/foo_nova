@@ -531,4 +531,6 @@ pub static T: &[(&str, &str)] = &[
     ("Horizon", "지평선"),
     ("The listening diary has no plays from this time yet. A track counts once half of it was heard.", "감상 일기에 이 기간의 재생 기록이 아직 없습니다. 곡의 절반을 들으면 1회로 셉니다."),
     ("The card could not be saved.", "카드를 저장하지 못했습니다."),
+    ("OK", "확인"),
+    ("Yes", "예"),
 ];

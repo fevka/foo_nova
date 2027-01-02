@@ -7,10 +7,8 @@
 //! Search window, which shows syntax errors itself and can create the autoplaylist from its menu.
 
 use crate::app::App;
-use crate::gfx::utf16;
 use crate::lang::tr;
 use crate::win::*;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 /// A query the core is known to accept, split for add_client_simple.
 #[derive(Debug, PartialEq)]
@@ -215,148 +213,20 @@ impl App {
 
 /// "New smart playlist…": asks, checks, creates. Runs dialogs: call with the app NOT borrowed.
 pub unsafe fn run(owner: HWND) {
-    let font = crate::ui::with_app(|a| a.edit_font_handle()).unwrap_or(std::ptr::null_mut());
     let hint = tr("Examples:  %rating% GREATER 3     genre HAS rock AND %date% GREATER 1999     %added% DURING LAST 2 WEEKS SORT BY %album%");
-    let Some(v) = prompt(owner, font, tr("New smart playlist"), &[(tr("Name"), tr("Smart playlist")), (tr("Query"), "")], hint, tr("Create")) else { return };
+    let Some(v) = crate::dialog::prompt(owner, tr("New smart playlist"), &[(tr("Name"), tr("Smart playlist")), (tr("Query"), "")], hint, tr("Create")) else { return };
     let (name, query) = (v[0].clone(), v[1].clone());
     match check(&query) {
         Ok(q) => {
             crate::ui::with_app(|a| a.smart_create(&name, &q));
         }
         Err(why) => {
-            let text = format!("{}\n\n{}\0", tr(why), tr("Open it in foobar2000's search window instead? It checks any query, and its ⋯ menu has \"Create autoplaylist\"."));
-            if MessageBoxW(owner, utf16(&text).as_ptr(), utf16("Nova\0").as_ptr(), 0x4 | 0x20 /*MB_YESNO | MB_ICONQUESTION*/) == IDYES {
+            let text = format!("{}\n\n{}", tr(why), tr("Open it in foobar2000's search window instead? It checks any query, and its ⋯ menu has \"Create autoplaylist\"."));
+            if crate::dialog::confirm(owner, &text, false) {
                 crate::fb::library_search_show(&query);
             }
         }
     }
-}
-
-// ---------- the prompt: labelled edit boxes in a small modal window ----------
-
-#[repr(C)]
-struct Msg {
-    hwnd: HWND,
-    message: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-    time: u32,
-    pt: POINT,
-    private: u32,
-}
-#[link(name = "user32")]
-extern "system" {
-    fn GetMessageW(msg: *mut Msg, h: HWND, min: u32, max: u32) -> i32;
-    fn TranslateMessage(msg: *const Msg) -> i32;
-    fn DispatchMessageW(msg: *const Msg) -> LRESULT;
-    fn IsDialogMessageW(h: HWND, msg: *mut Msg) -> i32;
-    fn EnableWindow(h: HWND, on: i32) -> i32;
-    fn PostQuitMessage(code: i32);
-}
-
-/// 0 open, 1 OK, 2 cancelled. Main thread only, one prompt at a time.
-static DONE: AtomicU32 = AtomicU32::new(0);
-
-unsafe extern "system" fn prompt_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    match msg {
-        // Enter and Esc arrive as IDOK (1) and IDCANCEL (2) through IsDialogMessageW
-        WM_COMMAND if matches!(wp & 0xFFFF, 1 | 2) => DONE.store((wp & 0xFFFF) as u32, Ordering::Relaxed),
-        WM_CLOSE => DONE.store(2, Ordering::Relaxed),
-        _ => return DefWindowProcW(h, msg, wp, lp),
-    }
-    0
-}
-
-/// Asks for the values of `fields` (label, start value). Runs a message loop: call with the app NOT borrowed.
-pub unsafe fn prompt(owner: HWND, font: HGDIOBJ, title: &str, fields: &[(&str, &str)], hint: &str, ok: &str) -> Option<Vec<String>> {
-    // only the windows are made per-monitor aware: the loop below also runs foobar2000's own messages
-    let (dlg, boxes) = with_pmv2(|| build(owner, font, title, fields, hint, ok))?;
-    DONE.store(0, Ordering::Relaxed);
-    EnableWindow(owner, 0);
-    ShowWindow(dlg, SW_SHOW);
-    SendMessageW(boxes[0], EM_SETSEL, 0, -1);
-    SetFocus(boxes[0]);
-    let mut msg: Msg = std::mem::zeroed();
-    while DONE.load(Ordering::Relaxed) == 0 && IsWindow(dlg) != 0 {
-        let r = GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0);
-        if r <= 0 {
-            if r == 0 {
-                PostQuitMessage(msg.wparam as i32); // foobar2000 is quitting: pass it on to its own loop
-            }
-            DONE.store(2, Ordering::Relaxed);
-        } else if IsDialogMessageW(dlg, &mut msg) == 0 {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-    }
-    let read = |e: HWND| {
-        let mut buf = [0u16; 1024];
-        let n = GetWindowTextW(e, buf.as_mut_ptr(), buf.len() as i32).max(0) as usize;
-        String::from_utf16_lossy(&buf[..n])
-    };
-    let out = (DONE.load(Ordering::Relaxed) == 1).then(|| boxes.iter().map(|&b| read(b)).collect());
-    EnableWindow(owner, 1); // before the prompt goes, so the owner gets the activation back
-    DestroyWindow(dlg);
-    out
-}
-
-/// The prompt window and its edit boxes.
-unsafe fn build(owner: HWND, font: HGDIOBJ, title: &str, fields: &[(&str, &str)], hint: &str, ok: &str) -> Option<(HWND, Vec<HWND>)> {
-    static CLASS: [u16; 11] = wide("NovaPrompt");
-    static REGISTERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    let inst = GetModuleHandleW(std::ptr::null());
-    if !REGISTERED.swap(true, Ordering::AcqRel) {
-        RegisterClassExW(&WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            style: 0,
-            lpfnWndProc: prompt_proc,
-            cbClsExtra: 0,
-            cbWndExtra: 0,
-            hInstance: inst,
-            hIcon: std::ptr::null_mut(),
-            hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW as *const u16),
-            hbrBackground: 16 as *mut _, // COLOR_BTNFACE + 1
-            lpszMenuName: std::ptr::null(),
-            lpszClassName: CLASS.as_ptr(),
-            hIconSm: std::ptr::null_mut(),
-        });
-    }
-    let title = utf16(&format!("{title}\0"));
-    let dlg = CreateWindowExW(0, CLASS.as_ptr(), title.as_ptr(), WS_POPUP | WS_CAPTION | 0x0008_0000 /*WS_SYSMENU*/, 0, 0, 100, 100, owner, std::ptr::null_mut(), inst, std::ptr::null_mut());
-    if dlg.is_null() {
-        return None;
-    }
-    let s = GetDpiForWindow(dlg).max(96) as f32 / 96.0;
-    let px = |v: f32| (v * s) as i32;
-    const TAB: u32 = 0x0001_0000; // WS_TABSTOP
-    let child = |class: &str, text: &str, style: u32, x: f32, y: f32, w: f32, h: f32, id: usize| {
-        let c = CreateWindowExW(
-            0, utf16(&format!("{class}\0")).as_ptr(), utf16(&format!("{text}\0")).as_ptr(), WS_CHILD | WS_VISIBLE | style,
-            px(x), px(y), px(w), px(h), dlg, id as *mut _, inst, std::ptr::null_mut(),
-        );
-        SendMessageW(c, WM_SETFONT, font as usize, 0);
-        c
-    };
-    const W: f32 = 540.0;
-    let mut y = 14.0;
-    let mut boxes = Vec::new();
-    for (i, (label, value)) in fields.iter().enumerate() {
-        child("STATIC", label, 0, 16.0, y, W - 32.0, 18.0, 0);
-        boxes.push(child("EDIT", value, 0x0080_0000 /*WS_BORDER*/ | TAB | ES_AUTOHSCROLL, 16.0, y + 20.0, W - 32.0, 26.0, 10 + i));
-        y += 58.0;
-    }
-    child("STATIC", hint, 0x80 /*SS_NOPREFIX*/, 16.0, y - 4.0, W - 32.0, 38.0, 0);
-    y += 42.0;
-    child("BUTTON", ok, TAB | 1 /*BS_DEFPUSHBUTTON*/, W - 216.0, y, 96.0, 30.0, 1);
-    child("BUTTON", tr("Cancel"), TAB, W - 112.0, y, 96.0, 30.0, 2);
-    // centred on the owner
-    let (mut wr, mut cr, mut or) = (RECT::default(), RECT::default(), RECT::default());
-    GetWindowRect(dlg, &mut wr);
-    GetClientRect(dlg, &mut cr);
-    GetWindowRect(owner, &mut or);
-    let (w, h) = (px(W) + (wr.right - wr.left) - cr.right, px(y + 44.0) + (wr.bottom - wr.top) - cr.bottom);
-    SetWindowPos(dlg, std::ptr::null_mut(), (or.left + or.right - w) / 2, (or.top + or.bottom - h) / 2, w, h, SWP_NOZORDER);
-    Some((dlg, boxes))
 }
 
 #[cfg(test)]

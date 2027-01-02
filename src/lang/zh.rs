@@ -531,4 +531,6 @@ pub static T: &[(&str, &str)] = &[
     ("Horizon", "地平线"),
     ("The listening diary has no plays from this time yet. A track counts once half of it was heard.", "聆听日记中还没有这段时间的播放记录。听完一半才算一次播放。"),
     ("The card could not be saved.", "无法保存卡片。"),
+    ("OK", "确定"),
+    ("Yes", "是"),
 ];

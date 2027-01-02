@@ -182,8 +182,7 @@ pub fn run(cmd: u32) -> bool {
             let Some(h) = with_app(|a| a.settings_hwnd()) else { return true };
             let token = if cmd == id::LB_PASTE { crate::scrobble::clean_token(&clipboard_text(h)) } else { String::new() };
             if cmd == id::LB_PASTE && token.is_empty() {
-                let text = utf16(&format!("{}\0", tr("The clipboard does not hold a ListenBrainz token. Copy it from listenbrainz.org/settings first.")));
-                unsafe { MessageBoxW(h, text.as_ptr(), utf16("Nova\0").as_ptr(), 0x30 /*MB_ICONWARNING*/) };
+                crate::dialog::tell(h, tr("The clipboard does not hold a ListenBrainz token. Copy it from listenbrainz.org/settings first."));
                 return true;
             }
             with_app(|a| {

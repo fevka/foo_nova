@@ -206,11 +206,11 @@ fn pack_filter() -> String {
 }
 
 fn pack_export() {
-    use crate::backup::{message, MB_ERROR, MB_INFO};
+    use crate::dialog::tell;
     let Some((owner, name)) = with_app(|a| (a.settings_hwnd(), a.theme_name.clone())) else { return };
     let ini = crate::theme::user_dir().map(|d| d.join(format!("{name}.ini"))).and_then(|p| std::fs::read(p).ok());
     let Some(ini) = ini.filter(|_| pack_name_ok(&format!("{name}.ini"))) else {
-        message(owner, tr("Only your own themes can be exported. Save this one with \"Save as theme…\" in the Designer first."), MB_INFO);
+        tell(owner, tr("Only your own themes can be exported. Save this one with \"Save as theme…\" in the Designer first."));
         return;
     };
     let wanted = crate::theme::image_of(&name);
@@ -223,19 +223,19 @@ fn pack_export() {
     let dropped = wanted.is_some() && picture.is_none();
     if std::fs::write(&path, theme_pack(&name, &ini, picture)).is_ok() {
         let note = if dropped { format!("\n\n{}", tr("The theme's picture could not be added (missing, over 12 MB or an unsuitable file name); the pack has the colours and settings only.")) } else { String::new() };
-        message(owner, &format!("{}{path}{note}", tr("Theme pack saved to: ")), MB_INFO);
+        tell(owner, &format!("{}{path}{note}", tr("Theme pack saved to: ")));
     } else {
-        message(owner, tr("Could not write the theme pack."), MB_ERROR);
+        tell(owner, tr("Could not write the theme pack."));
     }
 }
 
 fn pack_import() {
-    use crate::backup::{message, MB_ERROR, MB_INFO};
+    use crate::dialog::tell;
     let Some(owner) = with_app(|a| a.settings_hwnd()) else { return };
     let Some(path) = file_dialog(owner, false, &pack_filter(), None, "", "") else { return };
     let small = std::fs::metadata(&path).is_ok_and(|m| m.len() <= PACK_MAX);
     let Some((stem, ini, pic)) = small.then(|| std::fs::read(&path).ok()).flatten().and_then(|b| unpack_theme(&b)) else {
-        message(owner, tr("This file is not a Nova theme pack."), MB_ERROR);
+        tell(owner, tr("This file is not a Nova theme pack."));
         return;
     };
     let Some(dir) = crate::theme::user_dir() else { return };
@@ -246,7 +246,7 @@ fn pack_import() {
         builtin || dir.join(format!("{s}.ini")).exists() || pic_ext.as_ref().is_some_and(|e| dir.join(format!("{s}.{e}")).exists())
     };
     let Some(name) = free_name(&stem, taken) else {
-        message(owner, tr("Could not install the theme pack."), MB_ERROR);
+        tell(owner, tr("Could not install the theme pack."));
         return;
     };
     // the picture first: the theme list only sees the theme once its .ini is there
@@ -254,7 +254,7 @@ fn pack_import() {
         Some((e, data)) => {
             let file = format!("{name}.{e}");
             if std::fs::write(dir.join(&file), data).is_err() {
-                message(owner, tr("Could not install the theme pack."), MB_ERROR);
+                tell(owner, tr("Could not install the theme pack."));
                 return;
             }
             Some(file)
@@ -265,7 +265,7 @@ fn pack_import() {
         if let Some(f) = image {
             let _ = std::fs::remove_file(dir.join(f));
         }
-        message(owner, tr("Could not install the theme pack."), MB_ERROR);
+        tell(owner, tr("Could not install the theme pack."));
         return;
     }
     with_app(|a| {
@@ -277,7 +277,7 @@ fn pack_import() {
         }
         a.invalidate_all();
     });
-    message(owner, &format!("{}{name}", tr("Theme installed: ")), MB_INFO);
+    tell(owner, &format!("{}{name}", tr("Theme installed: ")));
 }
 
 #[cfg(test)]

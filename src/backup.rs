@@ -15,10 +15,9 @@
 //! position and the update / crash bookkeeping are left out on export and kept as they are on restore.
 
 use crate::app::App;
-use crate::gfx::utf16;
+use crate::dialog::{confirm, tell};
 use crate::lang::tr;
 use crate::ui::with_app;
-use crate::win::*;
 
 const MAGIC: &str = "NOVA-BACKUP 1";
 /// A file larger than this is not put into a backup, and a backup larger than twice this is not read.
@@ -122,13 +121,6 @@ fn collect(cfg: &str) -> Vec<(String, Vec<u8>)> {
     v
 }
 
-pub(crate) fn message(owner: HWND, text: &str, flags: u32) -> i32 {
-    let t = utf16(&format!("{text}\0"));
-    unsafe { MessageBoxW(owner, t.as_ptr(), utf16("Nova\0").as_ptr(), flags) }
-}
-pub(crate) const MB_INFO: u32 = 0x40;
-pub(crate) const MB_ERROR: u32 = 0x10;
-
 fn filter() -> String {
     format!("{}\0*.novabackup\0\0", tr("Nova settings backup (*.novabackup)"))
 }
@@ -138,9 +130,9 @@ pub fn export() {
     let Some(path) = crate::designer::file_dialog(owner, true, &filter(), None, "nova-settings", "novabackup") else { return };
     let files = collect(&cfg);
     if std::fs::write(&path, pack(&files)).is_ok() {
-        message(owner, &format!("{}{path}", tr("Settings saved to: ")), MB_INFO);
+        tell(owner, &format!("{}{path}", tr("Settings saved to: ")));
     } else {
-        message(owner, tr("Could not write the backup file."), MB_ERROR);
+        tell(owner, tr("Could not write the backup file."));
     }
 }
 
@@ -150,10 +142,10 @@ pub fn import() {
     let small = std::fs::metadata(&path).is_ok_and(|m| m.len() <= MAX_FILE * 2);
     let files = if small { std::fs::read(&path).ok().and_then(|b| unpack(&b)) } else { None };
     let Some(files) = files.filter(|f| f.iter().any(|(n, _)| n == "nova.cfg")) else {
-        message(owner, tr("This file is not a Nova settings backup."), MB_ERROR);
+        tell(owner, tr("This file is not a Nova settings backup."));
         return;
     };
-    if message(owner, tr("Replace the current settings with this backup? Themes and languages with the same name are overwritten."), MB_YESNO_WARN) != IDYES {
+    if !confirm(owner, tr("Replace the current settings with this backup? Themes and languages with the same name are overwritten."), true) {
         return;
     }
     let Some(profile) = crate::fb::profile_path() else { return };
@@ -174,7 +166,7 @@ pub fn import() {
 
 pub fn reset() {
     let Some(owner) = with_app(|a| a.settings_hwnd()) else { return };
-    if message(owner, tr("Reset all Nova settings to their defaults? Your themes and language files are kept."), MB_YESNO_WARN) == IDYES {
+    if confirm(owner, tr("Reset all Nova settings to their defaults? Your themes and language files are kept."), true) {
         with_app(|a| apply(a, ""));
     }
 }

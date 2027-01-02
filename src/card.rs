@@ -154,10 +154,7 @@ pub fn run(cmd: u32) -> bool {
     let Some((h, accent)) = crate::ui::with_app(|a| (a.hwnd, a.accent)) else { return true };
     let now = crate::stream::now_secs();
     let s = stats(&crate::diary::load(), now.saturating_sub(days * 86_400));
-    let say = |t: &str| {
-        let text = crate::gfx::utf16(&format!("{t}\0"));
-        unsafe { crate::win::MessageBoxW(h, text.as_ptr(), crate::gfx::utf16("Nova\0").as_ptr(), 0x40 /*MB_ICONINFORMATION*/) };
-    };
+    let say = |t: &str| crate::dialog::tell(h, t);
     if s.plays == 0 {
         say(tr("The listening diary has no plays from this time yet. A track counts once half of it was heard."));
         return true;
