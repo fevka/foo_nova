@@ -426,6 +426,9 @@ pub struct Lyrics {
     /// Word times per line (empty without any), and how much of the current line is sung, in bytes.
     pub words: Vec<crate::lrc::Words>,
     pub sung: usize,
+    /// Translation per line (empty without any), and how many of its rows come before line i (see lyrui::Rows).
+    pub trans: Vec<String>,
+    pub extra: std::rc::Rc<[u32]>,
     /// The file in profile\lyrics they come from, if they do, and its [offset:].
     pub file: Option<std::path::PathBuf>,
     pub offset: i64,
@@ -544,6 +547,7 @@ pub struct App {
     pub hub_align: u32, // 0 left, 1 centre, 2 right
     pub close_min: bool, // hub on: X minimises instead of quitting
     pub lyrics_online: bool, // fetch missing lyrics from LRCLIB
+    pub lyrics_trans: bool,  // show the translation a two-language file has
     pub bio_on: bool,        // artist info from Wikipedia (off by default)
     /// The artist panel shown in place of the lyrics; None: lyrics.
     pub bio: Option<crate::bio::Bio>,
@@ -555,6 +559,9 @@ pub struct App {
     /// TV mode in its own window, and the screen it goes to (device name; empty: the main window's screen).
     pub tvwin: Option<Box<crate::tvwin::TvWin>>,
     pub tv_screen: String,
+    /// The floating lyrics window and its settings.
+    pub desk: Option<Box<crate::desklyr::Desk>>,
+    pub desk_cfg: crate::desklyr::Cfg,
     /// Equalizer values, kept here while it is switched off.
     pub eq_values: crate::eq::Values,
     pub theme_image: Option<String>, // "file:<path>" of the theme's background picture
@@ -688,6 +695,7 @@ impl App {
             hub_align: 1,
             close_min: true,
             lyrics_online: true,
+            lyrics_trans: true,
             bio_on: false,
             bio: None,
             ov: Overlay::default(),
@@ -696,6 +704,8 @@ impl App {
             eq: None,
             tvwin: None,
             tv_screen: String::new(),
+            desk: None,
+            desk_cfg: Default::default(),
             eq_values: [0; crate::eq::BANDS],
             theme_image: None,
             rename: None,
@@ -966,6 +976,9 @@ impl App {
             }
         }
         self.stream_events(flags);
+        if flags & (NEW_TRACK | STOP | PAUSE) != 0 {
+            self.desk_events();
+        }
         if self.hidden {
             return; // the next track's event brings everything below up to date
         }
@@ -1126,6 +1139,9 @@ impl App {
         };
         if !run || (self.mode != Mode::Tv && !tv) {
             self.tv.pause();
+        }
+        if !self.playing || (self.mode != Mode::Tv && !tv) {
+            self.tv.rest();
         }
         if want != self.timer {
             self.timer = want;
@@ -1865,6 +1881,8 @@ impl App {
             }
             self.lyrics.file = file.filter(|f| own.as_ref().is_some_and(|o| o.parent() == f.parent()));
             (self.lyrics.synced, self.lyrics.lines, self.lyrics.words, self.lyrics.offset) = (l.synced, l.lines, l.words, l.offset);
+            self.lyrics.trans = l.trans;
+            self.lyric_heights();
         } else if self.lyrics_online && !blank {
             if let Some(dest) = own {
                 crate::lyrics::fetch(self.hwnd, &self.np.artist, &self.np.title, self.np.length, dest);
@@ -1914,6 +1932,7 @@ impl App {
             }
         }
         self.lyric_words();
+        self.desk_sync();
     }
 
     /// Scroll offset of unsynced lyrics of height `th` in a box `inner_h` high: set by hand, else it
@@ -1937,6 +1956,9 @@ impl App {
         let small = unsafe { IsIconic(self.hwnd) != 0 };
         if small && self.tvwin.is_none() {
             self.taskbar_sync(); // nothing else is on screen
+            if self.desk.is_some() {
+                self.update_lyric_line(false); // but the desktop lyrics
+            }
             return;
         }
         if old.floor() != self.pos.floor() {
@@ -1957,8 +1979,12 @@ impl App {
         self.wave_sample();
         let bars = !small && self.show_spectrum && self.mode == Mode::Full;
         let vis = !small && self.view == View::Visual && self.mode == Mode::Full;
+        let back = self.tv.visual() && (self.mode == Mode::Tv || self.tvwin.is_some());
         // the filter bank runs only while something shows its bands
-        let fed = (bars || (vis && self.vis.uses_bands())) && self.feed_bank();
+        let fed = (bars || back || (vis && self.vis.uses_bands())) && self.feed_bank();
+        if back && fed {
+            self.tv_visual();
+        }
         if bars && fed {
             self.update_spectrum();
         }
@@ -3366,6 +3392,7 @@ impl App {
                 InvalidateRect(e.hwnd, std::ptr::null(), 0);
             }
         }
+        self.desk_sync(); // the accent
         self.invalidate_all();
     }
     pub fn edit_colors(&self) -> (u32, u32) {
@@ -3421,6 +3448,8 @@ impl App {
                 Some(("hub_align", v)) => self.hub_align = v.parse().unwrap_or(1).min(2),
                 Some(("close_min", v)) => self.close_min = v == "1",
                 Some(("lyrics_online", v)) => self.lyrics_online = v == "1",
+                Some(("desk_lyrics", v)) => self.desk_cfg = crate::desklyr::Cfg::parse(v),
+                Some(("lyrics_trans", v)) => self.lyrics_trans = v == "1",
                 Some(("artist_bio", v)) => self.bio_on = v == "1",
                 Some(("overlay", v)) => self.ov = Overlay::parse(v),
                 Some(("req_cooldown", v)) => self.req_cooldown_s = v.parse().unwrap_or(120).clamp(5, 3600),
@@ -3431,7 +3460,9 @@ impl App {
                 Some(("eq", v)) => self.eq_values = crate::eq::from_cfg(v),
                 Some(("tv_screen", v)) => self.tv_screen = v.to_string(),
                 Some(("tv_vinyl", v)) => self.tv.vinyl = v == "1",
-                Some(("tv_colors", v)) => self.tv.colors = v == "1",
+                // up to 0.1.11 a switch: the cover's colours or the cover
+                Some(("tv_colors", v)) => self.tv.set_back(if v == "1" { crate::tv::COLORS } else { crate::tv::COVER }),
+                Some(("tv_back", v)) => self.tv.set_back(v.parse().unwrap_or(crate::tv::COLORS)),
                 Some(("profiles", v)) => self.profiles = crate::profile::from_cfg(v),
                 Some(("dsp_off", v)) => self.dsp_off = crate::profile::chain_from(v),
                 Some(("columns", v)) => self.cols_set(crate::cols::load(v)),
@@ -3501,11 +3532,12 @@ impl App {
             ) + &self.stream.cfg()
                 + &format!("columns={}\n", crate::cols::save(&self.cols))
                 + &format!("tv_screen={}\n", self.tv_screen)
-                + &format!("tv_vinyl={}\ntv_colors={}\neq={}\n", self.tv.vinyl as u8, self.tv.colors as u8, crate::eq::to_cfg(&self.eq_values))
+                + &format!("tv_vinyl={}\ntv_back={}\neq={}\n", self.tv.vinyl as u8, self.tv.back, crate::eq::to_cfg(&self.eq_values))
                 + &format!("profiles={}\n", crate::profile::to_cfg(&self.profiles))
                 + &self.dsp_off.as_ref().map(|c| format!("dsp_off={}\n", crate::profile::chain_to(c))).unwrap_or_default()
                 + &format!("artist_bio={}\n", self.bio_on as u8)
                 + &format!("web_guest={}\nweb_guest_key={}\n", self.web_guest as u8, self.web_guest_key)
+                + &format!("lyrics_trans={}\ndesk_lyrics={}\n", self.lyrics_trans as u8, self.desk_cfg.save())
         }
     }
     fn window_cfg(&self) -> String {

@@ -1104,6 +1104,7 @@ unsafe extern "system" fn ui_init(_: *mut Service, hook: usize) -> HWND {
             if a.hub_on {
                 a.hub_set(true);
             }
+            a.desk_set(a.desk_cfg.on);
             a.services_start();
             a.queue_restore();
         });

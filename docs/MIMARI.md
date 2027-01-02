@@ -151,7 +151,7 @@ Bu tablo 2026-12-17'de, v0.1.6 koduna (ve `feat-services` dalına) göre yeniden
 | Ayar penceresi | var | `settings.rs`, 10 bölüm: Görünüm, Temalar, Tasarım, Hub, Yayıncı kiti, Overlay, Stream Deck, İstekler ve Discord, Servisler, Hakkında. `np_format` ve `web_port` hâlâ yalnızca nova.cfg'de. |
 | Skin / tema | kısmi | 9 yerleşik tema, canlı tasarımcı (renkler, düz/cam/siber stil, köşeler, ışıltı, arka plan resmi ya da bulanık kapak), .ini temalar. Düzen önayarları (kokpit vb.) ve yazı tipi seçimi yok. |
 | Mini oynatıcı | var | 440×148, hep üstte, boş yerinden sürüklenir |
-| TV modu | var | F11, `tv.rs`: gezinen renkler 40×24 piksellik bir resmin büyütülmüş hali (10 kare/sn), plak yalnızca kendi alanını çizer (30 kare/sn); ikisi de yalnızca çalarken |
+| TV modu | var | F11, `tv.rs`: arka plan seçilir (`tv_back`): renkler, kapak ya da görsel (Nova, Tünel, Galaksi; `vis::visual_in`, kendi `Vis` durumu, 30 kare/sn); gezinen renkler 40×24 piksellik bir resmin büyütülmüş hali (10 kare/sn), plak yalnızca kendi alanını çizer (30 kare/sn); ikisi de yalnızca çalarken |
 | Komut paleti | var | Ctrl+K, `palette.rs`: liste açılınca bir kez kurulur |
 | Tüm DSP'leri kapatma | var | `profile.rs`: zincir önce nova.cfg'ye (`dsp_off=`) yazılır, sonra çekirdekten çıkarılır |
 | Ses profili (cihaz + DSP) | var | `profile.rs`: `output_manager_v2` + `dsp_config_manager_v2` (yuva 12); DSP kısmı kayıtlı ön ayar ister |
@@ -166,6 +166,8 @@ Bu tablo 2026-12-17'de, v0.1.6 koduna (ve `feat-services` dalına) göre yeniden
 | Diller | var | İngilizce (kaynak) + Türkçe yerleşik, `.lang` dosyalarıyla başka diller (`lang.rs`) |
 | Explorer'dan sürükle-bırak | var | Bırakılan satırın önüne ekler (`fb::add_locations`); eski çekirdekte `/add` komut satırı |
 | Şarkı sözü | var | Yerel .lrc, etiket, `profile\lyrics`; eksikler LRCLIB'den indirilir (anahtarı var, `lyrics.rs`). Senkron. |
+| Çeviri satırı | var | Aynı zaman damgalı satırlar `lrc.rs`'te birleşir (`trans`, en çok iki satır); satır yükseklikleri `lyrui::Rows`'ta hesaplanır. Web, OBS ve telefona yalnızca asıl satır gider |
+| Masaüstü sözleri | var | `desklyr.rs`: `UpdateLayeredWindow` ile saydam pencere, kendi zamanlayıcısı yok; `desk_sync` yalnızca satır, kelime ya da renk değişince çizer. Ana pencere küçükken TIMER_WORD satır başlarına kurulur |
 | Söz etkileşimi | var | `lrc.rs` ayrıştırır (satır ve kelime zamanları, `[offset:]`), `lyrui.rs` tıklama, tekerlek, menü ve elle arama. Kelime zamanı varsa bir sonraki kelimeye tek seferlik zamanlayıcı (TIMER_WORD 45) kurulur, yalnızca o satır çizilir; yoksa ek iş yok. Nova'nın yazdığı dosya `[re:Nova]`, elle seçilen `[re:Nova chosen]` ile başlar (müziğin yanındaki dosyadan önce gelir); boş .lrc: kaldırıldı, yeniden indirilmez. |
 | Görselleştirme | var | Alt çubukta spektrum (4 stil) + Görsel sekmesi: spektrum, spektrogram, tepe/RMS, osiloskop, gürlük (`vis.rs`, hesap `loud.rs`). Yalnızca çalarken. |
 | Sanatçı bilgisi | var | Varsayılan kapalı. Çalan sanatçının yanındaki kişi düğmesi Wikipedia özetini açar; önbellek `profile\nova\bio`, 30 gün (`bio.rs`). |

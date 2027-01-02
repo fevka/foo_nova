@@ -13,8 +13,10 @@ pub const BANDS: usize = crate::bank::BANDS;
 const GRAM_W: usize = 240;
 const SCOPE_N: usize = 384;
 pub const MODES: [&str; 10] = ["Spectrum", "Spectrogram", "Meters", "Scope", "Nova", "Ridges", "Tunnel", "Loudness", "Galaxy", "Horizon"];
+pub const NOVA: u32 = 4;
+pub const TUNNEL: u32 = 6;
 const LOUDNESS: u32 = 7;
-const GALAXY: u32 = 8;
+pub const GALAXY: u32 = 8;
 const HORIZON: u32 = 9;
 /// Stars of the Galaxy mode, one draw call each.
 const STARS: usize = 420;
@@ -78,6 +80,23 @@ impl Vis {
     /// Modes drawn from the filter-bank bands (the others read raw audio themselves).
     pub fn uses_bands(&self) -> bool {
         matches!(self.mode, 0 | 1 | 4 | 5 | 6 | GALAXY | HORIZON)
+    }
+
+    /// Advances a mode drawn from the bands by one frame.
+    pub fn step(&mut self, levels: &[[f32; BANDS]; 2]) {
+        self.spec = *levels;
+        if self.mode == NOVA {
+            self.nova_step();
+        }
+        if self.mode >= GALAXY {
+            self.drift();
+        } else if self.mode >= 5 {
+            self.tick = self.tick.wrapping_add(1);
+            if self.tick % 2 == 0 {
+                self.hist.push_front(std::array::from_fn(|b| (self.spec[0][b] + self.spec[1][b]) * 0.5));
+                self.hist.truncate(RIDGES);
+            }
+        }
     }
 
     /// Advances the Nova mode one frame from the smoothed spectrum.
@@ -163,19 +182,7 @@ impl App {
                 if !fed {
                     return;
                 }
-                v.spec = self.levels;
-                if v.mode == 4 {
-                    v.nova_step();
-                }
-                if v.mode >= GALAXY {
-                    v.drift();
-                } else if v.mode >= 5 {
-                    v.tick = v.tick.wrapping_add(1);
-                    if v.tick % 2 == 0 {
-                        v.hist.push_front(std::array::from_fn(|b| (v.spec[0][b] + v.spec[1][b]) * 0.5));
-                        v.hist.truncate(RIDGES);
-                    }
-                }
+                v.step(&self.levels);
                 if v.mode == 1 {
                     let stride = GRAM_W * 4;
                     for b in 0..BANDS {
@@ -233,6 +240,17 @@ impl App {
             }
         }
         self.invalidate(self.list()); // the title and mode chips above it do not change per frame
+    }
+
+    /// Nova, Tunnel or Galaxy over all of `r`, from the state of `vis` instead of the Visualizer view's own.
+    pub fn visual_in(&mut self, vis: &mut Vis, r: Rect) {
+        std::mem::swap(&mut self.vis, vis);
+        match self.vis.mode {
+            NOVA => self.nova_vis(r),
+            TUNNEL => self.tunnel_vis(r),
+            _ => self.galaxy_vis(r),
+        }
+        std::mem::swap(&mut self.vis, vis);
     }
 
     pub fn visual(&mut self, dirty: Rect) {
