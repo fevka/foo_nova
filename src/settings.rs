@@ -847,7 +847,7 @@ impl App {
                     button!(r, label, Act::Cmd(cmd));
                 }
                 next!();
-                switch!(Key::Radio, "Internet radio", tr("Finds stations through radio-browser.info. What you search for goes there, and only while the Library's Radio tab is open."));
+                switch!(Key::Radio, "Internet radio", tr("Finds stations through radio-browser.info. What you search for goes there, and only while the Radio tab is open."));
                 let up_desc = match &new_version {
                     Some(v) => tr("Update available: {v}").replace("{v}", v),
                     None => tr("Once a day at start-up Nova asks GitHub for the newest release. Nothing is downloaded or installed.").to_string(),

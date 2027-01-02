@@ -49,6 +49,7 @@ impl App {
             match self.view {
                 View::Playlist => self.playlist(dirty),
                 View::Library => self.library(dirty),
+                View::Radio => self.radio_view(dirty),
                 View::Visual => self.visual(dirty),
             }
         }
@@ -360,7 +361,7 @@ impl App {
         // view switch
         let seg = Rect::new(self.btn(Hit::ViewTab(View::Playlist)).l - 3.0, 10.0, self.btn(Hit::ViewTab(View::Visual)).r + 3.0, 48.0);
         self.g.round(seg, 11.0, t.panel);
-        for (v, label) in [(View::Playlist, tr("Playlist")), (View::Library, tr("Library")), (View::Visual, tr("Visuals"))] {
+        for (v, label) in [(View::Playlist, tr("Playlist")), (View::Library, tr("Library")), (View::Radio, tr("Radio")), (View::Visual, tr("Visuals"))] {
             let r = self.btn(Hit::ViewTab(v));
             let on = self.view == v;
             if on {
@@ -373,15 +374,20 @@ impl App {
         // brand
         let brand_x = self.btn(Hit::ViewTab(View::Visual)).r + 22.0;
         let sr = self.search_rect();
-        if sr.l - brand_x > 140.0 {
+        let gap = sr.l - brand_x;
+        if gap > 90.0 {
             let px = self.cover_px(24.0);
             match self.cover("nova:logo", "nova:logo", px) {
                 Some(b) => self.g.image(&b, Rect::xywh(brand_x - 6.0, TOP / 2.0 - 12.0, 24.0, 24.0), 1.0, None),
                 None => self.g.circle(brand_x + 6.0, TOP / 2.0, 5.0, a),
             }
-            self.g.text("Nova", Rect::new(brand_x + 18.0, 0.0, brand_x + 90.0, TOP), 15.0, BOLD, Align::Left, t.text);
+            // a message takes the name's place where there is no room for both
+            let name = self.status.is_empty() || gap > 260.0;
+            if name {
+                self.g.text("Nova", Rect::new(brand_x + 18.0, 0.0, brand_x + 90.0, TOP), 15.0, BOLD, Align::Left, t.text);
+            }
             if !self.status.is_empty() {
-                self.g.text(&self.status.clone(), Rect::new(brand_x + 80.0, 0.0, sr.l - 16.0, TOP), 12.0, NORMAL, Align::Left, t.dim);
+                self.g.text(&self.status.clone(), Rect::new(brand_x + if name { 80.0 } else { 24.0 }, 0.0, sr.l - 16.0, TOP), 12.0, NORMAL, Align::Left, t.dim);
             }
         }
         // search box frame (the EDIT control sits inside)
@@ -779,7 +785,7 @@ impl App {
         let l = self.list();
         let n = self.lib.visible.len();
         self.lib_header();
-        if self.lib.albums.is_empty() && self.lib.tab != crate::library::LibTab::Radio {
+        if self.lib.albums.is_empty() {
             self.g.text(tr("Your library looks empty"), Rect::new(l.l, l.cy() - 40.0, l.r, l.cy()), 17.0, SEMIBOLD, Align::Center, t.dim);
             self.g.text(tr("Add your music folders and albums show up here as a grid"), Rect::new(l.l, l.cy() - 6.0, l.r, l.cy() + 16.0), 13.0, NORMAL, Align::Center, t.faint);
             let b = self.lib_setup_rect();
@@ -788,11 +794,7 @@ impl App {
             return;
         }
         if self.lib_group_list() {
-            if self.lib.tab == crate::library::LibTab::Radio {
-                self.radio_view(dirty);
-            } else {
-                self.lib_groups_view(dirty);
-            }
+            self.lib_groups_view(dirty);
             self.scrollbar_view();
             return;
         }

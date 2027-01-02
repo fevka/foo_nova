@@ -399,8 +399,7 @@ impl App {
             Cmd::Stations => {
                 self.queue_show(false);
                 self.set_mode(Mode::Full);
-                self.set_view(View::Library);
-                self.lib_set_tab(crate::library::LibTab::Radio);
+                self.set_view(View::Radio);
             }
             Cmd::Love => self.love_playing(),
             Cmd::Queue => {

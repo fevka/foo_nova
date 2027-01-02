@@ -20,10 +20,11 @@ pub enum Stop {
     List,
 }
 /// Tab order: top bar left to right, the list, the artist info button, then the bottom bar left to right.
-pub const STOPS: [Stop; 19] = [
+pub const STOPS: [Stop; 20] = [
     Stop::Btn(Hit::Menu),
     Stop::Btn(Hit::ViewTab(View::Playlist)),
     Stop::Btn(Hit::ViewTab(View::Library)),
+    Stop::Btn(Hit::ViewTab(View::Radio)),
     Stop::Btn(Hit::ViewTab(View::Visual)),
     Stop::Search,
     Stop::Btn(Hit::Theme),
@@ -562,8 +563,8 @@ mod tests {
         assert_eq!(next_stop(None, true, n), n - 1);
         assert_eq!(next_stop(Some(n - 1), false, n), 0);
         assert_eq!(next_stop(Some(0), true, n), n - 1);
-        assert_eq!(next_stop(Some(3), false, n), 4);
-        assert_eq!(STOPS[4], Stop::Search);
+        assert_eq!(next_stop(Some(4), false, n), 5);
+        assert_eq!(STOPS[5], Stop::Search);
         // every stop once
         assert!((0..n).all(|i| (0..n).filter(|&j| STOPS[j] == STOPS[i]).count() == 1));
     }

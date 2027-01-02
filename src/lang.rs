@@ -102,6 +102,14 @@ fn parse(text: &str) -> impl Iterator<Item = (&str, &str)> {
         .filter(|(k, v)| !k.is_empty() && !v.is_empty())
 }
 
+pub fn code() -> String {
+    CODE.read().map(|c| c.clone()).unwrap_or_default()
+}
+#[cfg(test)]
+pub fn choices_builtin() -> impl Iterator<Item = &'static str> {
+    BUILTIN.iter().map(|b| b.0)
+}
+
 /// Choices for the settings page: auto, English, the built-in ones, then every other .lang file. Writes the
 /// translation template the first time so anyone can start a new language from it.
 pub fn choices() -> Vec<(String, String)> {
@@ -715,11 +723,18 @@ pub static TR: &[(&str, &str)] = &[
     // Last.fm, internet radio
     ("Radio", "Radyo"),
     ("Internet radio", "İnternet radyosu"),
-    ("Finds stations through radio-browser.info. What you search for goes there, and only while the Library's Radio tab is open.", "İstasyonları radio-browser.info üzerinden bulur. Aradığın metin oraya gider, o da yalnızca Kütüphane'deki Radyo sekmesi açıkken."),
+    ("Finds stations through radio-browser.info. What you search for goes there, and only while the Radio tab is open.", "İstasyonları radio-browser.info üzerinden bulur. Aradığın metin oraya gider, o da yalnızca Radyo sekmesi açıkken."),
     ("Switch on", "Aç"),
     ("Searching stations…", "İstasyonlar aranıyor…"),
     ("No stations found", "İstasyon bulunamadı"),
     ("radio-browser.info could not be reached. Click the Radio tab to try again.", "radio-browser.info adresine ulaşılamadı. Yeniden denemek için Radyo sekmesine tıkla."),
+    ("Popular", "Popüler"),
+    ("Trending", "Yükselen"),
+    ("Top rated", "En beğenilen"),
+    ("Favourites", "Favoriler"),
+    ("All languages", "Tüm diller"),
+    ("No stations found in this language", "Bu dilde istasyon bulunamadı"),
+    ("No favourites yet. Click the star of a station to keep it here.", "Henüz favori yok. Bir istasyonu burada saklamak için yıldızına tıkla."),
     ("Add to favourites", "Favorilere ekle"),
     ("Remove from favourites", "Favorilerden çıkar"),
     ("Copy address", "Adresi kopyala"),

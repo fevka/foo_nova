@@ -33,7 +33,7 @@ pub struct Svc {
     pub lb_on: bool,
     pub lb_token: String,
     pub lastfm: crate::lastfm::LastFm,
-    /// The Library's Radio tab may ask radio-browser.info (radio.rs).
+    /// The Radio tab may ask radio-browser.info (radio.rs).
     pub radio_on: bool,
     pub update_on: bool,
     /// "Find cover online" in the album and cover menus (cover.rs).

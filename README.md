@@ -78,8 +78,9 @@ repaints only what changed.
   foo_playcount installed, that component's numbers are shown instead.
 - **Rediscover** (Library tab): up to 100 tracks a day: favourites (played twice or rated 4+) you have not heard
   for half a year, and tracks you never played.
-- **Internet radio** (Library tab, off until you switch it on): search the free radio-browser.info directory by name or
-  tag, star favourites, double-click to play. Stations go into a playlist named *Radio*.
+- **Internet radio** (its own tab in the top bar, off until you switch it on): *Popular*, *Trending*, *Top rated* and
+  *Favourites*, in the language you choose (42 languages; Nova's own language at first). Search the free
+  radio-browser.info directory by name or tag, double-click to play. Stations go into a playlist named *Radio*.
 - **Library health** (Library tab): albums without a cover, ReplayGain, year or genre, and lossy files under
   192 kbps. It only shows them; no file is changed.
 - **Listening card** (☰ > Listening card): the last 7 days, 30 days or 12 months as one picture to share: time,
@@ -192,7 +193,7 @@ Uninstall: remove Nova on the Components page and choose another interface modul
 | Where | What |
 |---|---|
 | ☰ (top left) | foobar2000's full main menu, themes, window modes, **Settings** |
-| Top tabs | Playlist · Library · Visuals |
+| Top tabs | Playlist · Library · Radio · Visuals |
 | Bottom bar | spectrum, playback order and sleep timer, previous / play / next / stop, equalizer, output device, volume, seek bar |
 
 ### Keyboard
@@ -310,7 +311,7 @@ or your own network.
 | Lyrics search | only when you ask | Right-click the lyrics > Search lyrics online / Use another result | The artist and title you enter (or those of the track), to `lrclib.net`. |
 | Scrobbling | off | Settings > Services > Scrobble to ListenBrainz | Artist, title, album and length of the track, the time it started and your token, to `api.listenbrainz.org`. |
 | Last.fm | off | Settings > Services > Scrobble to Last.fm | The same track data with your own API key and session, to `ws.audioscrobbler.com`. *Connect* opens `www.last.fm` in your browser. |
-| Internet radio | off | Settings > Services > Internet radio, or the button in the Library's Radio tab | Only while that tab is open: your search text to a `radio-browser.info` server. Playing connects to the station itself. |
+| Internet radio | off | Settings > Services > Internet radio, or the button in the Radio tab | Only while that tab is open: your search text and the chosen language to a `radio-browser.info` server. Playing connects to the station itself. |
 | Update check | off | Settings > Services > Check for updates | One request a day at start-up to `api.github.com` for Nova's newest release tag. No data about you or your music. |
 | Cover search | off | Settings > Services > Find covers online | Only when you click *Find cover online*: the album artist and title to `musicbrainz.org` (at most one request a second), then the chosen release id to `coverartarchive.org`. |
 | Artist info | off | Settings > Services > Artist info from Wikipedia | The name of the playing artist, to `en.wikipedia.org`, only when you press the **i**; the photo comes from `thumb.wikimedia.org` or `upload.wikimedia.org`. |

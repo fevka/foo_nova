@@ -80,8 +80,9 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
   başlar. foo_playcount kuruluysa onun sayıları gösterilir.
 - **Yeniden keşfet** (Kütüphane sekmesi): her gün en çok 100 parça: yarım yıldır dinlemediğin favoriler (iki kez
   çalınmış ya da 4+ yıldızlı) ve hiç çalmadıkların.
-- **İnternet radyosu** (Kütüphane sekmesi, sen açana kadar kapalı): ücretsiz radio-browser.info dizininde ada ya da
-  etikete göre ara, favorileri yıldızla, çift tıkla çal. İstasyonlar *Radio* adlı çalma listesine eklenir.
+- **İnternet radyosu** (üst çubukta kendi sekmesi var, sen açana kadar kapalı): *Popüler*, *Yükselen*, *En beğenilen* ve
+  *Favoriler*, seçtiğin dilde (42 dil; başta Nova'nın dili). Ücretsiz radio-browser.info dizininde ada ya da etikete
+  göre ara, çift tıkla çal. İstasyonlar *Radio* adlı çalma listesine eklenir.
 - **Kütüphane sağlığı** (Kütüphane sekmesi): kapağı, ReplayGain'i, yılı ya da türü eksik albümler ve 192 kbps
   altındaki kayıplı dosyalar. Yalnızca gösterir, hiçbir dosyayı değiştirmez.
 - **Dinleme kartı** (☰ > Dinleme kartı): son 7 gün, 30 gün ya da 12 ay, paylaşılacak tek bir resimde: süre,
@@ -196,7 +197,7 @@ Kaldırma: Components sayfasında Nova'yı kaldır ve başka bir arayüz modül�
 | Nerede | Ne |
 |---|---|
 | ☰ (sol üst) | foobar2000'in tam ana menüsü, temalar, pencere modları, **Ayarlar** |
-| Üst sekmeler | Playlist · Kütüphane · Görsel |
+| Üst sekmeler | Playlist · Kütüphane · Radyo · Görsel |
 | Alt çubuk | spektrum, çalma sırası ve uyku zamanlayıcısı, önceki / oynat / sonraki / dur, ekolayzır, çıkış aygıtı, ses, seekbar |
 
 ### Klavye
@@ -315,7 +316,7 @@ kumanda) bilgisayarında ya da kendi ağında kalır.
 | Şarkı sözü arama | yalnızca istediğinde | Sözlere sağ tık > Şarkı sözünü internette ara / Başka bir sonuç kullan | Yazdığın (ya da parçanın) sanatçı ve adı, `lrclib.net` adresine. |
 | Scrobble | kapalı | Ayarlar > Servisler > ListenBrainz'e scrobble et | Parçanın sanatçısı, adı, albümü, süresi, başladığı an ve anahtarın, `api.listenbrainz.org` adresine. |
 | Last.fm | kapalı | Ayarlar > Servisler > Last.fm'e scrobble et | Aynı parça bilgisi, kendi API anahtarın ve oturumunla `ws.audioscrobbler.com` adresine. *Bağlan*, tarayıcında `www.last.fm` sayfasını açar. |
-| İnternet radyosu | kapalı | Ayarlar > Servisler > İnternet radyosu ya da Kütüphane'nin Radyo sekmesindeki düğme | Yalnızca o sekme açıkken: aradığın metin bir `radio-browser.info` sunucusuna. Çalınca istasyonun kendisine bağlanılır. |
+| İnternet radyosu | kapalı | Ayarlar > Servisler > İnternet radyosu ya da Radyo sekmesindeki düğme | Yalnızca o sekme açıkken: aradığın metin ve seçtiğin dil bir `radio-browser.info` sunucusuna. Çalınca istasyonun kendisine bağlanılır. |
 | Güncelleme denetimi | kapalı | Ayarlar > Servisler > Güncellemeleri denetle | Günde bir kez, açılışta `api.github.com` adresine Nova'nın en yeni sürüm etiketi sorulur. Sen ya da müziğin hakkında veri gitmez. |
 | Kapak arama | kapalı | Ayarlar > Servisler > Kapakları internette bul | Yalnızca *Kapağı internette bul*'a tıkladığında: albüm sanatçısı ve albüm adı `musicbrainz.org` adresine (saniyede en çok bir istek), sonra seçilen sürüm kimliği `coverartarchive.org` adresine. |
 | Sanatçı bilgisi | kapalı | Ayarlar > Servisler > Wikipedia'dan sanatçı bilgisi | Yalnızca **i** düğmesine basınca çalan sanatçının adı, `en.wikipedia.org` adresine; fotoğraf `thumb.wikimedia.org` ya da `upload.wikimedia.org` adresinden gelir. |

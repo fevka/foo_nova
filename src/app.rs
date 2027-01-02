@@ -39,6 +39,8 @@ const FADE_MS: f32 = 700.0;
 pub enum View {
     Playlist,
     Library,
+    /// Internet radio (radio.rs).
+    Radio,
     Visual,
 }
 
@@ -82,7 +84,10 @@ pub enum Hit {
     LibSort,
     /// Row of a Library group list (index into gvisible).
     Group(usize),
-    /// The favourite star of a station in the Library's Radio tab.
+    /// Radio view: a section chip, the language button, a station and its favourite star.
+    RadioTab(usize),
+    RadioLang,
+    Radio(usize),
     RadioStar(usize),
     /// A star of a playlist line / of the now-playing panel (1..=5).
     Rate(usize, u8),
@@ -103,7 +108,7 @@ pub enum Hit {
 }
 impl Hit {
     pub fn clickable(self) -> bool {
-        !matches!(self, Hit::None | Hit::Line(_) | Hit::Album(_) | Hit::Group(_) | Hit::Scrollbar | Hit::QueueRow(_))
+        !matches!(self, Hit::None | Hit::Line(_) | Hit::Album(_) | Hit::Group(_) | Hit::Radio(_) | Hit::Scrollbar | Hit::QueueRow(_))
     }
 }
 
@@ -122,6 +127,8 @@ pub enum PopKind {
     Signal,
     /// Results of a lyrics search.
     Lyrics,
+    /// The language of the radio stations.
+    RadioLang,
 }
 
 pub struct Pop {
@@ -571,7 +578,7 @@ impl App {
             row_tf: Script::compile(crate::cols::ROW_BASE),
             cols: Vec::new(),
             np_tf: Script::compile(
-                "$if2(%title%,%filename%)\t[%artist%]\t$if2(%album%,$directory(%path%))\t$if2(%album artist%,[%artist%])\t[%date%]\t[%codec%]\t[%__bitspersample%]\t[%samplerate%]\t[%bitrate%]\t[%channels%]\t[%length_seconds_fp%]\t%path%\t[%rating%]\t[%lyrics%][%unsyncedlyrics%]",
+                "$if($strstr(%path%,'://'),[$meta(title)],$if2(%title%,%filename%))\t[%artist%]\t$if2(%album%,$if($strstr(%path%,'://'),,$directory(%path%)))\t$if2(%album artist%,[%artist%])\t[%date%]\t[%codec%]\t[%__bitspersample%]\t[%samplerate%]\t[%bitrate%]\t[%channels%]\t[%length_seconds_fp%]\t%path%\t[%rating%]\t[%lyrics%][%unsyncedlyrics%]",
             ),
             lib_tf: Script::compile(
                 "$if2(%album artist%,[%artist%])\t$if2(%album%,$directory(%path%))\t[%date%]\t$num(%discnumber%,2)$num(%tracknumber%,3)%path%\t%path%\t$meta_sep(genre,';')\t[%added%]",
@@ -798,9 +805,10 @@ impl App {
             Hit::WinMin => Rect::xywh(self.w - CAPTION_W + 4.0, 11.0, 36.0, 36.0),
             Hit::WinMax => Rect::xywh(self.w - CAPTION_W + 44.0, 11.0, 36.0, 36.0),
             Hit::WinClose => Rect::xywh(self.w - CAPTION_W + 84.0, 11.0, 36.0, 36.0),
-            Hit::ViewTab(View::Playlist) => Rect::xywh(62.0, 13.0, 124.0, 32.0),
-            Hit::ViewTab(View::Library) => Rect::xywh(190.0, 13.0, 110.0, 32.0),
-            Hit::ViewTab(View::Visual) => Rect::xywh(304.0, 13.0, 100.0, 32.0),
+            Hit::ViewTab(View::Playlist) => Rect::xywh(62.0, 13.0, 106.0, 32.0),
+            Hit::ViewTab(View::Library) => Rect::xywh(170.0, 13.0, 98.0, 32.0),
+            Hit::ViewTab(View::Radio) => Rect::xywh(270.0, 13.0, 78.0, 32.0),
+            Hit::ViewTab(View::Visual) => Rect::xywh(350.0, 13.0, 100.0, 32.0),
             Hit::LibMode(i) => self.lib_mode_rect(i),
             Hit::VisMode(i) => self.vis_chip(i),
             Hit::NpArtist => self.bio_chip().unwrap_or_default(),
@@ -825,7 +833,7 @@ impl App {
         Rect::new(20.0, self.h - BOTTOM + 16.0, self.side_w() - 20.0, self.h - 16.0)
     }
     pub fn search_rect(&self) -> Rect {
-        Rect::new((self.w - 330.0 - CAPTION_W).max(420.0), 12.0, self.w - 62.0 - CAPTION_W, 46.0)
+        Rect::new((self.w - 330.0 - CAPTION_W).max(468.0), 12.0, self.w - 62.0 - CAPTION_W, 46.0)
     }
 
     // ---------- invalidation ----------
@@ -1196,7 +1204,7 @@ impl App {
             tech.push(format!("{} kbps", get(8)));
         }
         let handle = pb.now_playing().unwrap_or(Ptr::null());
-        let np = NowPlaying {
+        let mut np = NowPlaying {
             title: get(0),
             artist: get(1),
             album: get(2),
@@ -1208,6 +1216,15 @@ impl App {
             valid: true,
             rating: crate::stats::stars(&get(12)),
         };
+        if np.path.contains("://") {
+            // a stream's address says nothing: the station's name as the title, or under the song it announces
+            let name = self.radio_name(&np.path);
+            if np.title.is_empty() {
+                np.title = name;
+            } else if np.album.is_empty() {
+                np.album = name;
+            }
+        }
         let changed = np.path != self.np.path;
         let tag_lyrics = get(13);
         self.stats.probe(&handle);
@@ -1498,6 +1515,7 @@ impl App {
             View::Library if self.lib.open.is_some() => ALBUM_HEAD + self.lib.rows.len() as f32 * ALBUM_ROW + 16.0,
             View::Library if self.lib_group_list() => self.lib.gvisible.len() as f32 * crate::library::GROUP_ROW + 16.0,
             View::Library => self.lib_rows() as f32 * self.lib_row_h() + self.lib_geom().2,
+            View::Radio => self.radio.rows.len() as f32 * crate::library::GROUP_ROW + 16.0,
             View::Visual => 0.0,
         }
     }
@@ -1506,6 +1524,7 @@ impl App {
             View::Playlist if self.queue.open => self.queue.scroll,
             View::Playlist => self.pl.scroll,
             View::Library => self.lib.scroll,
+            View::Radio => self.radio.scroll,
             View::Visual => 0.0,
         }
     }
@@ -1516,6 +1535,7 @@ impl App {
             View::Playlist if self.queue.open => self.queue.scroll = v,
             View::Playlist => self.pl.scroll = v,
             View::Library => self.lib.scroll = v,
+            View::Radio => self.radio.scroll = v,
             View::Visual => {}
         }
     }
@@ -1975,7 +1995,7 @@ impl App {
                 return p.item_at(y).map_or(Hit::None, Hit::PopItem);
             }
         }
-        for h in [Hit::Menu, Hit::Theme, Hit::WinMin, Hit::WinMax, Hit::WinClose, Hit::ViewTab(View::Playlist), Hit::ViewTab(View::Library), Hit::ViewTab(View::Visual), Hit::Prev, Hit::Play, Hit::Next, Hit::Stop, Hit::Order, Hit::Eq, Hit::Device, Hit::Mute] {
+        for h in [Hit::Menu, Hit::Theme, Hit::WinMin, Hit::WinMax, Hit::WinClose, Hit::ViewTab(View::Playlist), Hit::ViewTab(View::Library), Hit::ViewTab(View::Radio), Hit::ViewTab(View::Visual), Hit::Prev, Hit::Play, Hit::Next, Hit::Stop, Hit::Order, Hit::Eq, Hit::Device, Hit::Mute] {
             if self.btn(h).contains(x, y) {
                 return h;
             }
@@ -2020,6 +2040,11 @@ impl App {
                 return h;
             }
         }
+        if self.view == View::Radio {
+            if let Some(h) = self.radio_head_hit(x, y) {
+                return h;
+            }
+        }
         if self.np.valid && self.sig_btn.w() > 0.0 && self.side().contains(x, y) && self.sig_btn.inset(-4.0, -4.0).contains(x, y) {
             return Hit::Signal;
         }
@@ -2053,7 +2078,7 @@ impl App {
                 }
                 View::Library if self.lib_group_list() => {
                     if let Some(i) = self.group_at(y) {
-                        return self.radio_hit(i, x, y).unwrap_or(Hit::Group(i));
+                        return Hit::Group(i);
                     }
                 }
                 View::Library if self.lib.open.is_some() => {
@@ -2077,10 +2102,15 @@ impl App {
                         }
                     }
                 }
+                View::Radio => {
+                    if let Some(h) = self.radio_hit(x, y) {
+                        return h;
+                    }
+                }
                 View::Visual => {}
             }
         }
-        if self.view == View::Library && (self.radio_off() || (self.lib.albums.is_empty() && self.lib.tab != crate::library::LibTab::Radio)) && self.lib_setup_rect().contains(x, y) {
+        if (self.radio_off() || (self.view == View::Library && self.lib.albums.is_empty())) && self.lib_setup_rect().contains(x, y) {
             return Hit::LibSetup;
         }
         Hit::None
@@ -2224,6 +2254,7 @@ impl App {
                 let n = if self.stats.added { 4 } else { 3 };
                 items = (0..n).map(|i| (crate::lang::tr(crate::library::SORTS[i]).to_string(), i as u32 == self.lib.sort)).collect();
             }
+            PopKind::RadioLang => items = self.radio_lang_rows(),
             PopKind::Signal => items = self.signal_rows(),
             PopKind::Lyrics => items = self.lyrics_pop_rows(),
             PopKind::Device => {
@@ -2243,6 +2274,9 @@ impl App {
         } else if kind == PopKind::LibSort {
             let b = self.lib_sort_rect();
             Rect::new(b.l, b.b + 6.0, b.l + 200.0, b.b + 6.0 + h)
+        } else if kind == PopKind::RadioLang {
+            let b = self.radio_lang_rect();
+            Rect::new(b.r - 220.0, b.b + 6.0, b.r, (b.b + 6.0 + h).min(self.h - BOTTOM - 6.0))
         } else if kind == PopKind::Signal {
             // drops down from the icon, over the lyrics
             let (b, w) = (self.sig_btn, 450.0f32);
@@ -2307,6 +2341,7 @@ impl App {
                 }
             }
             PopKind::Signal => {}
+            PopKind::RadioLang => self.radio_lang_pick(i),
             PopKind::Lyrics => self.run_later(crate::palette::Cmd::LyricsPick(i)), // saving may ask something
             PopKind::LibSort => {
                 self.lib.sort = i as u32;
@@ -2347,7 +2382,9 @@ impl App {
                 }
             }
             Hit::Signal => self.invalidate(self.sig_btn.inset(-6.0, -6.0)),
-            Hit::Group(i) | Hit::RadioStar(i) => self.invalidate(self.group_row_rect(i)),
+            Hit::Group(i) => self.invalidate(self.group_row_rect(i)),
+            Hit::Radio(i) | Hit::RadioStar(i) => self.invalidate(self.radio_row_rect(i)),
+            Hit::RadioTab(_) | Hit::RadioLang => self.invalidate(Rect::new(self.main().l, self.main().t, self.main().r, self.list().t)),
             Hit::LibTab(_) | Hit::LibSort => self.invalidate(Rect::new(self.main().l, self.main().t, self.main().r, self.main().t + crate::library::HEAD)),
             Hit::Album(_) | Hit::Scrollbar | Hit::PlTab(_) | Hit::NewPl | Hit::LibSetup | Hit::LibBack | Hit::AlbumPlay | Hit::AlbumTrack(_) | Hit::QueueRow(_) | Hit::QueueClear | Hit::ColHead(_) => self.invalidate(self.main()),
             Hit::None | Hit::Cover => {}
@@ -2438,7 +2475,7 @@ impl App {
                 self.pl_start_rename(i); // the first click of the double-click opened the list
                 return None;
             }
-            if matches!((h, was), (Hit::Order, Some(PopKind::Order | PopKind::Sleep)) | (Hit::Device, Some(PopKind::Device)) | (Hit::PlTab(_), Some(PopKind::Playlists | PopKind::Deleted)) | (Hit::LibSort, Some(PopKind::LibSort)) | (Hit::Signal, Some(PopKind::Signal))) || !h.clickable() {
+            if matches!((h, was), (Hit::Order, Some(PopKind::Order | PopKind::Sleep)) | (Hit::Device, Some(PopKind::Device)) | (Hit::PlTab(_), Some(PopKind::Playlists | PopKind::Deleted)) | (Hit::LibSort, Some(PopKind::LibSort)) | (Hit::RadioLang, Some(PopKind::RadioLang)) | (Hit::Signal, Some(PopKind::Signal))) || !h.clickable() {
                 return None;
             }
         }
@@ -2572,6 +2609,13 @@ impl App {
             }
             Hit::LibSetup if self.radio_off() => self.radio_set(true),
             Hit::LibSetup => fb::library_preferences(),
+            Hit::RadioTab(i) => self.radio_section(i),
+            Hit::RadioLang => self.open_pop(PopKind::RadioLang),
+            Hit::Radio(i) if dbl => self.radio_play(i),
+            Hit::Radio(i) => {
+                self.radio.sel = Some(i);
+                self.invalidate(self.main());
+            }
             Hit::RadioStar(i) => {
                 if let Some(s) = self.radio.rows.get(i).cloned() {
                     self.radio_star(&s);
@@ -2807,9 +2851,9 @@ impl App {
                     return Some(Popup::LibMenu(p.x, p.y, LibTarget::Track(ai, i)));
                 }
             }
-            Hit::Group(i) | Hit::RadioStar(i) if self.lib.tab == crate::library::LibTab::Radio => {
+            Hit::Radio(i) | Hit::RadioStar(i) => {
                 if let Some(s) = self.radio.rows.get(i).cloned() {
-                    self.lib.sel = Some(i);
+                    self.radio.sel = Some(i);
                     self.invalidate(self.main());
                     return Some(Popup::RadioMenu(p.x, p.y, s));
                 }
@@ -3019,6 +3063,7 @@ impl App {
             let step = match self.view {
                 View::Playlist => ROW_H * 3.0,
                 View::Library => (self.lib_row_h() * 0.5).max(60.0),
+                View::Radio => crate::library::GROUP_ROW * 3.0,
                 View::Visual => 0.0,
             };
             self.set_scroll(self.scroll() - delta as f32 / 120.0 * step);
@@ -3043,6 +3088,7 @@ impl App {
             VK_ESCAPE if self.pop.is_some() => self.close_pop(),
             VK_ESCAPE | 0x08 if self.view == View::Library && (self.lib.open.is_some() || self.lib.group.is_some()) => self.lib_back(), // Esc / Backspace
             _ if self.view == View::Library && self.mode == Mode::Full && !ctrl && self.lib_key(vk) => {}
+            _ if self.view == View::Radio && self.mode == Mode::Full && self.pop.is_none() && !ctrl && self.radio_key(vk) => {}
             VK_ESCAPE if self.mode != Mode::Full => self.set_mode(Mode::Full),
             VK_F11 => self.set_mode(if self.mode == Mode::Tv { Mode::Full } else { Mode::Tv }),
             0x71 if list => self.pl_start_rename(self.pl.playlist), // F2
@@ -3129,10 +3175,10 @@ impl App {
 
     /// Enter in the search box: play the first match.
     pub fn play_first_match(&mut self) {
+        if self.view == View::Radio {
+            return self.radio_play(0);
+        }
         if self.view == View::Library {
-            if self.lib.tab == crate::library::LibTab::Radio {
-                return self.radio_play(0);
-            }
             if let Some(&ai) = self.lib.visible.first() {
                 self.play_album(ai, 0);
             }
@@ -3157,13 +3203,14 @@ impl App {
             self.view = v;
             if v == View::Library {
                 self.build_library();
-                if self.lib.tab == crate::library::LibTab::Radio {
-                    self.lib_refilter(); // what was searched meanwhile
-                }
             }
             self.update_timer();
             self.save_config();
             self.invalidate_all();
+        }
+        if v == View::Radio {
+            self.radio_refresh(); // what was searched meanwhile; a second click on the tab asks again after a failure
+            self.invalidate(self.main());
         }
     }
 
@@ -3180,6 +3227,7 @@ impl App {
         if self.lib.built {
             self.filter_library();
         }
+        self.radio_refresh();
         self.invalidate(self.main());
     }
 
@@ -3292,6 +3340,7 @@ impl App {
                 }
                 Some(("lib_mode", v)) => self.lib_mode = v.parse().unwrap_or(0).min(2),
                 Some(("lib_view", v)) => self.lib_load_cfg(v),
+                Some(("radio_view", v)) => self.radio_load_cfg(v),
                 Some(("vis_mode", v)) => self.vis.mode = v.parse().unwrap_or(0).min(crate::vis::MODES.len() as u32 - 1),
                 Some(("web_on", v)) => self.web_on = v == "1",
                 Some(("spectrum", v)) => self.show_spectrum = v == "1",
@@ -3357,7 +3406,8 @@ impl App {
                 match self.view {
                     View::Library => "library",
                     View::Visual => "visual",
-                    View::Playlist => "playlist",
+                    // not "radio": a start of the player must not ask the internet for stations
+                    View::Playlist | View::Radio => "playlist",
                 },
                 self.show_spectrum as u8,
                 self.theme_name,
@@ -3379,7 +3429,7 @@ impl App {
                 self.close_min as u8,
                 self.ov.save(),
                 self.lang,
-                format_args!("{}\nlib_view={}", self.lib_mode, self.lib_cfg()), // own line, the format string above stays as it is
+                format_args!("{}\nlib_view={}\nradio_view={}", self.lib_mode, self.lib_cfg(), self.radio_cfg()), // own line, the format string above stays as it is
                 self.vis.mode,
                 self.web_on as u8,
                 self.req_cooldown_s,
