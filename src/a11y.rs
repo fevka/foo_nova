@@ -131,7 +131,7 @@ impl App {
             self.hover = Hit::PopItem(next);
             if let Some(p) = self.pop.as_mut() {
                 let r = p.row(next);
-                p.scroll = (p.scroll + (r.b - rect.b + 6.0).max(0.0) - (rect.t + 6.0 - r.t).max(0.0)).clamp(0.0, p.max_scroll());
+                p.scroll = (p.scroll + (r.b - rect.b + 6.0).max(0.0) - (rect.t + p.head + 6.0 - r.t).max(0.0)).clamp(0.0, p.max_scroll());
             }
             self.invalidate(rect);
             return Some(None);

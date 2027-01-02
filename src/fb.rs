@@ -215,6 +215,8 @@ const PLAYBACK_CONTROL: Guid = Guid::new(0xbf803668, 0x2977, 0x4c71, [0xb9, 0xab
 const PLAY_CALLBACK_MANAGER: Guid = Guid::new(0x78bcbfa1, 0xdfb9, 0x487f, [0xab, 0x16, 0xcd, 0x82, 0xbf, 0x90, 0xcc, 0xf7]);
 const TITLEFORMAT_COMPILER: Guid = Guid::new(0x3f7674ab, 0x044c, 0x4796, [0x88, 0x01, 0x6c, 0x44, 0x3c, 0x24, 0x4d, 0x88]);
 const PLAYLIST_MANAGER: Guid = Guid::new(0xd8d51855, 0xd79d, 0x49b8, [0x97, 0xa8, 0x06, 0x57, 0x85, 0xfa, 0x24, 0x26]);
+const PLAYLIST_MANAGER_V3: Guid = Guid::new(0x3b6575c8, 0x021a, 0x4474, [0xbb, 0x60, 0x6c, 0xfc, 0xfe, 0x33, 0xc3, 0x4f]);
+const PLAYLIST_MANAGER_V5: Guid = Guid::new(0xb1e55754, 0x54f5, 0x4001, [0x93, 0x34, 0x88, 0x78, 0xf7, 0xb5, 0xdd, 0x01]);
 const LIBRARY_MANAGER: Guid = Guid::new(0xfebd85b5, 0xc12d, 0x45b5, [0xb5, 0x5d, 0x0d, 0x3f, 0x43, 0x2b, 0x0c, 0x6b]);
 const MAINMENU_MANAGER: Guid = Guid::new(0x350b3ea8, 0x6b3e, 0x4346, [0xb6, 0xd2, 0x79, 0x9e, 0x98, 0xef, 0xc9, 0x20]);
 const MENU_ITEM_RESOLVER: Guid = Guid::new(0xac70ecdc, 0x0e1d, 0x4db2, [0x9c, 0xd0, 0xc9, 0xb8, 0xa9, 0xcd, 0x28, 0xfa]);
@@ -1241,10 +1243,17 @@ static HL_VTBL: ListVtbl = ListVtbl { get_count: hl_count, get_item_ex: hl_item 
 
 // ---------- pfc::list_base_t<t_playback_queue_item> (ours, filled by queue_get_contents) ----------
 /// One queue entry; `pl` and `item` are usize::MAX for a track queued without a playlist position.
+/// The core clears only one of them when the playlist is deleted (`pl`) or undone (`item`) afterwards.
 pub struct QItem {
     pub handle: Ptr,
     pub pl: usize,
     pub item: usize,
+}
+impl QItem {
+    /// It still has a place in a playlist.
+    pub fn placed(&self) -> bool {
+        self.pl != usize::MAX && self.item != usize::MAX
+    }
 }
 /// t_playback_queue_item as the core sees it (playlist.h:69): metadb_handle_ptr, playlist, item.
 #[repr(C)]
@@ -1436,6 +1445,37 @@ impl Playlists {
     pub fn rename(&self, pl: usize, name: &str) -> bool {
         unsafe { svc!(self.0, 22, (usize, *const u8, usize) -> bool, pl, name.as_ptr(), name.len()) }
     }
+    /// A lasting id of every playlist (playlist_manager_v5 slot 73: playlist_get_guid), as hex.
+    pub fn guids(&self) -> Vec<Option<String>> {
+        let v5 = query(&self.0, &PLAYLIST_MANAGER_V5);
+        let hex = |p: &Ptr, i: usize| {
+            let mut g = Guid::new(0, 0, 0, [0; 8]);
+            unsafe { svc!(p, 73, (*mut Guid, usize) -> *mut Guid, &mut g, i) };
+            format!("{:08x}{:04x}{:04x}{:016x}", g.d1, g.d2, g.d3, u64::from_be_bytes(g.d4))
+        };
+        (0..self.count()).map(|i| v5.as_ref().map(|p| hex(p, i))).collect()
+    }
+    /// Deleted playlists the core still keeps: (id, name) (playlist_manager_v3 slots 65 recycler_get_count,
+    /// 67 recycler_get_name, 68 recycler_get_id).
+    pub fn recycler(&self) -> Vec<(u32, String)> {
+        let Some(p) = query(&self.0, &PLAYLIST_MANAGER_V3) else { return Vec::new() };
+        let mut s = PfcStr::new();
+        (0..unsafe { svc!(p, 65, () -> usize) })
+            .map(|i| unsafe {
+                s.clear();
+                svc!(p, 67, (usize, *mut c_void) -> (), i, s.ptr());
+                (svc!(p, 68, (usize) -> u32, i), s.as_str().to_string())
+            })
+            .collect()
+    }
+    /// Brings a deleted playlist back (slot 70: recycler_restore); false when the recycler no longer has it.
+    pub fn recycler_restore(&self, id: u32) -> bool {
+        let Some(i) = self.recycler().iter().position(|r| r.0 == id) else { return false };
+        query(&self.0, &PLAYLIST_MANAGER_V3).is_some_and(|p| {
+            unsafe { svc!(p, 70, (usize) -> (), i) };
+            true
+        })
+    }
     pub fn undo_backup(&self, pl: usize) {
         unsafe { svc!(self.0, 23, (usize) -> (), pl) }
     }
@@ -1533,7 +1573,7 @@ impl Playlists {
     pub fn queue_set(&self, items: &[QItem]) {
         self.queue_remove(&Bits::new(BitsKind::All(true)));
         for q in items {
-            if q.pl != usize::MAX {
+            if q.placed() {
                 self.queue_add(q.pl, q.item);
             } else {
                 self.queue_add_handle(&q.handle);

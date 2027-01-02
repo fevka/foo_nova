@@ -596,4 +596,13 @@ pub static T: &[(&str, &str)] = &[
     ("Last.fm has ended the connection. Connect again in the settings.", "Last.fm 已结束连接。请在设置中重新连接。"),
     ("Love this track on Last.fm", "在 Last.fm 上标记喜欢此曲目"),
     ("Loved on Last.fm", "已在 Last.fm 上标记喜欢"),
+    ("Type to find a playlist", "输入以查找播放列表"),
+    ("No playlist matches", "没有匹配的播放列表"),
+    ("Deleted playlists", "已删除的播放列表"),
+    ("Move to folder", "移动到文件夹"),
+    ("New folder", "新建文件夹"),
+    ("No folder", "不放入文件夹"),
+    ("Rename folder", "重命名文件夹"),
+    ("Remove folder (its playlists stay)", "移除文件夹（保留其中的播放列表）"),
+    ("Disc {n}", "碟 {n}"),
 ];

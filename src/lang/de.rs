@@ -596,4 +596,13 @@ pub static T: &[(&str, &str)] = &[
     ("Last.fm has ended the connection. Connect again in the settings.", "Last.fm hat die Verbindung beendet. In den Einstellungen erneut verbinden."),
     ("Love this track on Last.fm", "Titel auf Last.fm als Lieblingslied markieren"),
     ("Loved on Last.fm", "Auf Last.fm als Lieblingslied markiert"),
+    ("Type to find a playlist", "Tippen, um eine Playlist zu finden"),
+    ("No playlist matches", "Keine passende Playlist"),
+    ("Deleted playlists", "Gelöschte Playlists"),
+    ("Move to folder", "In Ordner verschieben"),
+    ("New folder", "Neuer Ordner"),
+    ("No folder", "Kein Ordner"),
+    ("Rename folder", "Ordner umbenennen"),
+    ("Remove folder (its playlists stay)", "Ordner entfernen (Playlists bleiben)"),
+    ("Disc {n}", "CD {n}"),
 ];

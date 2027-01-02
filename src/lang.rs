@@ -746,6 +746,15 @@ pub static TR: &[(&str, &str)] = &[
     ("Last.fm has ended the connection. Connect again in the settings.", "Last.fm bağlantıyı sonlandırdı. Ayarlardan yeniden bağlan."),
     ("Love this track on Last.fm", "Bu parçayı Last.fm'de beğen"),
     ("Loved on Last.fm", "Last.fm'de beğenildi"),
+    ("Type to find a playlist", "Liste bulmak için yaz"),
+    ("No playlist matches", "Eşleşen liste yok"),
+    ("Deleted playlists", "Silinen listeler"),
+    ("Move to folder", "Klasöre taşı"),
+    ("New folder", "Yeni klasör"),
+    ("No folder", "Klasörsüz"),
+    ("Rename folder", "Klasörü yeniden adlandır"),
+    ("Remove folder (its playlists stay)", "Klasörü kaldır (listeleri kalır)"),
+    ("Disc {n}", "Disk {n}"),
 ];
 
 #[cfg(test)]

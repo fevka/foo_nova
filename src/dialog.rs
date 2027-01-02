@@ -288,7 +288,8 @@ unsafe fn layout(h: HWND, d: &mut Dlg) -> (i32, i32) {
     let mut tr = RECT { right: px(W - 2.0 * PAD), ..Default::default() };
     let dc = GetDC(h);
     let sel = SelectObject(dc, d.font);
-    DrawTextW(dc, utf16(&d.text).as_ptr(), d.text.encode_utf16().count() as i32, &mut tr, 0x400 | 0x10 | 0x800 | 0x2000); // CALCRECT, WORDBREAK, NOPREFIX, EDITCONTROL
+    // the \0: an empty text would be a dangling pointer, and Windows reads it even for 0 characters
+    DrawTextW(dc, utf16(&format!("{}\0", d.text)).as_ptr(), d.text.encode_utf16().count() as i32, &mut tr, 0x400 | 0x10 | 0x800 | 0x2000); // CALCRECT, WORDBREAK, NOPREFIX, EDITCONTROL
     SelectObject(dc, sel);
     ReleaseDC(h, dc);
     let th = tr.bottom as f32 * 96.0 / dpi + 2.0;

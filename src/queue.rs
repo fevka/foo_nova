@@ -42,7 +42,48 @@ pub fn is_permutation(order: &[usize]) -> bool {
     order.iter().all(|&o| o < seen.len() && !std::mem::replace(&mut seen[o], true))
 }
 
+/// One line of profile\nova\queue.txt: the place of a queued track (playlist, item) and the track itself.
+fn place_line(pl: usize, item: usize, track: &(String, u32)) -> String {
+    format!("{pl}\t{item}\t{}\t{}\n", track.1, track.0)
+}
+/// The saved places whose track is still there, in queue order; `at`: the (path, subsong) at a place now.
+fn still_there(text: &str, at: impl Fn(usize, usize) -> Option<(String, u32)>) -> Vec<(usize, usize)> {
+    let place = |l: &str| {
+        let mut f = l.splitn(4, '\t');
+        let (pl, item) = (f.next()?.parse().ok()?, f.next()?.parse().ok()?);
+        let sub: u32 = f.next()?.parse().ok()?;
+        (at(pl, item)? == (f.next()?.to_string(), sub)).then_some((pl, item))
+    };
+    text.lines().filter_map(place).collect()
+}
+
 impl App {
+    /// foobar2000 forgets its queue when it exits: Nova writes it down...
+    /// shortcut: only tracks queued from a playlist; one queued on its own (Library, requests) has no place to find it by
+    pub fn queue_save(&self) {
+        let (Some(p), Some(f)) = (&self.pls, crate::ui::nova_dir("queue.txt")) else { return };
+        let text: String = p.queue_contents().iter().filter(|q| q.placed()).filter_map(|q| Some(place_line(q.pl, q.item, &fb::track_location(&q.handle)?))).collect();
+        if text.is_empty() {
+            let _ = std::fs::remove_file(f);
+        } else {
+            let _ = f.parent().map(std::fs::create_dir_all);
+            let _ = crate::npfile::write_atomic(&f, text.as_bytes());
+        }
+    }
+    /// ...and queues the tracks that are still in their place at the next start, unless there is a queue already.
+    pub fn queue_restore(&mut self) {
+        let (Some(p), Some(f)) = (&self.pls, crate::ui::nova_dir("queue.txt")) else { return };
+        let Ok(text) = std::fs::read(&f) else { return };
+        let _ = std::fs::remove_file(f); // after a crash it would bring back tracks that have played since
+        if p.queue_count() > 0 {
+            return;
+        }
+        let at = |pl, item| (pl < p.count()).then(|| p.item(pl, item)).flatten().and_then(|h| fb::track_location(&h));
+        for (pl, item) in still_there(&String::from_utf8_lossy(&text), at) {
+            p.queue_add(pl, item);
+        }
+    }
+
     pub fn queue_show(&mut self, open: bool) {
         if self.queue.open != open {
             self.queue.open = open;
@@ -230,6 +271,25 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_queue_matches_places() {
+        let now = [[("file://C:\\a.flac", 0), ("file://C:\\b.cue", 2)], [("http://x/?q=1", 0), ("file://C:\\a.flac", 0)]];
+        let at = |pl: usize, i: usize| now.get(pl)?.get(i).map(|t| (t.0.to_string(), t.1));
+        let line = |pl, i, path: &str, sub| place_line(pl, i, &(path.to_string(), sub));
+        let text = [
+            line(1, 1, "file://C:\\a.flac", 0),
+            line(0, 1, "file://C:\\b.cue", 2),
+            line(0, 1, "file://C:\\b.cue", 3),  // another track of the cue sheet
+            line(0, 0, "file://C:\\b.flac", 0), // another file there now
+            line(0, 9, "file://C:\\a.flac", 0), // the playlist got shorter
+            line(7, 0, "file://C:\\a.flac", 0), // or is gone
+            "1\t0\t0".into(),                  // cut short
+        ]
+        .concat();
+        assert_eq!(still_there(&text, at), [(1, 1), (0, 1)]);
+        assert!(still_there("", at).is_empty());
+    }
 
     #[test]
     fn queue_move_orders() {

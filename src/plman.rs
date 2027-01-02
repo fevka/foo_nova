@@ -36,7 +36,7 @@ impl App {
     }
 
     /// Playlists were added, removed or moved: only the active one reports changes by callback.
-    fn pl_changed(&mut self) {
+    pub(crate) fn pl_changed(&mut self) {
         self.pl.dirty = true;
         self.invalidate(self.main());
     }
@@ -46,12 +46,14 @@ impl App {
     pub fn pl_delete(&mut self, i: usize, name: &str) {
         if let Some(p) = &self.pls {
             if i < p.count() && p.name(i) == name {
+                let (guid, before) = (p.guids().into_iter().nth(i).flatten(), p.recycler());
                 p.remove_playlists(&Bits::new(BitsKind::One(i)));
                 // foobar leaves no active playlist after removing the active one; pick its neighbour
                 let n = p.count();
                 if n > 0 {
                     p.set_active(i.min(n - 1));
                 }
+                self.sel_deleted(guid, &before);
             }
         }
         self.pl_changed();
@@ -70,16 +72,11 @@ impl App {
         self.pl_changed();
     }
 
-    /// Moves playlist `i` one place left (-1) or right (+1).
+    /// Moves playlist `i` one place up (-1) or down (+1) among the playlists of its folder.
     pub fn pl_move(&mut self, i: usize, dir: isize) {
-        let Some(p) = &self.pls else { return };
-        let n = p.count();
-        let j = i as isize + dir;
-        if i >= n || j < 0 || j as usize >= n {
-            return;
-        }
-        let mut order: Vec<usize> = (0..n).collect();
-        order.swap(i, j as usize);
+        let (Some(p), Some(j)) = (&self.pls, self.pl_neighbour(i, dir)) else { return };
+        let mut order: Vec<usize> = (0..p.count()).collect();
+        order.swap(i, j);
         p.reorder(&order);
         self.pl_changed();
     }
@@ -108,7 +105,8 @@ impl App {
     /// Opens an edit box over the tab; Enter or leaving it commits, Esc cancels.
     pub fn pl_start_rename(&mut self, i: usize) {
         self.pl_end_rename(true, std::ptr::null_mut());
-        let Some((_, r)) = self.pl.tabs.get(i).cloned() else { return };
+        // only the current playlist has a place on screen; another one is renamed there too
+        let Some(r) = [i, self.pl.playlist].iter().filter_map(|&t| self.pl.tabs.get(t)).map(|t| t.1).find(|r| r.w() > 0.0) else { return };
         let name = self.pls.as_ref().map(|p| p.name(i)).unwrap_or_default();
         let s = self.g.scale();
         unsafe {

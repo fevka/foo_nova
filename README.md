@@ -47,8 +47,13 @@ repaints only what changed.
   plays again and again.
 - **Cue sheet marks:** for an album or a set played as one file, the seek bar shows where the tracks of the
   `.cue` file next to it start.
+- **Playlist folders and search:** type while the playlist selector is open to find a playlist (Enter opens the
+  best match, Esc clears). Right-click a playlist > *Move to folder*; right-click a folder to rename or remove it.
+  ▶ marks the playlist that is playing. *Deleted playlists…* brings back playlists deleted since foobar2000 started.
+- **Disc lines:** an album with more than one disc gets a small *Disc 1*, *Disc 2* line; a click selects the disc.
 - **Queue:** *Queue* at the top of the playlist list opens the play queue: remove (Delete), reorder (drag or
-  Alt+↑ / Alt+↓), *Clear queue*, double-click to play a queued track now.
+  Alt+↑ / Alt+↓), *Clear queue*, double-click to play a queued track now. Tracks queued from a playlist are still queued
+  after a restart.
 - **Sleep timer:** in the playback order list and the ☰ menu: 15 to 90 minutes, the end of the current track,
   or after 1 to 5 more tracks; optional fade-out over the last 10 seconds (the volume is put back afterwards).
   The time left is shown above the order button.
@@ -389,6 +394,8 @@ pick it in **Settings > Appearance > Language**. A file named like a built-in la
 | `nova\stream\` | stream files, only when that option is on |
 | `nova\waveforms\` | waveforms of played tracks, only with the waveform seek bar on (at most 50 MB) |
 | `nova\bio\` | Wikipedia summaries and photos of artists you opened, only with artist info on |
+| `nova\folders.txt` | playlist folders: their names and the playlists in them (by foobar2000's playlist id) |
+| `nova\queue.txt` | the play queue, from exit to the next start |
 | `nova\plays.txt` | how often each track was played (count and file path) |
 | `nova\listens.txt` | listening diary: date, seconds heard, artist, title, album, genre, format and path of every counted play, only while it is switched on |
 | `nova\cards\` | listening cards you made |

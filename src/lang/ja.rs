@@ -596,4 +596,13 @@ pub static T: &[(&str, &str)] = &[
     ("Last.fm has ended the connection. Connect again in the settings.", "Last.fm との接続が無効になりました。設定で接続し直してください。"),
     ("Love this track on Last.fm", "この曲を Last.fm で Love する"),
     ("Loved on Last.fm", "Last.fm で Love しました"),
+    ("Type to find a playlist", "入力してプレイリストを検索"),
+    ("No playlist matches", "一致するプレイリストはありません"),
+    ("Deleted playlists", "削除したプレイリスト"),
+    ("Move to folder", "フォルダーへ移動"),
+    ("New folder", "新しいフォルダー"),
+    ("No folder", "フォルダーなし"),
+    ("Rename folder", "フォルダー名の変更"),
+    ("Remove folder (its playlists stay)", "フォルダーを解除（プレイリストは残ります）"),
+    ("Disc {n}", "ディスク {n}"),
 ];
