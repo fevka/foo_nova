@@ -560,6 +560,7 @@ pub struct App {
     pub queue: crate::queue::QueueView,
     pub sel: crate::folders::Selector,
     pub sleep: crate::sleep::Sleep,
+    pub endless: crate::endless::Endless,
     /// Taskbar thumbnail buttons and progress; made when Explorer reports the button.
     pub taskbar: Option<crate::taskbar::Taskbar>,
     /// Signal path icon next to the format line, where it was last drawn.
@@ -697,6 +698,7 @@ impl App {
             queue: Default::default(),
             sel: Default::default(),
             sleep: Default::default(),
+            endless: Default::default(),
             taskbar: None,
             sig_btn: Rect::default(),
             wave: Default::default(),
@@ -967,6 +969,7 @@ impl App {
         self.hub_events(flags);
         self.np_file_update();
         self.scrobble_events(flags);
+        self.endless_events(flags);
     }
 
     fn no_stream_tag(&mut self) -> bool {
@@ -2267,6 +2270,7 @@ impl App {
                 items.push((String::new(), false)); // separator
                 let sac = self.pb.as_ref().is_some_and(|p| p.stop_after_current());
                 items.push((crate::lang::tr("Stop after current").to_string(), sac));
+                items.push((crate::lang::tr("Endless play").to_string(), self.endless.on));
                 items.push((String::new(), false));
                 items.push((format!("{}…", crate::lang::tr("Sleep timer")), self.sleep.choice != 0));
             }
@@ -2347,8 +2351,8 @@ impl App {
     }
     fn pop_pick(&mut self, i: usize) {
         let Some(p) = self.pop.as_ref() else { return };
-        // order list: the orders, separator, stop after current, separator, sleep timer
-        let (kind, n_orders) = (p.kind, p.items.len().saturating_sub(4));
+        // order list: the orders, separator, stop after current, endless play, separator, sleep timer
+        let (kind, n_orders) = (p.kind, p.items.len().saturating_sub(5));
         match kind {
             PopKind::Order if i < n_orders => {
                 if let Some(pls) = &self.pls {
@@ -2361,6 +2365,7 @@ impl App {
                     pb.set_stop_after_current(!pb.stop_after_current());
                 }
             }
+            PopKind::Order if i == n_orders + 2 => self.endless_toggle(),
             PopKind::Order => {
                 self.close_pop();
                 return self.open_pop(PopKind::Sleep);
@@ -3414,6 +3419,7 @@ impl App {
                 Some(("time_left", v)) => self.time_left = v == "1",
                 Some(("waveform", v)) => self.wave.on = v == "1",
                 Some(("sleep_fade", v)) => self.sleep.fade = v == "1",
+                Some(("endless", v)) => self.endless.on = v == "1",
                 Some(("eq", v)) => self.eq_values = crate::eq::from_cfg(v),
                 Some(("tv_screen", v)) => self.tv_screen = v.to_string(),
                 Some(("tv_vinyl", v)) => self.tv.vinyl = v == "1",
@@ -3491,6 +3497,7 @@ impl App {
                 + &format!("profiles={}\n", crate::profile::to_cfg(&self.profiles))
                 + &self.dsp_off.as_ref().map(|c| format!("dsp_off={}\n", crate::profile::chain_to(c))).unwrap_or_default()
                 + &format!("artist_bio={}\n", self.bio_on as u8)
+                + &format!("endless={}\n", self.endless.on as u8)
         }
     }
     fn window_cfg(&self) -> String {

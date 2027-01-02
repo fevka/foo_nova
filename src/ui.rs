@@ -65,6 +65,8 @@ pub mod ev {
     pub const ORDER: u32 = 2048;
     pub const LIBRARY: u32 = 4096;
     pub const QUEUE: u32 = 8192;
+    /// Comes with STOP: the list is over.
+    pub const ENDED: u32 = 1 << 20;
 }
 static PENDING: AtomicU32 = AtomicU32::new(0);
 static ENSURE_ITEM: AtomicUsize = AtomicUsize::new(0);
@@ -81,6 +83,7 @@ pub fn event(e: Event) {
     let bit = match e {
         Event::NewTrack => NEW_TRACK,
         Event::Stop => STOP,
+        Event::Ended => STOP | ENDED,
         Event::Pause => PAUSE,
         Event::Seek => SEEK,
         Event::Edited => EDITED,

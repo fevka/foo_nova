@@ -38,6 +38,7 @@ pub enum Cmd {
     PlayPause,
     Eq,
     StopAfter,
+    Endless,
     Mute,
     DspOff,
     BigCover,
@@ -307,6 +308,7 @@ impl App {
             ("Random track", Cmd::Transport(fb::CMD_RAND)),
             ("Radio: more like this track", Cmd::Radio),
             ("Stop after current", Cmd::StopAfter),
+            ("Endless play", Cmd::Endless),
             ("Mute", Cmd::Mute),
             ("A-B repeat: set A, set B, clear", Cmd::Ab),
             ("Search lyrics online", Cmd::LyricsSearch),
@@ -445,6 +447,7 @@ impl App {
                     pb.set_stop_after_current(!pb.stop_after_current());
                 }
             }
+            Cmd::Endless => self.endless_toggle(),
             Cmd::Mute => self.toggle_mute(),
             Cmd::DspOff => self.dsp_toggle(),
             Cmd::BigCover => {
@@ -474,23 +477,9 @@ impl App {
             self.play_album(ai, t);
         }
     }
-    /// Plays 50 random library tracks that share a genre (without one: the artist) with the playing track.
-    /// Nothing playing: starts from a random album. Nothing alike in the library: any tracks.
+    /// Plays tracks like the playing one (endless.rs); nothing playing: like a random album.
     fn radio(&mut self) {
-        let now = self.pb.as_ref().and_then(|p| p.now_playing()).map_or(std::ptr::null_mut(), |p| p.0);
-        self.build_library();
-        let lib = &self.lib.albums[..self.lib.real];
-        let seed = crate::discord::now_ms();
-        let Some(a) = lib.iter().find(|a| a.tracks.iter().any(|t| t.1 .0 == now)).or_else(|| lib.get(seed as usize % lib.len().max(1))) else { return };
-        let others = |v: &mut dyn Iterator<Item = &crate::app::Album>| -> Vec<Ptr> { v.flat_map(|b| &b.tracks).map(|t| t.1.clone()).filter(|h| h.0 != now).collect() };
-        let mut pool = others(&mut lib
-            .iter()
-            .filter(|b| if a.genres.is_empty() { a.artist == b.artist } else { a.genres.iter().any(|g| b.genres.iter().any(|x| x.eq_ignore_ascii_case(g))) }));
-        if pool.is_empty() {
-            pool = others(&mut lib.iter());
-        }
-        shuffle(&mut pool, seed);
-        pool.truncate(50);
+        let pool = self.similar(self.pb.as_ref().and_then(|p| p.now_playing()));
         if !pool.is_empty() {
             self.play_tracks(&pool, 0);
         }

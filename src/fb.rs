@@ -905,6 +905,8 @@ impl Playback {
 pub enum Event {
     NewTrack,
     Stop,
+    /// Stopped because there was no track left to play.
+    Ended,
     Seek,
     Pause,
     Edited,
@@ -940,7 +942,10 @@ unsafe extern "system" fn pc_new_track(_: *mut c_void, t: *mut *mut Service) {
 }
 unsafe extern "system" fn pc_stop(_: *mut c_void, reason: u32) {
     // reason 2 = starting another track: NewTrack follows, avoid a flash of the stopped state
-    if reason != 2 {
+    // reason 1 = end of file: the list is over, or "stop after current" (also the sleep timer's) ended it
+    if reason == 1 && Playback::get().is_some_and(|p| !p.stop_after_current()) {
+        crate::ui::event(Event::Ended);
+    } else if reason != 2 {
         crate::ui::event(Event::Stop);
     }
 }
