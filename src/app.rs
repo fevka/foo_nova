@@ -1259,7 +1259,7 @@ impl App {
         self.bio_track_changed();
         if changed || self.lyrics.path != self.np.path {
             self.load_lyrics(&tag_lyrics);
-            self.cue = crate::cue::marks(&self.pb.as_ref().and_then(|p| p.now_playing()).and_then(|h| fb::track_location(&h)));
+            self.cue = crate::cue::marks(&self.pb.as_ref().and_then(|p| p.now_playing()).and_then(|h| fb::track_file(&h)));
         }
         self.wave_track();
         self.acc_notify(crate::a11y::EVENT_VALUE, crate::a11y::CHILD_NOW);

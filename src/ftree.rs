@@ -55,6 +55,24 @@ fn ends(dir: &str) -> Vec<usize> {
     dir.match_indices(['\\', '/']).map(|m| m.0).filter(|&i| i >= from).chain([dir.len()]).collect()
 }
 
+/// Text that sorts as people count: "disc 2" before "disc 10". Every number becomes its length, its digits without
+/// leading zeros and how many zeros that left out, so two different names never turn into the same text.
+fn natural(s: &str) -> String {
+    let mut o = String::with_capacity(s.len() + 8);
+    let mut rest = s;
+    while let Some(at) = rest.find(|c: char| c.is_ascii_digit()) {
+        let n = &rest[at..];
+        let n = &n[..n.find(|c: char| !c.is_ascii_digit()).unwrap_or(n.len())];
+        let digits = n.trim_start_matches('0');
+        o.push_str(&rest[..at]);
+        o.push(char::from(b'0' + digits.len().min(70) as u8));
+        o.push_str(digits);
+        o.push(char::from(b'0' + (n.len() - digits.len()).min(70) as u8));
+        rest = &rest[at + n.len()..];
+    }
+    o + rest
+}
+
 /// Nodes in path order, each followed by the folders in it, with their rows; folders that only hold one
 /// other folder are joined with it ("Music\FLAC"). `tracks`: place, path and subsong of every track.
 fn build(tracks: impl Iterator<Item = (At, String, u32)>) -> (Vec<Node>, Vec<At>, Vec<GroupRow>) {
@@ -72,7 +90,7 @@ fn build(tracks: impl Iterator<Item = (At, String, u32)>) -> (Vec<Node>, Vec<At>
     let mut v: Vec<(String, u32, At, String)> = tracks
         .filter_map(|(at, mut path, sub)| {
             let (dir, file) = split(&path)?;
-            let key = format!("{}\0{}", dir.to_lowercase().replace(['\\', '/'], "\u{1}"), file.to_lowercase());
+            let key = format!("{}\0{}", natural(&dir.to_lowercase()).replace(['\\', '/'], "\u{1}"), natural(&file.to_lowercase()));
             let (at0, len) = (dir.as_ptr() as usize - path.as_ptr() as usize, dir.len());
             path.truncate(at0 + len);
             path.drain(..at0);
@@ -213,19 +231,9 @@ impl App {
         if self.lib.tree.rows.is_empty() {
             let albums = self.lib.albums[..self.lib.real].iter().enumerate();
             let tracks = albums.flat_map(|(ai, a)| a.tracks.iter().enumerate().map(move |(ti, t)| ((ai as u32, ti as u32), &t.1)));
-            let (full, mut s) = (fb::Script::compile("%path%"), fb::PfcStr::new());
             let paths = tracks.filter_map(|(at, h)| {
-                let (p, sub) = fb::track_location(h)?;
-                let p = match (p.strip_prefix("file://"), &full) {
-                    (Some(f), _) => f.to_string(),
-                    // file-relative:// (a portable foobar2000 on the music's drive), archives: only the core knows the place
-                    (None, Some(tf)) => {
-                        tf.format(h, &mut s);
-                        s.as_str().to_string()
-                    }
-                    _ => p,
-                };
-                Some((at, p, sub))
+                let (p, sub) = fb::track_file(h)?;
+                Some((at, p.strip_prefix("file://").map(str::to_string).unwrap_or(p), sub))
             });
             (self.lib.tree.nodes, self.lib.tree.order, self.lib.tree.rows) = build(paths);
         }
@@ -340,6 +348,13 @@ mod tests {
         "unpack://zip|25|file://D:\\Music\\FLAC\\Air\\b.zip|in\\c.mp3",
     ];
 
+    #[test]
+    fn numbers_in_counting_order() {
+        let mut v = ["disc 10", "disc 2", "disc", "disc 02", "disc 1b", "disc 1"];
+        v.sort_by_key(|s| natural(s));
+        assert_eq!(v, ["disc", "disc 1", "disc 1b", "disc 2", "disc 02", "disc 10"]);
+        assert_ne!(natural("0"), natural("00"));
+    }
     #[test]
     fn nests_joins_and_orders() {
         let (mut t, rows) = tree(&LIB);

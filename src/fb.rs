@@ -820,20 +820,22 @@ pub fn refresh_track(track: &Ptr) {
     }
 }
 
-pub fn track_path(track: &Ptr) -> String {
-    if track.is_null() {
-        return String::new();
-    }
-    unsafe {
-        let loc: *mut Service = svc!(track, 3, () -> *mut Service);
-        if loc.is_null() {
-            return String::new();
+/// `track_location` with a place on disk the file functions understand. A portable foobar2000 writes files on its
+/// own drive as "file-relative://..\..\x"; only the core knows what that is relative to.
+pub fn track_file(track: &Ptr) -> Option<(String, u32)> {
+    thread_local!(static PATH: Option<&'static Script> = Script::compile("%path%").map(|s| &*Box::leak(Box::new(s))));
+    let (p, n) = track_location(track)?;
+    if p.contains("file-relative://") {
+        if let Some(full) = PATH.with(|s| s.map(|s| { let mut o = PfcStr::new(); s.format(track, &mut o); o.as_str().to_string() })).filter(|f| !f.is_empty()) {
+            return Some((format!("file://{full}"), n));
         }
-        let get_path: unsafe extern "system" fn(*mut Service) -> *const c_char = std::mem::transmute(*((*loc).vtbl as *const usize));
-        let p = cstr(get_path(loc));
-        // local files: "file://C:\..."
-        p.strip_prefix("file://").map(str::to_string).unwrap_or(p)
     }
+    Some((p, n))
+}
+/// Where a track is: "C:\..." for local files, else its address.
+pub fn track_path(track: &Ptr) -> String {
+    let p = track_file(track).map_or(String::new(), |t| t.0);
+    p.strip_prefix("file://").map(str::to_string).unwrap_or(p)
 }
 
 // ---------- playback_control ----------
