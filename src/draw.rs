@@ -548,6 +548,10 @@ impl App {
                 let dist = ((row.cy() - inner.cy()).abs() / LYRIC_H / 6.0).min(1.0);
                 let col = if is_cur || hot { t.text } else { t.dim.alpha(1.0 - dist * 0.75) };
                 let line = self.lyrics.lines[i].1.clone();
+                let (row, below) = rows.parts(i);
+                if let (Some(r), Some(text)) = (below, self.lyric_trans(i).map(String::from)) {
+                    self.g.text(&text, r, 12.0, NORMAL, Align::Center, if is_cur { t.dim } else { col.fade(0.7) });
+                }
                 if is_cur && self.lyrics.words.get(i).is_some_and(|w| !w.is_empty()) {
                     self.g.text_split(&line, self.lyrics.sung, row, 16.0, BOLD, Align::Center, t.text.mix(self.accent, 0.6), t.text.alpha(0.4));
                     continue;

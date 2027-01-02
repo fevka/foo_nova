@@ -713,6 +713,7 @@ pub static TR: &[(&str, &str)] = &[
     ("Lyrics 0.5 s earlier", "Sözler 0,5 sn erken"),
     ("Lyrics 0.5 s later", "Sözler 0,5 sn geç"),
     ("Remove these lyrics", "Bu sözleri kaldır"),
+    ("Show translated lines", "Çeviri satırlarını göster"),
     ("What you enter here is sent to LRCLIB (lrclib.net).", "Buraya yazdıkların LRCLIB'e (lrclib.net) gönderilir."),
     ("Searching for lyrics…", "Şarkı sözü aranıyor…"),
     ("LRCLIB could not be reached", "LRCLIB'e ulaşılamadı"),

@@ -555,6 +555,7 @@ pub static T: &[(&str, &str)] = &[
     ("Lyrics 0.5 s earlier", "歌詞を 0.5 秒早く"),
     ("Lyrics 0.5 s later", "歌詞を 0.5 秒遅く"),
     ("Remove these lyrics", "この歌詞を削除"),
+    ("Show translated lines", "訳の行を表示"),
     ("What you enter here is sent to LRCLIB (lrclib.net).", "ここに入力した内容は LRCLIB (lrclib.net) に送信されます。"),
     ("Searching for lyrics…", "歌詞を検索中…"),
     ("LRCLIB could not be reached", "LRCLIB に接続できませんでした"),

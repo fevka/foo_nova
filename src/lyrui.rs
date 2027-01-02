@@ -8,6 +8,7 @@ use crate::lrc;
 use crate::lyrics::{CHOSEN, MARK};
 use crate::win::*;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 /// One-shot: the next word starts before the normal timer comes round.
 pub const TIMER_WORD: usize = 45;
@@ -16,24 +17,61 @@ pub const TIMER_BACK: usize = 46;
 const BACK_MS: u32 = 4000;
 const STEP_MS: i64 = 500;
 
-/// Where synced lines are drawn: line i is a row `h` high at `top` + i * h, shown inside `area`.
+/// Where synced lines are drawn, shown inside `area`: a line is `h` high plus `th` for each row of its
+/// translation. Everything that needs to know where a line is asks here.
 pub struct Rows {
     pub area: Rect,
-    pub h: f32,
+    n: usize,
+    h: f32,
+    th: f32,
+    /// Lyrics::extra: translation rows before line i; empty: none at all.
+    extra: Rc<[u32]>,
     top: f32,
 }
 impl Rows {
+    /// Top of line i below the first line's.
+    fn y(&self, i: usize) -> f32 {
+        i as f32 * self.h + self.extra.get(i).map_or(0.0, |n| *n as f32 * self.th)
+    }
+    /// Middle of line `b` (-1: the place before the first one), also between two lines.
+    fn mid(&self, b: f32) -> f32 {
+        if b < 0.0 {
+            return -self.h / 2.0;
+        }
+        let m = |i: usize| (self.y(i) + self.y(i + 1)) / 2.0;
+        let i = b as usize;
+        m(i) + if b.fract() > 0.0 { (m(i + 1) - m(i)) * b.fract() } else { 0.0 }
+    }
     pub fn row(&self, i: usize) -> Rect {
-        let y = self.top + i as f32 * self.h;
-        Rect::new(self.area.l, y, self.area.r, y + self.h)
+        Rect::new(self.area.l, self.top + self.y(i), self.area.r, self.top + self.y(i + 1))
+    }
+    /// The line's own part of its row and that of the translation, which sits closer to it than to the next line.
+    pub fn parts(&self, i: usize) -> (Rect, Option<Rect>) {
+        let r = self.row(i);
+        let main = Rect { b: r.t + self.h, ..r };
+        let up = self.h * 0.18;
+        (main, (r.b > main.b + 0.5).then(|| Rect { t: main.b - up, b: r.b - up, ..r }))
+    }
+    /// All of line i is inside the area.
+    pub fn whole(&self, i: usize) -> bool {
+        let r = self.row(i);
+        r.t >= self.area.t - 0.5 && r.b <= self.area.b + 0.5
     }
     /// Index of the first line that can be on screen.
     pub fn first(&self) -> usize {
-        ((self.area.t - self.top) / self.h).floor().max(0.0) as usize
+        self.find(self.area.t)
+    }
+    /// The first line that ends below y; the number of lines when none does.
+    fn find(&self, y: f32) -> usize {
+        let (mut a, mut b) = (0, self.n);
+        while a < b {
+            let m = (a + b) / 2;
+            if self.top + self.y(m + 1) <= y { a = m + 1 } else { b = m }
+        }
+        a
     }
     fn at(&self, y: f32) -> Option<usize> {
-        let i = ((y - self.top) / self.h).floor();
-        (i >= 0.0).then_some(i as usize)
+        (y >= self.top).then(|| self.find(y)).filter(|i| *i < self.n)
     }
 }
 
@@ -53,6 +91,20 @@ impl crate::app::Lyrics {
 }
 
 impl App {
+    /// The translation of line i, if there is one and it is wanted.
+    pub fn lyric_trans(&self, i: usize) -> Option<&str> {
+        self.lyrics.trans.get(i).map(String::as_str).filter(|t| self.lyrics_trans && !t.is_empty())
+    }
+    /// Counts the translation rows above each line: after loading, and when the switch changes.
+    pub fn lyric_heights(&mut self) {
+        let mut n = 0;
+        self.lyrics.extra = if self.lyrics_trans && !self.lyrics.trans.is_empty() {
+            std::iter::once(0).chain(self.lyrics.trans.iter().map(|t| { n += t.lines().count() as u32; n })).collect()
+        } else {
+            Default::default()
+        };
+    }
+
     // ---------- files ----------
     /// Where Nova keeps the lyrics of the playing track.
     pub fn lyrics_file(&self) -> Option<PathBuf> {
@@ -103,12 +155,16 @@ impl App {
             return None;
         }
         let cur = self.lyrics.current.map_or(-1.0, |c| c as f32);
+        let rows = |area: Rect, h: f32, th: f32| Rows { area, n: self.lyrics.lines.len(), h, th, extra: self.lyrics.extra.clone(), top: 0.0 };
         match self.mode {
             Mode::Full => {
                 let r = self.lyrics_rect();
                 let area = r.inset(14.0, 10.0);
                 let base = self.lyrics.browse.unwrap_or(cur);
-                (r.h() >= 40.0 && self.bio.is_none()).then(|| Rows { area, h: LYRIC_H, top: area.cy() - LYRIC_H / 2.0 - base * LYRIC_H })
+                (r.h() >= 40.0 && self.bio.is_none()).then(|| {
+                    let r = rows(area, LYRIC_H, 17.0);
+                    Rows { top: area.cy() - r.mid(base), ..r }
+                })
             }
             Mode::Tv => {
                 let big = crate::tv::big(self.h);
@@ -116,7 +172,8 @@ impl App {
                 let n = ((self.seek_rect().t - self.h * 0.03 - y) / h).floor().max(3.0);
                 let before = (n / 3.0).floor().max(1.0);
                 let l = crate::tv::disc(self.w, self.h).r + self.w * 0.05;
-                Some(Rows { area: Rect::new(l, y, self.w * 0.92, y + n * h), h, top: y + (before - cur) * h })
+                let r = rows(Rect::new(l, y, self.w * 0.92, y + n * h), h, big * 0.5);
+                Some(Rows { top: y + before * h - if cur < 0.0 { -h } else { r.y(cur as usize) }, ..r })
             }
             Mode::Mini => None,
         }
@@ -124,7 +181,7 @@ impl App {
     /// The line under the mouse, when a click can go there.
     pub fn lyric_hit(&self, x: f32, y: f32) -> Option<usize> {
         let r = self.lyric_rows().filter(|r| r.area.contains(x, y))?;
-        let i = r.at(y).filter(|&i| i < self.lyrics.lines.len())?;
+        let i = r.at(y).filter(|&i| self.mode == Mode::Full || r.whole(i))?;
         (self.playing && self.pb.as_ref().is_some_and(|p| p.can_seek())).then_some(i)
     }
     pub fn lyric_seek(&mut self, i: usize) {
@@ -293,7 +350,7 @@ fn remove(h: HWND, file: &Path, lrc: &Path) {
 /// The right-click menu of the lyrics box.
 pub unsafe fn menu(h: HWND, x: i32, y: i32) {
     loop {
-        let Some((file, lrc, synced, offset, title)) = crate::ui::with_app(|a| (a.lyrics.file.clone(), a.lyrics_file(), a.lyrics.synced, a.lyrics.offset, !is_blank(&a.np.title))) else { return };
+        let Some((file, lrc, synced, offset, title, trans)) = crate::ui::with_app(|a| (a.lyrics.file.clone(), a.lyrics_file(), a.lyrics.synced, a.lyrics.offset, !is_blank(&a.np.title), a.lyrics_trans)) else { return };
         let Some(lrc) = lrc else { return };
         let shift = synced && file.as_ref() == Some(&lrc);
         let m = CreatePopupMenu();
@@ -309,6 +366,8 @@ pub unsafe fn menu(h: HWND, x: i32, y: i32) {
         item(4, tr("Lyrics 0.5 s later"), shift);
         AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
         item(5, &format!("{}…", tr("Remove these lyrics")), file.is_some());
+        AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
+        AppendMenuW(m, MF_STRING | if trans { MF_CHECKED } else { 0 }, 6, utf16(&format!("{}\0", tr("Show translated lines"))).as_ptr());
         let id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, 0, h, std::ptr::null());
         DestroyMenu(m);
         match id {
@@ -337,8 +396,34 @@ pub unsafe fn menu(h: HWND, x: i32, y: i32) {
                     remove(h, f, &lrc);
                 }
             }
+            6 => {
+                crate::ui::with_app(|a| {
+                    a.lyrics_trans = !a.lyrics_trans;
+                    a.lyric_heights();
+                    a.save_config();
+                    a.invalidate_all();
+                });
+            }
             _ => {}
         }
         return;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_of_different_heights() {
+        // three lines, the middle one with two rows of translation
+        let r = |extra: &[u32]| Rows { area: Rect::new(0.0, 0.0, 100.0, 90.0), n: 3, h: 30.0, th: 10.0, extra: extra.into(), top: 0.0 };
+        let (plain, two) = (r(&[]), r(&[0, 0, 2, 2]));
+        assert_eq!([plain.mid(-1.0), plain.mid(0.0), plain.mid(1.5)], [-15.0, 15.0, 60.0]);
+        assert_eq!([two.mid(0.0), two.mid(1.0), two.mid(2.0), two.mid(0.5)], [15.0, 55.0, 95.0, 35.0]);
+        assert_eq!([two.at(-1.0), two.at(29.0), two.at(30.0), two.at(79.0), two.at(80.0), two.at(110.0)], [None, Some(0), Some(1), Some(1), Some(2), None]);
+        assert!(two.parts(0).1.is_none() && two.parts(1).1.is_some_and(|t| t.h() == 20.0));
+        assert!(two.whole(1) && !two.whole(2) && plain.whole(2));
+        assert_eq!(Rows { top: -35.0, ..r(&[0, 0, 2, 2]) }.first(), 1);
     }
 }

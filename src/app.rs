@@ -425,6 +425,9 @@ pub struct Lyrics {
     /// Word times per line (empty without any), and how much of the current line is sung, in bytes.
     pub words: Vec<crate::lrc::Words>,
     pub sung: usize,
+    /// Translation per line (empty without any), and how many of its rows come before line i (see lyrui::Rows).
+    pub trans: Vec<String>,
+    pub extra: std::rc::Rc<[u32]>,
     /// The file in profile\lyrics they come from, if they do, and its [offset:].
     pub file: Option<std::path::PathBuf>,
     pub offset: i64,
@@ -539,6 +542,7 @@ pub struct App {
     pub hub_align: u32, // 0 left, 1 centre, 2 right
     pub close_min: bool, // hub on: X minimises instead of quitting
     pub lyrics_online: bool, // fetch missing lyrics from LRCLIB
+    pub lyrics_trans: bool,  // show the translation a two-language file has
     pub bio_on: bool,        // artist info from Wikipedia (off by default)
     /// The artist panel shown in place of the lyrics; None: lyrics.
     pub bio: Option<crate::bio::Bio>,
@@ -680,6 +684,7 @@ impl App {
             hub_align: 1,
             close_min: true,
             lyrics_online: true,
+            lyrics_trans: true,
             bio_on: false,
             bio: None,
             ov: Overlay::default(),
@@ -1857,6 +1862,8 @@ impl App {
             }
             self.lyrics.file = file.filter(|f| own.as_ref().is_some_and(|o| o.parent() == f.parent()));
             (self.lyrics.synced, self.lyrics.lines, self.lyrics.words, self.lyrics.offset) = (l.synced, l.lines, l.words, l.offset);
+            self.lyrics.trans = l.trans;
+            self.lyric_heights();
         } else if self.lyrics_online && !blank {
             if let Some(dest) = own {
                 crate::lyrics::fetch(self.hwnd, &self.np.artist, &self.np.title, self.np.length, dest);
@@ -3407,6 +3414,7 @@ impl App {
                 Some(("hub_align", v)) => self.hub_align = v.parse().unwrap_or(1).min(2),
                 Some(("close_min", v)) => self.close_min = v == "1",
                 Some(("lyrics_online", v)) => self.lyrics_online = v == "1",
+                Some(("lyrics_trans", v)) => self.lyrics_trans = v == "1",
                 Some(("artist_bio", v)) => self.bio_on = v == "1",
                 Some(("overlay", v)) => self.ov = Overlay::parse(v),
                 Some(("req_cooldown", v)) => self.req_cooldown_s = v.parse().unwrap_or(120).clamp(5, 3600),
@@ -3491,6 +3499,7 @@ impl App {
                 + &format!("profiles={}\n", crate::profile::to_cfg(&self.profiles))
                 + &self.dsp_off.as_ref().map(|c| format!("dsp_off={}\n", crate::profile::chain_to(c))).unwrap_or_default()
                 + &format!("artist_bio={}\n", self.bio_on as u8)
+                + &format!("lyrics_trans={}\n", self.lyrics_trans as u8)
         }
     }
     fn window_cfg(&self) -> String {

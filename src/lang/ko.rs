@@ -555,6 +555,7 @@ pub static T: &[(&str, &str)] = &[
     ("Lyrics 0.5 s earlier", "가사 0.5초 빠르게"),
     ("Lyrics 0.5 s later", "가사 0.5초 느리게"),
     ("Remove these lyrics", "이 가사 제거"),
+    ("Show translated lines", "번역된 줄 표시"),
     ("What you enter here is sent to LRCLIB (lrclib.net).", "여기에 입력한 내용은 LRCLIB(lrclib.net)로 전송됩니다."),
     ("Searching for lyrics…", "가사 검색 중…"),
     ("LRCLIB could not be reached", "LRCLIB에 연결할 수 없습니다"),

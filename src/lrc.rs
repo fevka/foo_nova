@@ -11,6 +11,9 @@ pub struct Lrc {
     pub lines: Vec<(f64, String)>,
     /// One entry per line (empty: that line has no word times); empty when the whole file has none.
     pub words: Vec<Words>,
+    /// One entry per line, the translation written below it (one or two rows, empty: none); empty when the
+    /// whole file has none.
+    pub trans: Vec<String>,
     /// [offset:] in ms; positive shows the lyrics earlier. Already applied to the times above.
     pub offset: i64,
 }
@@ -51,6 +54,28 @@ fn line(s: &str) -> (String, Words) {
     (out, words)
 }
 
+/// Joins neighbours with the same time: the first text is the line, the next ones its translation.
+fn join(sorted: Vec<(f64, String, Words)>) -> Vec<(f64, String, Words, String)> {
+    let mut out: Vec<(f64, String, Words, String)> = Vec::with_capacity(sorted.len());
+    for (t, text, w) in sorted {
+        let Some(l) = out.last_mut().filter(|l| l.0 == t) else {
+            out.push((t, text, w, String::new()));
+            continue;
+        };
+        if l.1.is_empty() || l.1 == text {
+            l.1 = text;
+            if l.2.is_empty() {
+                l.2 = w; // the copy may be the one with word times
+            }
+        } else if !text.is_empty() && !l.3.split(['\n', '/']).any(|p| p.trim() == text) {
+            // two rows at most (say romanized and translated); a fourth text and on share the second one
+            l.3 += if l.3.is_empty() { "" } else if l.3.contains('\n') { " / " } else { "\n" };
+            l.3 += &text;
+        }
+    }
+    out
+}
+
 pub fn parse(text: &str) -> Lrc {
     let mut out: Vec<(f64, String, Words)> = Vec::new();
     let mut offset = 0i64;
@@ -89,21 +114,25 @@ pub fn parse(text: &str) -> Lrc {
         }
         return Lrc { lines: plain, offset, ..Default::default() };
     }
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut out = join(out); // before the offset: it can push different lines to 0
     let shift = offset as f64 / 1000.0;
     for l in &mut out {
         l.0 = (l.0 - shift).max(0.0);
         l.2.iter_mut().for_each(|w| w.0 = (w.0 - shift).max(0.0));
     }
-    out.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let any = out.iter().any(|l| !l.2.is_empty());
-    let (mut lines, mut words) = (Vec::with_capacity(out.len()), Vec::new());
-    for (t, text, w) in out {
+    let (any, two) = (out.iter().any(|l| !l.2.is_empty()), out.iter().any(|l| !l.3.is_empty()));
+    let (mut lines, mut words, mut trans) = (Vec::with_capacity(out.len()), Vec::new(), Vec::new());
+    for (t, text, w, tr) in out {
         lines.push((t, text));
         if any {
             words.push(w);
         }
+        if two {
+            trans.push(tr);
+        }
     }
-    Lrc { synced: true, lines, words, offset }
+    Lrc { synced: true, lines, words, trans, offset }
 }
 
 /// Bytes of a line of `len` bytes that are sung at `t`, the word being sung included.
@@ -180,6 +209,19 @@ mod tests {
         let u = parse("[00:01.00]<00:03.00>şa <00:02.00>ğı\n[offset:+1000]");
         assert_eq!(u.words[0], vec![(2.0, 0), (2.0, 3)]);
         assert_eq!(&u.lines[0].1[..3], "şa");
+    }
+
+    #[test]
+    fn same_time_is_a_translation() {
+        let l = parse("[00:01.00]bir\n[00:02.00]iki\n[00:02.00]two\n[00:03.00]\n[00:03.00]uc\n[00:04.00]a\n[00:04.00]a\n[00:04.00]b\n[00:04.00]c\n[00:04.00]d\n[00:04.00]b\n");
+        assert_eq!(l.lines.iter().map(|l| l.1.as_str()).collect::<Vec<_>>(), ["bir", "iki", "uc", "a"]);
+        assert_eq!(l.trans, ["", "two", "", "b\nc / d"]);
+        // repeated lines, each with its translation; word times stay with the line
+        let r = parse("[00:01.00][00:05.00]<00:01.00>x <00:01.50>y\n[00:01.00][00:05.00]<00:01.00>z\n");
+        assert_eq!((r.lines.len(), r.trans.clone(), r.words[1].len()), (2, vec!["z".to_string(); 2], 2));
+        // no translation, no list; lines an offset moves to 0 stay apart
+        let o = parse("[offset:9000]\n[00:01.00]a\n[00:02.00]b");
+        assert!(o.trans.is_empty() && o.lines.len() == 2);
     }
 
     #[test]

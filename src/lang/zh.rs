@@ -555,6 +555,7 @@ pub static T: &[(&str, &str)] = &[
     ("Lyrics 0.5 s earlier", "歌词提前 0.5 秒"),
     ("Lyrics 0.5 s later", "歌词延后 0.5 秒"),
     ("Remove these lyrics", "移除此歌词"),
+    ("Show translated lines", "显示翻译行"),
     ("What you enter here is sent to LRCLIB (lrclib.net).", "您在此输入的内容会发送到 LRCLIB (lrclib.net)。"),
     ("Searching for lyrics…", "正在搜索歌词…"),
     ("LRCLIB could not be reached", "无法连接到 LRCLIB"),

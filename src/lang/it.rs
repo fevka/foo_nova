@@ -555,6 +555,7 @@ pub static T: &[(&str, &str)] = &[
     ("Lyrics 0.5 s earlier", "Testo 0,5 s prima"),
     ("Lyrics 0.5 s later", "Testo 0,5 s dopo"),
     ("Remove these lyrics", "Rimuovi questo testo"),
+    ("Show translated lines", "Mostra le righe tradotte"),
     ("What you enter here is sent to LRCLIB (lrclib.net).", "Ciò che scrivi qui viene inviato a LRCLIB (lrclib.net)."),
     ("Searching for lyrics…", "Ricerca del testo…"),
     ("LRCLIB could not be reached", "Impossibile raggiungere LRCLIB"),

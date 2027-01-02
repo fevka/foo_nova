@@ -180,15 +180,15 @@ impl App {
             let cur = self.lyrics.current.map_or(-1, |c| c as i32);
             for i in rows.first()..self.lyrics.lines.len() {
                 let row = rows.row(i);
-                if row.cy() > rows.area.b {
+                if row.t > rows.area.b {
                     break;
                 }
-                if row.cy() < rows.area.t {
+                let d = i as i32 - cur;
+                let on = d == 0;
+                if !on && !rows.whole(i) {
                     continue;
                 }
                 let line = self.lyrics.lines[i].1.clone();
-                let d = i as i32 - cur;
-                let on = d == 0;
                 let hot = self.hover == Hit::Lyric(i);
                 let (weight, max) = if on { (BOLD, big * 0.62) } else { (SEMIBOLD, big * 0.46) };
                 // a long line gets smaller instead of losing its end
@@ -196,6 +196,12 @@ impl App {
                 let col = if on || hot { t.text } else { t.text.alpha((0.62 - 0.09 * d.abs() as f32).max(0.12)) };
                 if hot {
                     self.g.round(row.inset(-big * 0.2, 0.0), 8.0, t.text.alpha(0.08));
+                }
+                let (row, below) = rows.parts(i);
+                if let (Some(r), Some(text)) = (below, self.lyric_trans(i).map(String::from)) {
+                    let max = big * 0.36;
+                    let size = max * ((x1 - x0) / self.g.measure(&text, max, NORMAL, 10_000.0, false).0.max(1.0)).clamp(0.5, 1.0);
+                    self.g.text(&text, r, size, NORMAL, Align::Left, if on { t.text.alpha(0.7) } else { col.fade(0.75) });
                 }
                 if on && self.lyrics.words.get(i).is_some_and(|w| !w.is_empty()) {
                     self.g.text_split(&line, self.lyrics.sung, row, size, weight, Align::Left, t.text.mix(a, 0.6), t.text.alpha(0.4));
