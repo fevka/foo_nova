@@ -545,6 +545,7 @@ pub fn select_dsp_preset(i: usize) {
 const REPLAYGAIN_MANAGER: Guid = Guid::new(0xa00cb77d, 0xed72, 0x4031, [0x80, 0x6b, 0x4e, 0x45, 0xaf, 0x99, 0x52, 0x41]);
 const DSP_CONFIG_MANAGER: Guid = Guid::new(0xee65d408, 0x70d6, 0x40f6, [0x94, 0x0d, 0xd9, 0xf5, 0x37, 0xf1, 0xbe, 0xf1]);
 const DSP_CONFIG_MANAGER_V2: Guid = Guid::new(0x660c3fdb, 0x16d5, 0x49d5, [0x87, 0xec, 0x98, 0x76, 0x6d, 0x67, 0x26, 0x4f]);
+const DSP_CONFIG_MANAGER_V3: Guid = Guid::new(0xc8043869, 0xa1a9, 0x4089, [0xa3, 0x83, 0x94, 0xd9, 0x3b, 0xdd, 0xbb, 0xc7]);
 const DSP_ENTRY: Guid = Guid::new(0x0d048731, 0x8aa8, 0x4704, [0x8a, 0xd6, 0x18, 0x9e, 0x24, 0xd4, 0x8c, 0x88]);
 
 /// Every instance of a service class (service_enum_create with an index).
@@ -578,6 +579,7 @@ pub fn replaygain_mode() -> Option<(u32, u32)> {
 struct Preset {
     vtbl: *const PresetVtbl,
     owner: Guid,
+    data: Vec<u8>,
 }
 #[repr(C)]
 struct PresetVtbl {
@@ -608,22 +610,28 @@ unsafe extern "system" fn pr_get_owner(p: *const Preset, out: *mut Guid) -> *mut
 unsafe extern "system" fn pr_set_owner(p: *mut Preset, g: *const Guid) {
     (*p).owner = *g;
 }
-unsafe extern "system" fn pr_get_data(_: *const Preset) -> *const c_void {
-    std::ptr::null() // shortcut: only the owner is kept (names are all Nova shows); keep data if presets are ever edited
+unsafe extern "system" fn pr_get_data(p: *const Preset) -> *const c_void {
+    (*p).data.as_ptr() as *const c_void
 }
-unsafe extern "system" fn pr_get_size(_: *const Preset) -> usize {
-    0
+unsafe extern "system" fn pr_get_size(p: *const Preset) -> usize {
+    (*p).data.len()
 }
-unsafe extern "system" fn pr_set_data(_: *mut Preset, _: *const c_void, _: usize) {}
+unsafe extern "system" fn pr_set_data(p: *mut Preset, d: *const c_void, n: usize) {
+    (*p).data = bytes(d, n);
+}
+unsafe fn bytes(d: *const c_void, n: usize) -> Vec<u8> {
+    if d.is_null() || n == 0 { Vec::new() } else { std::slice::from_raw_parts(d as *const u8, n).to_vec() }
+}
 unsafe extern "system" fn pr_set_stream(_: *mut Preset, _: *mut c_void, _: usize, _: *mut c_void) {}
 static PRESET_VT: PresetVtbl = PresetVtbl { get_owner: pr_get_owner, set_owner: pr_set_owner, get_data: pr_get_data, get_data_size: pr_get_size, set_data: pr_set_data, set_data_from_stream: pr_set_stream };
 
-/// Owner GUID of a foreign `const dsp_preset&` (slot 0 get_owner, GUID through a hidden pointer).
-unsafe fn preset_owner(p: *const c_void) -> Guid {
-    let f: unsafe extern "system" fn(*const c_void, *mut Guid) -> *mut Guid = std::mem::transmute(**(p as *const *const usize));
+/// Copy of a foreign `const dsp_preset&`, read through its own vtable.
+unsafe fn preset_copy(p: *const c_void) -> Preset {
+    let p = p as *const Preset;
+    let vt = &*(*p).vtbl;
     let mut g = Guid::new(0, 0, 0, [0; 8]);
-    f(p, &mut g);
-    g
+    (vt.get_owner)(p, &mut g);
+    Preset { vtbl: &PRESET_VT, owner: g, data: bytes((vt.get_data)(p), (vt.get_data_size)(p)) }
 }
 unsafe extern "system" fn ch_count(c: *const Chain) -> usize {
     (*c).items.len()
@@ -633,15 +641,15 @@ unsafe extern "system" fn ch_get(c: *const Chain, i: usize) -> *const Preset {
     &*items[i.min(items.len().saturating_sub(1))] // the core asks only below get_count
 }
 unsafe extern "system" fn ch_replace(c: *mut Chain, p: *const c_void, i: usize) {
-    let g = preset_owner(p);
+    let n = preset_copy(p);
     if let Some(it) = (&mut (*c).items).get_mut(i) {
-        it.owner = g;
+        **it = n;
     }
 }
 unsafe extern "system" fn ch_insert(c: *mut Chain, p: *const c_void, i: usize) {
-    let g = preset_owner(p);
+    let n = preset_copy(p);
     let items = &mut (*c).items;
-    items.insert(i.min(items.len()), Box::new(Preset { vtbl: &PRESET_VT, owner: g }));
+    items.insert(i.min(items.len()), Box::new(n));
 }
 unsafe extern "system" fn ch_remove_mask(c: *mut Chain, mask: *const c_void) {
     // foreign bit_array: slot 0 is get(n)
@@ -685,6 +693,57 @@ pub fn dsp_chain_names() -> Option<Vec<String>> {
             })
             .collect(),
     )
+}
+
+/// foo_dsp_eq's DSP. Its preset is 18 bytes, one per band: dB + 20.
+const DSP_EQ: Guid = Guid::new(0x82aef845, 0xdcc3, 0x4da5, [0x9d, 0x80, 0xe9, 0xa9, 0x72, 0xb2, 0x14, 0x0d]);
+
+/// None: no equalizer component, or one whose data Nova does not know. Some(None): not in the chain (off).
+pub fn eq_get() -> Option<Option<crate::eq::Values>> {
+    let m = get(&DSP_CONFIG_MANAGER)?;
+    let mut chain = Chain { vtbl: &CHAIN_VT, items: Vec::new() };
+    unsafe { svc!(m, 3, (*mut Chain) -> (), &mut chain) };
+    match chain.items.iter().find(|p| p.owner == DSP_EQ) {
+        Some(p) => {
+            let d: &[u8; crate::eq::BANDS] = p.data.as_slice().try_into().ok()?;
+            d.iter().all(|b| *b <= 40).then(|| Some(d.map(|b| b as i8 - 20)))
+        }
+        None => all(&DSP_ENTRY)
+            .iter()
+            .any(|e| {
+                let mut g = Guid::new(0, 0, 0, [0; 8]);
+                unsafe { svc!(e, 6, (*mut Guid) -> *mut Guid, &mut g) };
+                g == DSP_EQ
+            })
+            .then_some(None),
+    }
+}
+/// Puts the equalizer with these values into the playback chain, or takes it out. The other DSPs go back
+/// as they came; a new equalizer comes first, so a limiter in the chain still works on its output.
+pub fn eq_set(v: Option<&crate::eq::Values>) {
+    let Some(m) = get(&DSP_CONFIG_MANAGER) else { return };
+    let mut chain = Chain { vtbl: &CHAIN_VT, items: Vec::new() };
+    unsafe { svc!(m, 3, (*mut Chain) -> (), &mut chain) };
+    let at = chain.items.iter().position(|p| p.owner == DSP_EQ);
+    match (at, v) {
+        (Some(i), None) => drop(chain.items.remove(i)),
+        (None, None) => return,
+        (at, Some(v)) => {
+            let data = v.map(|x| (x + 20) as u8).to_vec();
+            match at {
+                Some(i) => chain.items[i].data = data,
+                None => chain.items.insert(0, Box::new(Preset { vtbl: &PRESET_VT, owner: DSP_EQ, data })),
+            }
+        }
+    }
+    unsafe { svc!(m, 4, (*const Chain) -> (), &chain) }; // set_core_settings
+}
+/// dsp_config_manager_v3 slot 14 acquire_live_edit_scope (dsp_manager.h:122): keep it while DSPs are being edited.
+pub fn dsp_live_edit() -> Option<Ptr> {
+    let m = query(&get(&DSP_CONFIG_MANAGER)?, &DSP_CONFIG_MANAGER_V3)?;
+    let mut out = Ptr::null();
+    unsafe { svc!(m, 14, (*mut *mut Service) -> *mut *mut Service, &mut out.0) };
+    (!out.is_null()).then_some(out)
 }
 
 // ---------- titleformat ----------
@@ -1791,7 +1850,7 @@ mod tests {
             let vt = &*c.vtbl;
             (vt.remove_mask)(&mut c, &Bits::new(BitsKind::All(true)) as *const Bits as *const c_void);
             for n in 1..=3 {
-                let src = Preset { vtbl: &PRESET_VT, owner: g(n) }; // stands in for the core's preset
+                let src = Preset { vtbl: &PRESET_VT, owner: g(n), data: vec![n as u8; n as usize] }; // stands in for the core's preset
                 let at = (vt.get_count)(&c);
                 (vt.insert_item)(&mut c, &src as *const Preset as *const c_void, at);
             }
@@ -1801,6 +1860,8 @@ mod tests {
             let item = (vt.get_item)(&c, 1);
             ((*(*item).vtbl).get_owner)(item, &mut out);
             assert!(out == g(3));
+            // another DSP's settings must survive the round trip
+            assert_eq!(bytes(((*(*item).vtbl).get_data)(item), ((*(*item).vtbl).get_data_size)(item)), [3, 3, 3]);
         }
     }
 }

@@ -626,6 +626,11 @@ impl Gfx {
         unsafe { vcall!(bmp, 5, (*mut SizeU) -> *mut SizeU, &mut s) };
         (s.w, s.h)
     }
+    /// Moves everything drawn from now on; (0, 0) ends it.
+    pub fn shift(&self, x: f32, y: f32) {
+        let m = [1.0f32, 0.0, 0.0, 1.0, x, y];
+        unsafe { vcall!(self.rt(), 30, (*const f32) -> (), m.as_ptr()) };
+    }
     /// `bmp` as a round picture of radius `rad` around (cx, cy), turned by `angle` radians.
     pub fn disc(&self, bmp: &Com, cx: f32, cy: f32, rad: f32, angle: f32) {
         let (w, h) = self.bitmap_size(bmp);

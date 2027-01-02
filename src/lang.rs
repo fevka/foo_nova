@@ -683,6 +683,17 @@ pub static TR: &[(&str, &str)] = &[
     ("The card could not be saved.", "Kart kaydedilemedi."),
     ("OK", "Tamam"),
     ("Yes", "Evet"),
+    ("Bass", "Bas"),
+    ("Treble", "Tiz"),
+    ("Vocal", "Vokal"),
+    ("Rock", "Rock"),
+    ("Electronic", "Elektronik"),
+    ("Auto level", "Otomatik seviye"),
+    ("Load…", "Yükle…"),
+    ("Save…", "Kaydet…"),
+    ("Equalizer preset (*.feq)", "Ekolayzer ayarı (*.feq)"),
+    ("This file is not an equalizer preset.", "Bu dosya bir ekolayzer ayarı değil."),
+    ("Could not write the file.", "Dosya yazılamadı."),
 ];
 
 #[cfg(test)]

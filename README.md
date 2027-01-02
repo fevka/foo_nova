@@ -155,7 +155,7 @@ Nova needs no other component: playback, library, lyrics, visualizers and the wh
 | **ESLyric, OpenLyrics** | Nova reads lyrics from tags, `.lrc` and `profile\lyrics\*.txt` files and downloads missing ones itself. They do no harm but have no panel to show in. |
 | **Columns UI, Default UI layouts** | Only one user interface runs at a time. With Nova selected they are never loaded; uninstall them if you do not switch back. |
 
-The equalizer button opens foobar2000's own Equalizer (`foo_dsp_eq`), which ships with foobar2000.
+The equalizer button opens Nova's own equalizer window in the colours of your theme: 18 bands, ready-made curves, auto level, and loading and saving foobar2000's `.feq` presets. The sound itself is still made by foobar2000's Equalizer (`foo_dsp_eq`), which ships with foobar2000; your other DSPs stay as they are. Double-click a band to set it to 0; the arrow keys and the wheel work too.
 
 ## Requirements
 

@@ -283,6 +283,7 @@ extern "system" {
     pub fn GetParent(h: HWND) -> HWND;
     pub fn CallWindowProcW(prev: isize, h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT;
     pub fn GetWindowLongPtrW(h: HWND, i: i32) -> isize;
+    pub fn AdjustWindowRectExForDpi(r: *mut RECT, style: u32, menu: BOOL, ex: u32, dpi: u32) -> BOOL;
     pub fn MonitorFromWindow(h: HWND, flags: u32) -> *mut c_void;
     pub fn GetMonitorInfoW(m: *mut c_void, mi: *mut MONITORINFO) -> BOOL;
     pub fn OpenClipboard(h: HWND) -> BOOL;

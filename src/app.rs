@@ -488,6 +488,9 @@ pub struct App {
     pub ov: Overlay,
     pub req_cooldown_s: u64,
     pub settings: Option<Box<crate::settings::Settings>>,
+    pub eq: Option<Box<crate::eq::Eq>>,
+    /// Equalizer values, kept here while it is switched off.
+    pub eq_values: crate::eq::Values,
     pub theme_image: Option<String>, // "file:<path>" of the theme's background picture
     pub rename: Option<(usize, HWND, String)>, // playlist being renamed, its inline edit, the name it had
     pub np_dir: String,       // folder for nowplaying.json; empty = off
@@ -615,6 +618,8 @@ impl App {
             ov: Overlay::default(),
             req_cooldown_s: 120,
             settings: None,
+            eq: None,
+            eq_values: [0; crate::eq::BANDS],
             theme_image: None,
             rename: None,
             np_dir: String::new(),
@@ -2386,9 +2391,7 @@ impl App {
             Hit::Order => self.open_pop(PopKind::Order),
             Hit::Device => self.open_pop(PopKind::Device),
             Hit::Signal => self.open_pop(PopKind::Signal),
-            Hit::Eq => {
-                fb::run_menu_path(&["View", "DSP", "Equalizer"]);
-            }
+            Hit::Eq => self.eq_open(),
             Hit::PopItem(i) => self.pop_pick(i),
             Hit::Pal(_) => {} // handled above
             Hit::Mute => self.toggle_mute(),
@@ -3103,6 +3106,10 @@ impl App {
             DwmSetWindowAttribute(self.hwnd, 20, &v as *const u32 as *const _, 4); // immersive dark title bar
             crate::win::menus_follow_theme(self.dark);
             InvalidateRect(self.edit, std::ptr::null(), 1);
+            if let Some(e) = &self.eq {
+                crate::dialog::frame(e.hwnd, &t);
+                InvalidateRect(e.hwnd, std::ptr::null(), 0);
+            }
         }
         self.invalidate_all();
     }
@@ -3163,6 +3170,7 @@ impl App {
                 Some(("time_left", v)) => self.time_left = v == "1",
                 Some(("waveform", v)) => self.wave.on = v == "1",
                 Some(("sleep_fade", v)) => self.sleep.fade = v == "1",
+                Some(("eq", v)) => self.eq_values = crate::eq::from_cfg(v),
                 Some(("tv_vinyl", v)) => self.tv.vinyl = v == "1",
                 Some(("tv_colors", v)) => self.tv.colors = v == "1",
                 Some(("profiles", v)) => self.profiles = crate::profile::from_cfg(v),
@@ -3231,7 +3239,7 @@ impl App {
                 self.window_cfg()
             ) + &self.stream.cfg()
                 + &format!("columns={}\n", crate::cols::save(&self.cols))
-                + &format!("tv_vinyl={}\ntv_colors={}\n", self.tv.vinyl as u8, self.tv.colors as u8)
+                + &format!("tv_vinyl={}\ntv_colors={}\neq={}\n", self.tv.vinyl as u8, self.tv.colors as u8, crate::eq::to_cfg(&self.eq_values))
                 + &format!("profiles={}\n", crate::profile::to_cfg(&self.profiles))
                 + &format!("artist_bio={}\n", self.bio_on as u8)
         }

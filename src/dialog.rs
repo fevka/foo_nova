@@ -165,6 +165,29 @@ unsafe fn run(owner: HWND, title: &str, fields: &[(&str, &str)], text: &str, ok:
     out
 }
 
+/// Background of Nova's small windows.
+pub fn surface(t: &Theme) -> Color {
+    t.bg.mix(t.text, if t.dark { 0.07 } else { 0.02 })
+}
+/// Rounded corners and a frame line in the theme's colour for a window without a caption.
+pub unsafe fn frame(h: HWND, t: &Theme) {
+    let round: u32 = 2; // DWMWCP_ROUND
+    DwmSetWindowAttribute(h, 33, &round as *const u32 as *const _, 4);
+    let line = colorref(surface(t).mix(t.text, 0.14));
+    DwmSetWindowAttribute(h, 34, &line as *const u32 as *const _, 4);
+}
+/// Sizes `h` (pixels) and puts it over the middle of `owner`, inside its monitor.
+pub unsafe fn center(h: HWND, owner: HWND, w: i32, hh: i32) {
+    let mut or = RECT::default();
+    GetWindowRect(owner, &mut or);
+    let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    GetMonitorInfoW(MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST), &mut mi);
+    let wa = mi.rcWork;
+    let x = ((or.left + or.right - w) / 2).clamp(wa.left, (wa.right - w).max(wa.left));
+    let y = ((or.top + or.bottom - hh) / 2).clamp(wa.top, (wa.bottom - hh).max(wa.top));
+    SetWindowPos(h, null_mut(), x, y, w, hh, SWP_NOZORDER);
+}
+
 unsafe fn build(owner: HWND, title: &str, fields: &[(&str, &str)], text: &str, ok: &str, cancel: bool) -> Option<HWND> {
     static CLASS: [u16; 11] = wide("NovaPrompt");
     static REGISTERED: AtomicBool = AtomicBool::new(false);
@@ -213,7 +236,7 @@ unsafe fn build(owner: HWND, title: &str, fields: &[(&str, &str)], text: &str, o
         };
         buttons.push(Button { hwnd, text: t.to_string(), g });
     }
-    let bg = theme.bg.mix(theme.text, if theme.dark { 0.07 } else { 0.02 });
+    let bg = surface(&theme);
     let field_bg = bg.mix(theme.text, 0.06);
     let d = Box::into_raw(Box::new(Dlg {
         title: title.to_string(),
@@ -232,17 +255,9 @@ unsafe fn build(owner: HWND, title: &str, fields: &[(&str, &str)], text: &str, o
         hot: null_mut(),
     }));
     SetWindowLongPtrW(h, GWLP_USERDATA, d as isize);
-    let round: u32 = 2; // DWMWCP_ROUND; the frame line in the theme's colour
-    DwmSetWindowAttribute(h, 33, &round as *const u32 as *const _, 4);
-    let line = colorref(bg.mix((*d).theme.text, 0.14));
-    DwmSetWindowAttribute(h, 34, &line as *const u32 as *const _, 4);
+    frame(h, &(*d).theme);
     let (w, hh) = layout(h, &mut *d);
-    let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-    GetMonitorInfoW(MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST), &mut mi);
-    let wa = mi.rcWork;
-    let x = (cx - w / 2).clamp(wa.left, (wa.right - w).max(wa.left));
-    let y = (cy - hh / 2).clamp(wa.top, (wa.bottom - hh).max(wa.top));
-    SetWindowPos(h, null_mut(), x, y, w, hh, SWP_NOZORDER);
+    center(h, owner, w, hh);
     Some(h)
 }
 

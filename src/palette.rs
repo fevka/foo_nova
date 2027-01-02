@@ -36,6 +36,7 @@ pub enum Cmd {
     /// playback_control command; 0 = stop.
     Transport(u32),
     PlayPause,
+    Eq,
     StopAfter,
     Mute,
     Ab,
@@ -309,7 +310,7 @@ impl App {
         for (i, m) in crate::vis::MODES.iter().enumerate() {
             add(m, "Visualizer", Cmd::Vis(i as u32));
         }
-        add("Equalizer", "Sound", Cmd::Menu(&["View", "DSP", "Equalizer"]));
+        add("Equalizer", "Sound", Cmd::Eq);
         for (i, s) in crate::settings::SECTIONS.iter().enumerate() {
             add(s, "Settings", Cmd::Section(i));
         }
@@ -411,6 +412,7 @@ impl App {
                 }
             }
             Cmd::PlayPause => self.play_pause(),
+            Cmd::Eq => self.eq_open(),
             Cmd::StopAfter => {
                 if let Some(pb) = &self.pb {
                     pb.set_stop_after_current(!pb.stop_after_current());

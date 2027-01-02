@@ -141,7 +141,7 @@ Bu tablo 2026-12-17'de, v0.1.6 koduna (ve `feat-services` dalına) göre yeniden
 | Arama | kısmi | Etkin listeyi ve albümleri filtreler; yazarak bulma (type-to-find). foobar'ın sorgu sözdizimi (`%genre% IS rock`) yok. |
 | ReplayGain | var | Bağlam menüsü (tarama) + ana menü > Çalma |
 | Çıkış cihazı seçimi | var | Alt çubuktaki düğme, açılır liste (`output_manager_v2` yuva 4/6/7) |
-| DSP / ekolayzer | kısmi | Ekolayzer düğmesi foobar'ın kendi Equalizer penceresini açar; DSP zinciri ana menü > Çalma üzerinden. |
+| DSP / ekolayzer | var | `eq.rs`: Nova'nın ekolayzer penceresi, foobar'ın `foo_dsp_eq` ön ayarını DSP zincirinde düzenler; zincirin geri kalanı ana menü > Çalma üzerinden. |
 | Klavye kısayolları (foobar'ın) | var | `keyboard_shortcut_manager_v2::process_keydown_simple`. Liste gezinme tuşları ve Ctrl+F Nova'da kalır. |
 | İpuçları (tooltip) | var | Simge düğmelerinde, gecikmeli (`TIMER_TIP`) |
 | Ayar penceresi | var | `settings.rs`, 10 bölüm: Görünüm, Temalar, Tasarım, Hub, Yayıncı kiti, Overlay, Stream Deck, İstekler ve Discord, Servisler, Hakkında. `np_format` ve `web_port` hâlâ yalnızca nova.cfg'de. |

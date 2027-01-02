@@ -158,7 +158,7 @@ Nova başka bir bileşene ihtiyaç duymaz: çalma, kütüphane, şarkı sözü, 
 | **ESLyric, OpenLyrics** | Nova sözleri etiketlerden, `.lrc` ve `profile\lyrics\*.txt` dosyalarından okur, eksikleri kendisi indirir. Zararları yok ama gösterecekleri bir panel de yok. |
 | **Columns UI, Default UI düzenleri** | Aynı anda tek arayüz çalışır. Nova seçiliyken hiç yüklenmezler; geri dönmeyeceksen kaldır. |
 
-Ekolayzır düğmesi foobar2000'in kendi Equalizer penceresini açar (`foo_dsp_eq`); foobar2000 ile birlikte gelir.
+Ekolayzer düğmesi Nova'nın kendi ekolayzer penceresini temanın renklerinde açar: 18 bant, hazır eğriler, otomatik seviye, foobar2000'in `.feq` dosyalarını yükleme ve kaydetme. Sesi yine foobar2000 ile gelen Equalizer (`foo_dsp_eq`) işler; diğer DSP'lerin olduğu gibi kalır. Bir banda çift tıklayınca 0 olur; ok tuşları ve tekerlek de çalışır.
 
 ## Gereksinimler
 

@@ -1,6 +1,6 @@
 //! Nova's own settings window: every option in one place, drawn with Direct2D like the player.
 //! Immediate mode: each paint lays the page out and records the clickable rects, the click looks them up.
-//! It paints only on change; no timer. Every visible string goes through `tr` (English source).
+//! It paints only on change; a timer runs just while something moves (anim.rs). Every visible string goes through `tr` (English source).
 
 use crate::app::{App, Mode};
 use crate::gfx::{utf16, Align, Color, Gfx, Rect};
@@ -10,14 +10,28 @@ use crate::win::*;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// Client size it opens with, in DIPs. The page is never laid out smaller: a lower window scrolls.
 const W: f32 = 900.0;
 const H: f32 = 620.0;
+/// Rows stop growing here in a wide window.
+const MAX_W: f32 = 820.0;
 const SIDE: f32 = 210.0;
 const SEMIBOLD: u32 = 600;
 const BOLD: u32 = 700;
 const T_REPAINT: usize = 1;
 const T_UNHOT: usize = 2;
 const T_CLOSE: usize = 3;
+const T_ANIM: usize = 4;
+/// What an animated value is for (several can belong to one Act).
+mod part {
+    pub const HOT: u8 = 0; // row, sidebar entry or button under the mouse
+    pub const PRESS: u8 = 1;
+    pub const ON: u8 = 2; // switch position, chosen option
+    pub const X: u8 = 3; // segmented control: where the filled part is
+    pub const W: u8 = 4;
+    pub const PAGE: u8 = 5;
+    pub const SCROLL: u8 = 6;
+}
 const RETRY_MS: u32 = 15;
 
 static REGISTERED: AtomicBool = AtomicBool::new(false);
@@ -132,6 +146,12 @@ pub struct Settings {
     g: Gfx,
     section: usize,
     hot: Option<Act>,
+    /// What the mouse button is down on.
+    press: Option<Act>,
+    anims: crate::anim::Anims<Act>,
+    /// How far the page is scrolled (only when the window is lower than the page), and its limit.
+    scroll: f32,
+    scroll_max: f32,
     items: Vec<(Rect, Act)>,
     themes: Vec<(String, Theme)>,
     langs: Vec<(String, String)>,
@@ -173,7 +193,7 @@ impl Settings {
         GetMonitorInfoW(MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST), &mut mi);
         let wa = mi.rcWork;
         let title = utf16(&format!("Nova · {}\0", tr("Settings")));
-        const STYLE: u32 = 0x00C0_0000 /*WS_CAPTION*/ | 0x0008_0000 /*WS_SYSMENU*/ | 0x0002_0000 /*WS_MINIMIZEBOX*/;
+        const STYLE: u32 = 0x00C0_0000 /*WS_CAPTION*/ | 0x0008_0000 /*WS_SYSMENU*/ | 0x0002_0000 /*WS_MINIMIZEBOX*/ | 0x0001_0000 /*WS_MAXIMIZEBOX*/ | 0x0004_0000 /*WS_THICKFRAME*/;
         // created small on the owner's monitor, then sized by its own DPI there: the owner's DPI
         // can differ (another monitor), and mixing the two left the content in one corner
         let (cx, cy) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
@@ -188,7 +208,7 @@ impl Settings {
         let mut cr = RECT::default();
         GetWindowRect(hwnd, &mut wr);
         GetClientRect(hwnd, &mut cr);
-        let (w, h) = (w + (wr.right - wr.left) - cr.right, h + (wr.bottom - wr.top) - cr.bottom);
+        let (w, h) = (w + (wr.right - wr.left) - cr.right, (h + (wr.bottom - wr.top) - cr.bottom).min(wa.bottom - wa.top));
         let x = (cx - w / 2).clamp(wa.left, (wa.right - w).max(wa.left));
         let y = (cy - h / 2).clamp(wa.top, (wa.bottom - h).max(wa.top));
         SetWindowPos(hwnd, null_mut(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -197,7 +217,7 @@ impl Settings {
             return None;
         };
         g.dpi = GetDpiForWindow(hwnd).max(96) as f32;
-        Some(Settings { field: None, hwnd, g, section: 0, hot: None, items: Vec::new(), themes: crate::theme::all(), langs: crate::lang::choices(), lan_ip: None, qr: None })
+        Some(Settings { field: None, hwnd, g, section: 0, hot: None, press: None, anims: crate::anim::Anims::new(), scroll: 0.0, scroll_max: 0.0, items: Vec::new(), themes: crate::theme::all(), langs: crate::lang::choices(), lan_ip: None, qr: None })
     }
 }
 
@@ -216,6 +236,7 @@ impl App {
         self.settings_open();
         if let Some(st) = self.settings.as_mut() {
             st.section = i;
+            st.scroll = 0.0;
             unsafe { InvalidateRect(st.hwnd, std::ptr::null(), 0) };
         }
     }
@@ -351,41 +372,67 @@ impl App {
             return;
         }
         st.items.clear();
+        st.anims.begin(crate::anim::wanted());
+        let mut rc = RECT::default();
+        unsafe { GetClientRect(st.hwnd, &mut rc) };
+        let dip = st.g.scale();
+        let (ww, wh) = ((rc.right as f32 / dip).max(W), rc.bottom as f32 / dip);
+        let ph = wh.max(H); // page height
+        st.scroll_max = ph - wh;
+        st.scroll = st.scroll.clamp(0.0, st.scroll_max);
+        // whole pixels, so text stays sharp
+        let scroll = (st.anims.to(&Act::Section(0), part::SCROLL, st.scroll) * dip).round() / dip;
         let hot = st.hot.clone();
+        let press = st.press.clone();
         let sec = st.section;
         let themes = st.themes.clone();
         let langs = st.langs.clone();
         let g = &mut st.g;
         let items = &mut st.items;
         let qr = st.qr.as_ref().map(|(_, q)| q);
-        let mut add = |r: Rect, act: Act| items.push((r, act));
+        let an = &mut st.anims;
+        let mut add = |r: Rect, act: Act| items.push((Rect::new(r.l, r.t - scroll, r.r, r.b - scroll), act));
+        // 0..1: how much the mouse is on it / holds it down
+        macro_rules! hot {
+            ($act:expr) => {
+                an.to($act, part::HOT, (hot.as_ref() == Some($act)) as u8 as f32)
+            };
+        }
+        macro_rules! pressed {
+            ($act:expr) => {
+                an.to($act, part::PRESS, (press.as_ref() == Some($act)) as u8 as f32)
+            };
+        }
         g.clear(t.bg);
         // sidebar
-        g.fill(Rect::new(0.0, 0.0, SIDE, H), t.panel);
+        g.fill(Rect::new(0.0, 0.0, SIDE, wh), t.panel);
+        g.shift(0.0, -scroll);
+        // the mark glides to the open section
+        let at = Rect::xywh(12.0, 88.0 + an.to(&Act::Section(0), part::X, sec as f32 * 36.0), SIDE - 24.0, 32.0);
+        g.round(at, 8.0, a.alpha(0.14));
+        g.round(Rect::xywh(at.l, at.t + 8.0, 3.0, 16.0), 1.5, a);
         g.text("Nova", Rect::new(24.0, 24.0, SIDE, 50.0), 20.0, BOLD, Align::Left, t.text);
         g.text(tr("Settings"), Rect::new(24.0, 49.0, SIDE, 67.0), 12.0, 400, Align::Left, t.faint);
         for (i, name) in SECTIONS.iter().enumerate() {
             let r = Rect::xywh(12.0, 88.0 + i as f32 * 36.0, SIDE - 24.0, 32.0);
             let act = Act::Section(i);
-            if i == sec {
-                g.round(r, 8.0, a.alpha(0.14));
-                g.round(Rect::xywh(r.l, r.t + 8.0, 3.0, 16.0), 1.5, a);
-            } else if hot.as_ref() == Some(&act) {
-                g.round(r, 8.0, t.text.alpha(0.05));
+            let h = hot!(&act);
+            if i != sec && h > 0.0 {
+                g.round(r, 8.0, t.text.alpha(0.06 * h));
             }
-            g.text(tr(name), r.inset(16.0, 0.0), 13.0, if i == sec { SEMIBOLD } else { 400 }, Align::Left, if i == sec { t.text } else { t.dim });
+            g.text(tr(name), r.inset(16.0, 0.0), 13.0, if i == sec { SEMIBOLD } else { 400 }, Align::Left, if i == sec { t.text } else { t.dim.mix(t.text, h * 0.6) });
             add(r, act);
         }
-        g.text(&format!("v{}", crate::VERSION), Rect::new(24.0, H - 34.0, SIDE, H - 14.0), 11.0, 400, Align::Left, t.faint);
+        g.text(&format!("v{}", crate::VERSION), Rect::new(24.0, ph - 34.0, SIDE, ph - 14.0), 11.0, 400, Align::Left, t.faint);
 
         let x0 = SIDE + 36.0;
-        let x1 = W - 36.0;
-        let col2 = x0 + 310.0; // second column for side-by-side picture pickers
+        let x1 = (ww - 36.0).min(x0 + MAX_W);
+        let col2 = x0 + (x1 - x0 + 2.0) / 2.0; // second column for side-by-side picture pickers
         let mut y = 26.0;
         g.text(tr(SECTIONS[sec]), Rect::new(x0, y, x1, y + 32.0), 21.0, BOLD, Align::Left, t.text);
         y += 50.0;
         let mut rh = 44.0f32; // height of the current row
-        let on_accent = Color::hex(0x0B0C10);
+        let on_accent = ink_on(a);
         let pk = |p: Pick, list: &[(u32, &str)]| -> Vec<(Act, u32, bool, String)> { list.iter().map(|&(v, s)| (Act::Pick(p, v), v, cur(p) == v, tr(s).to_string())).collect() };
 
         // helpers drawn inline (closures cannot borrow g and add together)
@@ -436,14 +483,14 @@ impl App {
                 let d: String = ($desc).to_string();
                 let act = Act::Toggle($key);
                 rh = desc_h!(&d);
-                if hot.as_ref() == Some(&act) {
-                    g.round(Rect::new(x0 - 10.0, y + 2.0, x1 + 10.0, y + rh - 2.0), 8.0, t.text.alpha(0.04));
+                let (h, p) = (hot!(&act), pressed!(&act));
+                if h > 0.0 {
+                    g.round(Rect::new(x0 - 10.0, y + 2.0, x1 + 10.0, y + rh - 2.0), 8.0, t.text.alpha(0.04 * h));
                 }
                 label!($label, d);
-                let v = on($key);
-                let sw = Rect::xywh(x1 - 40.0, y + rh / 2.0 - 11.0, 40.0, 22.0);
-                g.round(sw, 11.0, if v { a } else { t.text.alpha(0.16) });
-                g.circle(if v { sw.r - 11.0 } else { sw.l + 11.0 }, sw.cy(), 8.0, if v { on_accent } else { t.text });
+                let v = an.to(&act, part::ON, on($key) as u8 as f32);
+                let sw = Rect::xywh(x1 - 46.0, y + rh / 2.0 - 12.0, 46.0, 24.0);
+                draw_switch(g, &t, a, sw, v, h, p);
                 add(Rect::new(x0 - 10.0, y, x1 + 10.0, y + rh), act);
                 next!();
             }};
@@ -456,16 +503,23 @@ impl App {
                 let total = ws.iter().sum::<f32>() + 6.0;
                 let bx = Rect::xywh(x1 - total, y + rh / 2.0 - 15.0, total, 30.0);
                 g.round(bx, 9.0, t.text.alpha(0.05));
-                g.round_stroke(bx, 9.0, t.line, 1.0);
+                g.round_stroke(bx.inset(0.5, 0.5), 8.5, t.line, 1.0);
+                // one choice: a single filled part that glides; several switches: each fades on its own
+                let many = matches!(opts.first(), Some((Act::Toggle(_), ..)));
+                if let (false, Some(i), Some((key, ..))) = (many, opts.iter().position(|o| o.2), opts.first()) {
+                    let (key, left) = (key.clone(), ws[..i].iter().sum::<f32>());
+                    let r = Rect::xywh(bx.l + 3.0 + an.to(&key, part::X, left), bx.t + 3.0, an.to(&key, part::W, ws[i]), 24.0);
+                    g.round(r, 7.0, a);
+                }
                 let mut sx = bx.l + 3.0;
                 for ((act, s, sel), w) in opts.into_iter().zip(ws) {
                     let r = Rect::xywh(sx, bx.t + 3.0, w, 24.0);
-                    if sel {
-                        g.round(r, 7.0, a);
-                    } else if hot.as_ref() == Some(&act) {
-                        g.round(r, 7.0, t.text.alpha(0.08));
+                    let (h, p, v) = (hot!(&act), pressed!(&act), an.to(&act, part::ON, sel as u8 as f32));
+                    if many {
+                        g.round(r.inset(1.0, 0.0), 7.0, a.alpha(v));
                     }
-                    g.text(&s, r, 12.0, SEMIBOLD, Align::Center, if sel { on_accent } else { t.dim });
+                    g.round(r.inset(1.0, 0.0), 7.0, t.text.alpha((0.08 * h + 0.06 * p) * (1.0 - v)));
+                    g.text(&s, r, 12.0, SEMIBOLD, Align::Center, t.dim.mix(t.text, h * 0.7).mix(on_accent, v));
                     add(r, act);
                     sx += w;
                 }
@@ -486,11 +540,8 @@ impl App {
                 for (act, v, sel, cap) in $opts {
                     let r = Rect::xywh(px, y + 24.0, $tw, 50.0);
                     mini(g, $kind, v, r, &t, a);
-                    if sel {
-                        g.round_stroke(r.inset(-3.0, -3.0), 10.0, a, 2.0);
-                    } else if hot.as_ref() == Some(&act) {
-                        g.round_stroke(r.inset(-3.0, -3.0), 10.0, t.dim, 1.0);
-                    }
+                    let (h, v) = (hot!(&act), an.to(&act, part::ON, sel as u8 as f32));
+                    ring(g, r, 10.0, h, v, &t, a);
                     g.text(&cap, Rect::new(px - 6.0, y + 80.0, px + $tw + 6.0, y + 96.0), 11.0, if sel { SEMIBOLD } else { 400 }, Align::Center, if sel { t.text } else { t.dim });
                     add(r.inset(-3.0, -3.0), act);
                     px += $tw + 10.0;
@@ -504,8 +555,9 @@ impl App {
                 let act = Act::Field($f);
                 // cut so the row stays one line high; the edit box shows all of it
                 let d: String = if v.is_empty() { tr($hint).to_string() } else if v.chars().count() > 70 { v.chars().take(69).chain(Some('…')).collect() } else { v.to_string() };
-                if hot.as_ref() == Some(&act) {
-                    g.round(Rect::new(x0 - 10.0, y + 2.0, x1 + 10.0, y + 52.0), 8.0, t.text.alpha(0.04));
+                let h = hot!(&act);
+                if h > 0.0 {
+                    g.round(Rect::new(x0 - 10.0, y + 2.0, x1 + 10.0, y + 52.0), 8.0, t.text.alpha(0.04 * h));
                 }
                 label!($label, d);
                 g.text(tr("Change"), Rect::new(x1 - 60.0, y, x1, y + rh), 12.0, SEMIBOLD, Align::Right, a);
@@ -517,10 +569,8 @@ impl App {
             ($r:expr, $label:expr, $act:expr) => {{
                 let r: Rect = $r;
                 let act: Act = $act;
-                let h = hot.as_ref() == Some(&act);
-                g.round(r, 8.0, if h { a.alpha(0.18) } else { t.text.alpha(0.05) });
-                g.round_stroke(r, 8.0, if h { a.alpha(0.6) } else { t.line }, 1.0);
-                g.text(tr($label), r.inset(10.0, 0.0), 12.5, SEMIBOLD, Align::Center, t.text);
+                let (h, p) = (hot!(&act), pressed!(&act));
+                draw_button(g, &t, a, r, tr($label), h, p);
                 add(r, act);
             }};
         }
@@ -547,14 +597,14 @@ impl App {
                 y += 106.0;
                 switch!(Key::TvColors, "Moving colours in TV mode", tr("The cover's colours drift slowly over the background while music plays."));
                 switch!(Key::TvVinyl, "Record in TV mode", tr("The cover turns as a record while music plays."));
-                g.para(tr("Other languages: copy profile\\nova\\lang\\_template.lang to <code>.lang and fill it in; it shows up here."), Rect::new(x0, H - 40.0, x1, H - 6.0), 11.5, 400, Align::Left, t.faint);
+                g.para(tr("Other languages: copy profile\\nova\\lang\\_template.lang to <code>.lang and fill it in; it shows up here."), Rect::new(x0, ph - 40.0, x1, ph - 6.0), 11.5, 400, Align::Left, t.faint);
             }
             1 => {
                 let (cw, ch, gap) = (112.0, 72.0, 14.0);
                 let cols = ((x1 - x0 + gap) / (cw + gap)).floor().max(1.0) as usize;
                 for (i, (name, th)) in themes.iter().enumerate() {
                     let (cx, cy) = (x0 + (i % cols) as f32 * (cw + gap), y + (i / cols) as f32 * (ch + 28.0));
-                    if cy + ch > H - 70.0 {
+                    if cy + ch > ph - 70.0 {
                         break; // shortcut: no scrolling; ~20 themes fit, more stay in the ☰ > Theme menu
                     }
                     let r = Rect::xywh(cx, cy, cw, ch);
@@ -562,19 +612,16 @@ impl App {
                     let sel = *name == cur_theme;
                     let acc = th.accent.unwrap_or(a);
                     theme_preview(g, r, th, acc);
-                    if sel {
-                        g.round_stroke(r.inset(-3.0, -3.0), 12.0, a, 2.0);
-                    } else if hot.as_ref() == Some(&act) {
-                        g.round_stroke(r.inset(-3.0, -3.0), 12.0, t.dim, 1.0);
-                    }
+                    let (h, v) = (hot!(&act), an.to(&act, part::ON, sel as u8 as f32));
+                    ring(g, r, 12.0, h, v, &t, a);
                     g.text(tr(name), Rect::new(cx, cy + ch + 5.0, cx + cw, cy + ch + 22.0), 11.5, if sel { SEMIBOLD } else { 400 }, Align::Left, if sel { t.text } else { t.dim });
                     add(r, act);
                 }
                 let bw = (x1 - x0 - 30.0) / 4.0;
-                button!(Rect::xywh(x0, H - 52.0, bw, 32.0), "Open themes folder…", Act::Cmd(crate::ui::id::THEME_DIR));
-                button!(Rect::xywh(x0 + bw + 10.0, H - 52.0, bw, 32.0), "Designer", Act::Section(2));
-                button!(Rect::xywh(x0 + (bw + 10.0) * 2.0, H - 52.0, bw, 32.0), "Export pack…", Act::Cmd(crate::ui::id::THEME_PACK_EXPORT));
-                button!(Rect::xywh(x0 + (bw + 10.0) * 3.0, H - 52.0, bw, 32.0), "Import pack…", Act::Cmd(crate::ui::id::THEME_PACK_IMPORT));
+                button!(Rect::xywh(x0, ph - 52.0, bw, 32.0), "Open themes folder…", Act::Cmd(crate::ui::id::THEME_DIR));
+                button!(Rect::xywh(x0 + bw + 10.0, ph - 52.0, bw, 32.0), "Designer", Act::Section(2));
+                button!(Rect::xywh(x0 + (bw + 10.0) * 2.0, ph - 52.0, bw, 32.0), "Export pack…", Act::Cmd(crate::ui::id::THEME_PACK_EXPORT));
+                button!(Rect::xywh(x0 + (bw + 10.0) * 3.0, ph - 52.0, bw, 32.0), "Import pack…", Act::Cmd(crate::ui::id::THEME_PACK_IMPORT));
             }
             2 => {
                 let slots = [t.bg, t.panel, t.line, t.text, t.dim, t.faint, a];
@@ -582,11 +629,10 @@ impl App {
                     let cx = x0 + i as f32 * 88.0;
                     let r = Rect::xywh(cx, y, 80.0, 62.0);
                     let act = Act::Cmd(crate::ui::id::DESIGN_COLOR0 + i as u32);
-                    if hot.as_ref() == Some(&act) {
-                        g.round(r.inset(-2.0, -2.0), 10.0, t.text.alpha(0.05));
-                    }
+                    let h = hot!(&act);
+                    g.round(r.inset(-2.0, -2.0), 10.0, t.text.alpha(0.05 * h));
                     let (sx, sy) = (cx + 40.0, y + 19.0);
-                    g.circle(sx, sy, 17.5, t.line.mix(t.text, 0.3));
+                    g.circle(sx, sy, 17.5 + 1.5 * h, t.line.mix(t.text, 0.3 + 0.3 * h));
                     g.circle(sx, sy, 16.0, if i == 1 || i == 2 { t.bg.mix(Color { a: 1.0, ..c }, c.a.max(0.25)) } else { c });
                     let label = tr(label).to_string();
                     g.text(&label, Rect::new(cx - 4.0, y + 42.0, cx + 84.0, y + 60.0), 11.0, 400, Align::Center, t.dim);
@@ -611,8 +657,8 @@ impl App {
                 };
                 seg_row!("Background", Pick::DBg, [(0, tr("Colour")), (1, tr("Blurred cover")), (2, pic)]);
                 seg_row!("Darken picture / cover", Pick::DDim, [(30, "30%"), (50, "50%"), (70, "70%"), (85, "85%"), (100, "100%")]);
-                button!(Rect::xywh(x0, H - 52.0, 190.0, 32.0), "Save as theme…", Act::Cmd(crate::ui::id::DESIGN_SAVE));
-                button!(Rect::xywh(x0 + 200.0, H - 52.0, 190.0, 32.0), "Undo changes", Act::Theme(cur_theme.clone()));
+                button!(Rect::xywh(x0, ph - 52.0, 190.0, 32.0), "Save as theme…", Act::Cmd(crate::ui::id::DESIGN_SAVE));
+                button!(Rect::xywh(x0 + 200.0, ph - 52.0, 190.0, 32.0), "Undo changes", Act::Theme(cur_theme.clone()));
             }
             3 => {
                 switch!(Key::Hub, "Hub", tr("A small strip at the screen edge; hover it for the controls."));
@@ -652,7 +698,7 @@ impl App {
                 // the buttons leave the bottom-right corner to the phone remote's QR code
                 const QR: f32 = 164.0;
                 // in the corner, lower when two-line descriptions push the rows down
-                let qb = Rect::xywh(x1 - QR, (H - 30.0 - QR).max(y - 40.0), QR, QR);
+                let qb = Rect::xywh(x1 - QR, (ph - 30.0 - QR).max(y - 40.0), QR, QR);
                 let bw = (x1 - x0 - QR - 30.0) / 2.0;
                 button!(Rect::xywh(x0, y, bw, 32.0), "Now playing (!song)", Act::Cmd(crate::ui::id::COPY_NP));
                 button!(Rect::xywh(x0 + bw + 10.0, y, bw, 32.0), "Song request (!sr)", Act::Cmd(crate::ui::id::COPY_REQ));
@@ -662,7 +708,7 @@ impl App {
                 y += 42.0;
                 button!(Rect::xywh(x0, y, bw * 2.0 + 10.0, 32.0), "Request moderation, history, Discord…", Act::Section(SEC_REQUESTS));
                 if qr.is_some() {
-                    g.para(tr("Phone does not open the page? Allow foobar2000 in Windows Firewall; phone and PC must be on the same network."), Rect::new(x0, y + 40.0, x0 + bw * 2.0 + 10.0, H - 4.0), 11.5, 400, Align::Left, t.dim);
+                    g.para(tr("Phone does not open the page? Allow foobar2000 in Windows Firewall; phone and PC must be on the same network."), Rect::new(x0, y + 40.0, x0 + bw * 2.0 + 10.0, ph - 4.0), 11.5, 400, Align::Left, t.dim);
                 }
                 match qr {
                     Some(q) => {
@@ -700,9 +746,9 @@ impl App {
                 let sec_label = |n: u32| tr("{n} s").replace("{n}", &n.to_string());
                 seg_row!("Auto-hide", Pick::OvHide, [(0, tr("Always").to_string()), (10, sec_label(10)), (20, sec_label(20)), (30, sec_label(30))]);
                 seg_row!("Size", Pick::OvScale, [(80, "80%"), (100, "100%"), (125, "125%"), (150, "150%")]);
-                g.para(tr("Changes reach OBS at once; the address stays the same."), Rect::new(x0, H - 84.0, x1, H - 62.0), 11.5, 400, Align::Left, t.faint);
-                button!(Rect::xywh(x0, H - 52.0, 190.0, 32.0), "Copy overlay URL", Act::Cmd(crate::ui::id::OVERLAY_LIVE));
-                button!(Rect::xywh(x0 + 200.0, H - 52.0, 190.0, 32.0), "Open in browser", Act::Cmd(crate::ui::id::OPEN_OVERLAY));
+                g.para(tr("Changes reach OBS at once; the address stays the same."), Rect::new(x0, ph - 84.0, x1, ph - 62.0), 11.5, 400, Align::Left, t.faint);
+                button!(Rect::xywh(x0, ph - 52.0, 190.0, 32.0), "Copy overlay URL", Act::Cmd(crate::ui::id::OVERLAY_LIVE));
+                button!(Rect::xywh(x0 + 200.0, ph - 52.0, 190.0, 32.0), "Open in browser", Act::Cmd(crate::ui::id::OPEN_OVERLAY));
             }
             6 => {
                 switch!(Key::WebOn, "Web server", tr("Stream Deck, phone remote and OBS overlays. Off: no port is opened."));
@@ -734,7 +780,7 @@ impl App {
                     tr("Play / Pause, Stop, Next / Previous, Random, Volume +/− and mute, Volume knob, Seek, Playback order, Playlist select and browse, Now playing + cover, Favourite playlist, Sleep timer."),
                     Rect::new(x0, y, x1, y + 54.0), 12.0, 400, Align::Left, t.faint,
                 );
-                button!(Rect::xywh(x0, H - 52.0, 220.0, 32.0), "Open remote in browser", Act::Cmd(crate::ui::id::OPEN_REMOTE));
+                button!(Rect::xywh(x0, ph - 52.0, 220.0, 32.0), "Open remote in browser", Act::Cmd(crate::ui::id::OPEN_REMOTE));
             }
             SEC_REQUESTS => {
                 switch!(Key::Moderate, "Approve requests first", tr("Requests wait below and on the phone remote until you approve them."));
@@ -815,9 +861,9 @@ impl App {
                     let cells = [(Field::ColName(i), &c.name, Rect::xywh(x0, y + 6.0, 140.0, 32.0)), (Field::ColPattern(i), &c.pattern, Rect::new(x0 + 150.0, y + 6.0, x1 - 196.0, y + 38.0))];
                     for (f, v, r) in cells {
                         let act = Act::Field(f);
-                        let h = hot.as_ref() == Some(&act);
-                        g.round(r, 8.0, t.text.alpha(if h { 0.08 } else { 0.05 }));
-                        g.round_stroke(r, 8.0, if h { a.alpha(0.6) } else { t.line }, 1.0);
+                        let h = hot!(&act);
+                        g.round(r, 8.0, t.text.alpha(0.05 + 0.03 * h));
+                        g.round_stroke(r.inset(0.5, 0.5), 7.5, t.line.mix(a.alpha(0.6), h), 1.0);
                         g.text(v, r.inset(10.0, 0.0), 13.0, 400, Align::Left, t.text);
                         add(r, act);
                     }
@@ -862,8 +908,21 @@ impl App {
             }
         }
         let _ = (y, rh);
+        g.shift(0.0, 0.0);
+        // a page that was just opened fades in
+        let fresh = an.from(&Act::Section(sec), part::PAGE, 1.0, 0.0);
+        if fresh < 1.0 {
+            g.fill(Rect::new(SIDE, 0.0, ww, wh), t.bg.alpha(1.0 - fresh));
+        }
+        if st.scroll_max > 0.0 {
+            let len = wh * wh / ph;
+            g.round(Rect::xywh(ww - 7.0, 3.0 + (wh - 6.0 - len) * scroll / st.scroll_max, 4.0, len), 2.0, t.text.alpha(0.22));
+        }
+        let moving = st.anims.end();
         if !st.g.end() {
             unsafe { InvalidateRect(st.hwnd, std::ptr::null(), 0) };
+        } else if moving {
+            unsafe { SetTimer(st.hwnd, T_ANIM, 10, std::ptr::null()) };
         }
     }
 
@@ -963,6 +1022,23 @@ impl App {
         }
     }
 
+    /// The mouse button went up, or the mouse left.
+    fn settings_release(&mut self) {
+        if let Some(st) = self.settings.as_mut().filter(|st| st.press.is_some()) {
+            st.press = None;
+            unsafe { InvalidateRect(st.hwnd, std::ptr::null(), 0) };
+        }
+    }
+    fn settings_scroll(&mut self, by: f32) {
+        if self.settings.as_ref().is_some_and(|st| st.scroll_max > 0.0) {
+            self.settings_field_end(true, null_mut()); // the edit box would stay behind
+            if let Some(st) = self.settings.as_mut() {
+                st.scroll = (st.scroll + by).clamp(0.0, st.scroll_max);
+                unsafe { InvalidateRect(st.hwnd, std::ptr::null(), 0) };
+            }
+        }
+    }
+
     /// Repaints everything after the designer changed `self.theme` in place.
     pub fn design_applied(&mut self) {
         self.dark = self.theme.dark;
@@ -995,6 +1071,9 @@ impl App {
     fn settings_click(&mut self, x: f32, y: f32) -> Option<u32> {
         self.settings_field_end(true, null_mut()); // a click outside an open edit box keeps its text
         let act = self.settings_hit(x, y)?;
+        if let Some(st) = self.settings.as_mut() {
+            st.press = Some(act.clone());
+        }
         let mut designed = false;
         match act {
             Act::Req(id, approve) => {
@@ -1022,6 +1101,7 @@ impl App {
             Act::Section(i) => {
                 if let Some(st) = self.settings.as_mut() {
                     st.section = i;
+                    st.scroll = 0.0;
                     st.lan_ip = None;
                     st.themes = crate::theme::all(); // user files may have changed
                     st.langs = crate::lang::choices();
@@ -1224,6 +1304,44 @@ fn theme_preview(g: &mut Gfx, r: Rect, th: &Theme, acc: Color) {
     }
     g.circle(r.cx(), bar.cy(), 4.5, acc);
     g.round_stroke(r, 10.0, th.line.alpha(th.line.a.max(0.1)), 1.0);
+}
+
+/// Ink on the accent colour: dark on a light accent, white on a deep one.
+pub fn ink_on(a: Color) -> Color {
+    Color::hex(if a.r * 0.299 + a.g * 0.587 + a.b * 0.114 > 0.6 { 0x0B0C10 } else { 0xFFFFFF })
+}
+/// On/off switch. `v` 0 off .. 1 on, `h` under the mouse, `p` held down.
+pub fn draw_switch(g: &Gfx, t: &Theme, a: Color, sw: Rect, v: f32, h: f32, p: f32) {
+    // off: a quiet outlined track; on: filled with the accent
+    g.round(sw, 12.0, t.text.alpha(0.07 + 0.05 * h).mix(a.mix(t.text, 0.10 * h), v));
+    g.round_stroke(sw.inset(0.5, 0.5), 11.5, t.text.alpha((0.22 + 0.16 * h) * (1.0 - v)), 1.0);
+    // the knob follows the theme's corners like the track, and stretches while it is held or on its way
+    let kw = 18.0 + 5.0 * p.max(4.0 * v * (1.0 - v));
+    let kx = sw.l + 3.0 + (sw.w() - 6.0 - kw) * v;
+    let knob = Rect::xywh(kx, sw.t + 3.0, kw, 18.0);
+    g.round(knob, 9.0, t.dim.mix(t.text, 0.5 * h).mix(ink_on(a), v));
+    if v > 0.4 {
+        // a tick, so the state does not hang on colour alone
+        let (cx, cy, c) = (knob.cx(), knob.cy(), a.fade((v - 0.4) / 0.6));
+        g.polyline(&[(cx - 4.0, cy + 0.2), (cx - 1.2, cy + 3.0), (cx + 4.2, cy - 2.8)], c, 1.8);
+    }
+}
+pub fn draw_button(g: &mut Gfx, t: &Theme, a: Color, r: Rect, label: &str, h: f32, p: f32) {
+    let b = r.inset(1.5 * p, p);
+    g.round(b, 8.0, t.text.alpha(0.06).mix(a.alpha(0.18 + 0.14 * p), h));
+    g.round_stroke(b.inset(0.5, 0.5), 7.5, t.line.mix(a.alpha(0.6), h), 1.0);
+    g.text(label, b.inset(10.0, 0.0), 12.5, SEMIBOLD, Align::Center, t.text);
+}
+
+/// Frame of a picture tile: `h` under the mouse, `v` chosen (both 0..1).
+fn ring(g: &Gfx, r: Rect, rad: f32, h: f32, v: f32, t: &Theme, a: Color) {
+    if v < 1.0 && h > 0.0 {
+        g.round_stroke(r.inset(-3.0, -3.0), rad, t.dim.fade(h * (1.0 - v)), 1.0);
+    }
+    if v > 0.0 {
+        let d = -1.0 - 2.0 * v; // grows out of the tile
+        g.round_stroke(r.inset(d, d), rad, a.alpha(v), 2.0);
+    }
 }
 
 /// What a picture tile in the settings shows.
@@ -1502,7 +1620,7 @@ unsafe extern "system" fn settings_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
         WM_TIMER => {
             KillTimer(h, wp);
             match wp {
-                T_REPAINT => {
+                T_REPAINT | T_ANIM => {
                     InvalidateRect(h, std::ptr::null(), 0);
                 }
                 T_UNHOT => {
@@ -1536,6 +1654,23 @@ unsafe extern "system" fn settings_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
                     st.g.resize(w, hh);
                 }
             });
+            InvalidateRect(h, std::ptr::null(), 0);
+            0
+        }
+        WM_GETMINMAXINFO => {
+            // as wide as the page and a screen's height at most: a lower window scrolls
+            let mut r = RECT { left: 0, top: 0, right: (W * s()) as i32, bottom: 0 };
+            AdjustWindowRectExForDpi(&mut r, GetWindowLongPtrW(h, GWL_STYLE) as u32, 0, 0, GetDpiForWindow(h).max(96));
+            (*(lp as *mut MINMAXINFO)).min_track = POINT { x: r.right - r.left, y: (360.0 * s()) as i32 };
+            0
+        }
+        WM_MOUSEWHEEL => {
+            let notches = (wp >> 16) as i16 as f32 / 120.0;
+            with_app(|a| a.settings_scroll(-notches * 72.0));
+            0
+        }
+        WM_LBUTTONUP => {
+            with_app(|a| a.settings_release());
             0
         }
         WM_DPICHANGED => {
@@ -1558,7 +1693,10 @@ unsafe extern "system" fn settings_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
             0
         }
         WM_MOUSELEAVE => {
-            if with_app(|a| a.settings_move(-1.0, -1.0)).is_none() {
+            if with_app(|a| {
+                a.settings_release();
+                a.settings_move(-1.0, -1.0)
+            }).is_none() {
                 SetTimer(h, T_UNHOT, RETRY_MS, std::ptr::null()); // or the last row would stay highlighted
             }
             0
@@ -1574,7 +1712,10 @@ unsafe extern "system" fn settings_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
             let (x, y) = xy(lp, s());
             if let Some(cmd) = with_app(|a| a.settings_click(x, y)).flatten() {
                 crate::ui::run_command(cmd);
-                with_app(|a| a.settings_refresh());
+                with_app(|a| {
+                    a.settings_release(); // a dialog took the button-up message
+                    a.settings_refresh()
+                });
             }
             0
         }
