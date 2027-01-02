@@ -30,6 +30,8 @@ pub const TIMER_SEARCH: usize = 4;
 /// Posted by the search box: wParam 1 = Enter (play the first match), 0 = Esc (clear and leave).
 pub const WM_SEARCH_KEY: u32 = 0x8000 + 10;
 pub const LYRIC_H: f32 = 30.0;
+/// Length of the colour change between two covers.
+const FADE_MS: f32 = 700.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum View {
@@ -377,7 +379,7 @@ struct CoverSlot {
     pending: bool,
     used: u64,
     bytes: usize,
-    accent: Option<[f32; 3]>,
+    accent: Option<img::Pal>,
     /// Decodes that could not become a bitmap (no render target yet); retried from the next paint.
     retry: u8,
 }
@@ -442,6 +444,14 @@ pub struct App {
     pub theme: Theme,
     pub theme_name: String,
     pub cover_accent: Color,
+    pub cover_pal: [Color; 3],
+    /// Colour change after a track change: start tick and the accent it started from.
+    fade: Option<(u64, Color)>,
+    /// Path of the cover the colours came from, and of the one before while the change runs.
+    fade_path: String,
+    pub fade_prev: String,
+    pub tv: crate::tv::Tv,
+    pub ab: crate::abloop::Ab,
     pub lang: String, // auto, en, tr or a .lang file
     pub mode: Mode,
     restore: Option<(RECT, bool)>, // full-mode window rect + maximized, while in Mini/Tv
@@ -564,6 +574,12 @@ impl App {
             theme: crate::theme::builtins()[0].1,
             theme_name: crate::theme::DEFAULT.into(),
             cover_accent: Color::hex(0xA77BFF),
+            cover_pal: [Color::hex(0xA77BFF); 3],
+            fade: None,
+            fade_path: String::new(),
+            fade_prev: String::new(),
+            tv: Default::default(),
+            ab: Default::default(),
             lang: "auto".into(),
             mode: Mode::Full,
             restore: None,
@@ -783,6 +799,7 @@ impl App {
             self.refresh_now_playing();
         }
         if flags & NEW_TRACK != 0 {
+            self.ab = Default::default();
             self.vis.loud.reset(); // integrated loudness and peaks belong to one track
         }
         if flags & (NEW_TRACK | STOP) != 0 && self.pop.as_ref().is_some_and(|p| p.kind == PopKind::Signal) {
@@ -989,8 +1006,21 @@ impl App {
         let run = self.playing && !self.paused;
         // 30 fps only while bars are on screen; position, seekbar and lyrics are fine at 4 per second;
         // minimized, only the taskbar progress moves, once a second
-        let fast = self.mode == Mode::Full && (self.show_spectrum || self.view == View::Visual);
-        let want = if !run || (iconic && self.taskbar.is_none()) { 0 } else if iconic { 1000 } else if fast { 33 } else { 250 };
+        let fast = self.fade.is_some() || (self.mode == Mode::Full && (self.show_spectrum || self.view == View::Visual));
+        let want = if !run || (iconic && self.taskbar.is_none() && self.ab.b.is_none()) {
+            0
+        } else if iconic {
+            if self.ab.b.is_some() { 250 } else { 1000 }
+        } else if fast {
+            33
+        } else if self.mode == Mode::Tv {
+            self.tv.interval()
+        } else {
+            250
+        };
+        if !run || self.mode != Mode::Tv {
+            self.tv.pause();
+        }
         if want != self.timer {
             self.timer = want;
             unsafe {
@@ -1154,9 +1184,40 @@ impl App {
         self.covers.insert(k, CoverSlot { bmp: None, pending: true, used: self.tick, bytes: 0, accent: None, retry: 0 });
         let _ = self.jobs.send(img::Job { key: key.to_string(), path: path.to_string(), size, accent });
     }
-    fn set_cover_accent(&mut self, a: [f32; 3]) {
-        self.cover_accent = Color { r: a[0], g: a[1], b: a[2], a: 1.0 };
-        self.accent = self.theme.accent.unwrap_or(self.cover_accent);
+    fn set_cover_accent(&mut self, a: img::Pal) {
+        self.cover_pal = a.map(|c| Color { r: c[0], g: c[1], b: c[2], a: 1.0 });
+        self.cover_accent = self.cover_pal[0];
+        let goal = self.theme.accent.unwrap_or(self.cover_accent);
+        if self.fade_path == self.np.path {
+            // another size of the same cover: nothing to fade
+            if self.fade.is_none() {
+                self.accent = goal;
+            }
+            return;
+        }
+        self.fade_prev = std::mem::replace(&mut self.fade_path, self.np.path.clone());
+        if self.timer > 0 && self.timer <= 250 && !self.fade_prev.is_empty() {
+            self.fade = Some((unsafe { GetTickCount64() }, self.accent));
+            self.update_timer();
+        } else {
+            self.fade = None;
+            self.accent = goal;
+        }
+    }
+    /// Progress (0..1) of the colour change after a track change; None when there is none.
+    pub fn fade_k(&self) -> Option<f32> {
+        let (since, _) = self.fade?;
+        Some((unsafe { GetTickCount64() }.saturating_sub(since) as f32 / FADE_MS).min(1.0))
+    }
+    fn fade_tick(&mut self) {
+        let (Some(k), Some((_, from))) = (self.fade_k(), self.fade) else { return };
+        self.accent = from.mix(self.theme.accent.unwrap_or(self.cover_accent), k);
+        if k >= 1.0 {
+            self.fade = None;
+            self.fade_prev.clear();
+            self.update_timer();
+        }
+        self.invalidate_all();
     }
     /// Cached cover bitmap; schedules a decode if missing.
     pub fn cover(&mut self, key: &str, path: &str, size: u32) -> Option<Com> {
@@ -1719,6 +1780,7 @@ impl App {
         let Some(pb) = &self.pb else { return };
         let old = self.pos;
         self.pos = pb.position();
+        self.ab_tick();
         if unsafe { IsIconic(self.hwnd) != 0 } {
             self.taskbar_sync(); // nothing else is on screen
             return;
@@ -1731,6 +1793,10 @@ impl App {
         }
         if old.floor() != self.pos.floor() {
             self.np_file_update();
+        }
+        self.fade_tick();
+        if self.mode == Mode::Tv {
+            self.tv_tick();
         }
         self.update_lyric_line(false);
         self.wave_sample();
@@ -2609,6 +2675,10 @@ impl App {
                     return Some(Popup::LibMenu(p.x, p.y, LibTarget::Group(g)));
                 }
             }
+            Hit::Seek => {
+                let r = self.seek_rect();
+                self.ab_mark(((x - r.l) / r.w()).clamp(0.0, 1.0) as f64 * self.np.length);
+            }
             Hit::Cover if self.np.valid && self.cover_findable(&self.np.path) => return Some(Popup::CoverMenu(p.x, p.y)),
             _ => {}
         }
@@ -2881,6 +2951,7 @@ impl App {
                 }
             }
             0x43 | 0x58 | 0x56 if ctrl && list => self.clipboard(vk), // Ctrl+C, Ctrl+X, Ctrl+V
+            0x42 if ctrl => self.ab_mark(self.pos), // Ctrl+B
             0x51 if list && !ctrl && !self.typing() => self.queue_selected(None), // Q
             0x46 if ctrl && self.mode == Mode::Full => unsafe {
                 SetFocus(self.edit);
@@ -3086,6 +3157,8 @@ impl App {
                 Some(("time_left", v)) => self.time_left = v == "1",
                 Some(("waveform", v)) => self.wave.on = v == "1",
                 Some(("sleep_fade", v)) => self.sleep.fade = v == "1",
+                Some(("tv_vinyl", v)) => self.tv.vinyl = v == "1",
+                Some(("tv_colors", v)) => self.tv.colors = v == "1",
                 Some(("profiles", v)) => self.profiles = crate::profile::from_cfg(v),
                 Some(("columns", v)) => self.cols_set(crate::cols::load(v)),
                 Some((k, v)) => self.svc.load(k, v),
@@ -3152,6 +3225,7 @@ impl App {
                 self.window_cfg()
             ) + &self.stream.cfg()
                 + &format!("columns={}\n", crate::cols::save(&self.cols))
+                + &format!("tv_vinyl={}\ntv_colors={}\n", self.tv.vinyl as u8, self.tv.colors as u8)
                 + &format!("profiles={}\n", crate::profile::to_cfg(&self.profiles))
                 + &format!("artist_bio={}\n", self.bio_on as u8)
         }

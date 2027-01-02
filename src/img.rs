@@ -8,12 +8,15 @@ use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
+/// The cover's most vivid colour (the accent), then the next two (equal to it on a one-colour cover).
+pub type Pal = [[f32; 3]; 3];
+
 /// Decoded, premultiplied BGRA image.
 pub struct Image {
     pub w: u32,
     pub h: u32,
     pub px: Vec<u8>,
-    pub accent: Option<[f32; 3]>,
+    pub accent: Option<Pal>,
 }
 
 pub struct Job {
@@ -148,10 +151,8 @@ unsafe fn pixels(src: &Com, w: u32, h: u32) -> Option<Vec<u8>> {
     (hr >= 0).then_some(px)
 }
 
-/// Most vivid reasonably bright colour of a small thumbnail, weighted by saturation.
-pub fn accent_of(px: &[u8]) -> [f32; 3] {
-    let mut best = [0.55f32, 0.6, 0.9];
-    let mut score = 0.0f32;
+/// Most vivid reasonably bright colours of a small thumbnail, weighted by saturation.
+pub fn accent_of(px: &[u8]) -> Pal {
     // bucket hues so one dominant vivid area wins over scattered pixels
     let mut buckets = [(0.0f32, [0.0f32; 3]); 12];
     for p in px.chunks_exact(4) {
@@ -169,19 +170,19 @@ pub fn accent_of(px: &[u8]) -> [f32; 3] {
         buckets[idx].1[1] += g * w;
         buckets[idx].1[2] += b * w;
     }
-    for (w, c) in buckets {
-        if w > score {
-            score = w;
-            best = [c[0] / w, c[1] / w, c[2] / w];
+    buckets.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut out = [[0.55f32, 0.6, 0.9]; 3];
+    for i in 0..3 {
+        let (w, c) = buckets[i];
+        if w <= 0.0 {
+            out[i] = out[i.saturating_sub(1)];
+            continue;
         }
+        // keep it readable on dark backgrounds
+        let k = (0.7 / (c[0].max(c[1]).max(c[2]) / w)).max(1.0) / w;
+        out[i] = c.map(|v| v * k);
     }
-    // keep it readable on dark backgrounds
-    let mx = best[0].max(best[1]).max(best[2]);
-    if mx < 0.7 && mx > 0.0 {
-        let k = 0.7 / mx;
-        best = [best[0] * k, best[1] * k, best[2] * k];
-    }
-    best
+    out
 }
 
 // ---------- art lookup ----------
@@ -482,7 +483,8 @@ mod tests {
     fn accent_prefers_vivid() {
         // 3 grey pixels + 1 red: red must win
         let px = [128, 128, 128, 255, 128, 128, 128, 255, 128, 128, 128, 255, 0, 0, 230, 255];
-        let a = accent_of(&px);
+        let [a, b, _] = accent_of(&px);
+        assert_eq!(a, b); // one hue only: the others repeat it
         assert!(a[0] > 0.6 && a[1] < 0.1 && a[2] < 0.1, "{a:?}");
     }
 }

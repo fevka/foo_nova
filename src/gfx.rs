@@ -608,6 +608,26 @@ impl Gfx {
         unsafe { vcall!(bmp, 5, (*mut SizeU) -> *mut SizeU, &mut s) };
         (s.w, s.h)
     }
+    /// `bmp` as a round picture of radius `rad` around (cx, cy), turned by `angle` radians.
+    pub fn disc(&self, bmp: &Com, cx: f32, cy: f32, rad: f32, angle: f32) {
+        let (w, h) = self.bitmap_size(bmp);
+        let k = 2.0 * rad / w.min(h).max(1) as f32; // the shorter side fills the circle
+        let (sin, cos) = angle.sin_cos();
+        // D2D1_BITMAP_BRUSH_PROPERTIES: clamp, clamp, linear; D2D1_BRUSH_PROPERTIES: opacity, 3x2 matrix
+        let bp = [0u32, 0, 1];
+        let props = [1.0f32, k, 0.0, 0.0, k, cx - w as f32 * k / 2.0, cy - h as f32 * k / 2.0];
+        let turn = [cos, sin, -sin, cos, cx - cx * cos + cy * sin, cy - cx * sin - cy * cos];
+        let none = [1.0f32, 0.0, 0.0, 1.0, 0.0, 0.0];
+        let e = Ellipse { c: Pt { x: cx, y: cy }, rx: rad, ry: rad };
+        let mut out = null_mut();
+        unsafe {
+            vcall!(self.rt(), 7, (*mut c_void, *const u32, *const f32, *mut *mut c_void) -> HRESULT, bmp.raw(), bp.as_ptr(), props.as_ptr(), &mut out);
+            let Some(b) = Com::from(out) else { return };
+            vcall!(self.rt(), 30, (*const f32) -> (), turn.as_ptr());
+            vcall!(self.rt(), 21, (*const Ellipse, *mut c_void) -> (), &e, b.raw());
+            vcall!(self.rt(), 30, (*const f32) -> (), none.as_ptr());
+        }
+    }
     /// Draws `bmp` into `dst`; `src` crops in bitmap pixels.
     pub fn image(&self, bmp: &Com, dst: Rect, opacity: f32, src: Option<Rect>) {
         let s = src.as_ref().map_or(std::ptr::null(), |s| s as *const Rect);

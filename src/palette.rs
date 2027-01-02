@@ -38,6 +38,7 @@ pub enum Cmd {
     PlayPause,
     StopAfter,
     Mute,
+    Ab,
     Queue,
     Radio,
     Album(usize),
@@ -277,6 +278,7 @@ impl App {
             ("Radio: more like this track", Cmd::Radio),
             ("Stop after current", Cmd::StopAfter),
             ("Mute", Cmd::Mute),
+            ("A-B repeat: set A, set B, clear", Cmd::Ab),
         ] {
             add(en, "Playback", c);
         }
@@ -399,9 +401,27 @@ impl App {
                 }
             }
             Cmd::Mute => self.toggle_mute(),
+            Cmd::Ab => self.ab_mark(self.pos),
             Cmd::Radio => self.radio(),
             Cmd::Album(i) => self.play_album(i, 0),
-            Cmd::Track(h) => self.play_tracks(&[h], 0),
+            Cmd::Track(h) => self.pal_play(&h),
+        }
+    }
+    /// Plays `h` in the active playlist or the first other one that holds it, else its whole album from there.
+    fn pal_play(&mut self, h: &Ptr) {
+        if let Some(pls) = &self.pls {
+            let order = std::iter::once(self.pl.playlist).chain(0..pls.count());
+            for pl in order.filter(|&p| p < pls.count()) {
+                if let Some(i) = pls.items(pl).iter().position(|r| r.handle.0 == h.0) {
+                    pls.set_active(pl);
+                    pls.play(pl, i);
+                    return;
+                }
+            }
+        }
+        let at = self.lib.albums.iter().take(self.lib.real).enumerate().find_map(|(ai, a)| a.tracks.iter().position(|t| t.1 .0 == h.0).map(|t| (ai, t)));
+        if let Some((ai, t)) = at {
+            self.play_album(ai, t);
         }
     }
     /// Plays 50 random library tracks that share a genre (without one: the artist) with the playing track.

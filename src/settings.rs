@@ -121,6 +121,8 @@ pub enum Key {
     CoverOnline,
     ArtistBio,
     Diary,
+    TvVinyl,
+    TvColors,
 }
 
 pub struct Settings {
@@ -281,6 +283,8 @@ impl App {
             Key::CoverOnline => self.svc.cover_on,
             Key::ArtistBio => self.bio_on,
             Key::Diary => !self.svc.diary_off,
+            Key::TvVinyl => self.tv.vinyl,
+            Key::TvColors => self.tv.colors,
         }
     }
 
@@ -309,7 +313,7 @@ impl App {
     }
 
     fn settings_paint(&mut self) {
-        const ALL_KEYS: [Key; 28] = [Key::Diary, Key::Scrobble, Key::UpdateCheck, Key::CoverOnline, Key::ArtistBio, Key::WebOn, Key::Spectrum, Key::Waveform, Key::LyricsOnline, Key::Hub, Key::HubPop, Key::HubCloseMin, Key::HubFullscreen, Key::Lan, Key::Requests, Key::Safe, Key::NpFile, Key::OvCover, Key::OvProgress, Key::OvAlbum, Key::OvTime, Key::AccentCover, Key::OvLyric, Key::OvNext, Key::OvBy, Key::Moderate, Key::History, Key::Discord];
+        const ALL_KEYS: [Key; 30] = [Key::TvVinyl, Key::TvColors, Key::Diary, Key::Scrobble, Key::UpdateCheck, Key::CoverOnline, Key::ArtistBio, Key::WebOn, Key::Spectrum, Key::Waveform, Key::LyricsOnline, Key::Hub, Key::HubPop, Key::HubCloseMin, Key::HubFullscreen, Key::Lan, Key::Requests, Key::Safe, Key::NpFile, Key::OvCover, Key::OvProgress, Key::OvAlbum, Key::OvTime, Key::AccentCover, Key::OvLyric, Key::OvNext, Key::OvBy, Key::Moderate, Key::History, Key::Discord];
         const ALL_PICKS: [Pick; 18] = [Pick::DCorners, Pick::DBars, Pick::LibMode, Pick::HubStyle, Pick::HubSize, Pick::HubPos, Pick::HubLayer, Pick::HubMode, Pick::HubAlign, Pick::OvStyle, Pick::OvPos, Pick::OvHide, Pick::OvScale, Pick::DStyle, Pick::DGlow, Pick::DBg, Pick::DDim, Pick::ReqMax];
         // only the Requests & Discord page reads these
         let on_requests = self.settings.as_ref().is_some_and(|st| st.section == SEC_REQUESTS);
@@ -540,7 +544,10 @@ impl App {
                     .collect();
                 pics!(x0, "WINDOW", Mini::Window, 84.0, modes);
                 pics!(col2, "LIBRARY LAYOUT", Mini::Lib, 84.0, pk(Pick::LibMode, &[(0, "Large grid"), (1, "Small grid"), (2, "List")]));
-                g.para(tr("Other languages: copy profile\\nova\\lang\\_template.lang to <code>.lang and fill it in; it shows up here."), Rect::new(x0, H - 54.0, x1, H - 18.0), 11.5, 400, Align::Left, t.faint);
+                y += 106.0;
+                switch!(Key::TvColors, "Moving colours in TV mode", tr("The cover's colours drift slowly over the background while music plays."));
+                switch!(Key::TvVinyl, "Record in TV mode", tr("The cover turns as a record while music plays."));
+                g.para(tr("Other languages: copy profile\\nova\\lang\\_template.lang to <code>.lang and fill it in; it shows up here."), Rect::new(x0, H - 40.0, x1, H - 6.0), 11.5, 400, Align::Left, t.faint);
             }
             1 => {
                 let (cw, ch, gap) = (112.0, 72.0, 14.0);
@@ -1077,6 +1084,16 @@ impl App {
                     self.update_check();
                 }
                 Key::CoverOnline => self.svc.cover_on = !self.svc.cover_on,
+                Key::TvVinyl => {
+                    self.tv.vinyl = !self.tv.vinyl;
+                    self.update_timer();
+                    self.invalidate_all();
+                }
+                Key::TvColors => {
+                    self.tv.colors = !self.tv.colors;
+                    self.update_timer();
+                    self.invalidate_all();
+                }
                 Key::Diary => self.svc.diary_off = !self.svc.diary_off,
                 Key::ArtistBio => {
                     self.bio_on = !self.bio_on;

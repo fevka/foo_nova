@@ -171,7 +171,7 @@ impl App {
         }
     }
 
-    fn seek_line(&mut self, s: Rect, t: Theme, a: Color) {
+    pub fn seek_line(&mut self, s: Rect, t: Theme, a: Color) {
         let len = self.np.length;
         let pos = self.seek_preview.unwrap_or(self.pos);
         let f = if len > 0.0 && self.playing { (pos / len).clamp(0.0, 1.0) as f32 } else { 0.0 };
@@ -179,70 +179,7 @@ impl App {
         let bar = Rect::new(s.l, s.cy() - h / 2.0, s.r, s.cy() + h / 2.0);
         self.g.round(bar, h / 2.0, t.line.mix(t.text, 0.1));
         self.g.round(Rect::new(s.l, bar.t, s.l + s.w() * f, bar.b), h / 2.0, a);
-    }
-
-    /// Full-screen view for a TV or a second monitor: big cover, big type, lyrics, progress.
-    fn tv(&mut self) {
-        let t = self.theme();
-        let a = self.accent;
-        let (w, h) = (self.w, self.h);
-        let full = Rect::new(0.0, 0.0, w, h);
-        self.g.clear(t.bg);
-        let path = self.np.path.clone();
-        if let Some(b) = self.cover(&path, &path, 8) {
-            self.g.image(&b, full.inset(-w * 0.15, -h * 0.15), 1.0, Some(Rect::new(1.0, 1.0, 7.0, 7.0)));
-            self.g.fill(full, t.bg.alpha(0.70));
-        }
-        let size = (h * 0.56).min(w * 0.38);
-        let c = Rect::xywh(w * 0.08, (h * 0.86 - size) / 2.0, size, size);
-        self.g.round(c.inset(-3.0, -3.0), 14.0, Color::hex(0).alpha(0.4));
-        let px = self.cover_px(size);
-        match self.cover(&path, &path, px) {
-            Some(b) => self.g.image(&b, c, 1.0, None),
-            None => self.placeholder(c, &self.np.album.clone()),
-        }
-        let np = self.np.clone();
-        let x0 = c.r + w * 0.05;
-        let x1 = w * 0.92;
-        let mut y = c.t + size * 0.08;
-        let big = (h * 0.062).clamp(26.0, 96.0);
-        let title = if np.valid { np.title.as_str() } else { tr("Nothing playing yet") };
-        self.g.text(title, Rect::new(x0, y, x1, y + big * 1.3), big, BOLD, Align::Left, t.text);
-        y += big * 1.35;
-        self.g.text(&np.artist, Rect::new(x0, y, x1, y + big * 0.8), big * 0.58, SEMIBOLD, Align::Left, a);
-        y += big * 0.85;
-        let alb = if np.year.is_empty() { np.album.clone() } else { format!("{}  ·  {}", np.album, np.year) };
-        self.g.text(&alb, Rect::new(x0, y, x1, y + big * 0.6), big * 0.4, NORMAL, Align::Left, t.dim);
-        y += big * 1.1;
-        // three lyric lines: previous, current, next
-        if self.lyrics.synced && !self.lyrics.lines.is_empty() {
-            let cur = self.lyrics.current;
-            let lh = big * 0.75;
-            for d in -1i32..=1 {
-                let Some(i) = cur.map(|c| c as i32 + d).filter(|&i| i >= 0).map(|i| i as usize) else { continue };
-                let Some(line) = self.lyrics.lines.get(i).map(|l| l.1.clone()) else { continue };
-                let on = d == 0;
-                let r = Rect::new(x0, y + (d + 1) as f32 * lh, x1, y + (d + 2) as f32 * lh);
-                self.g.text(&line, r, if on { big * 0.5 } else { big * 0.38 }, if on { BOLD } else { NORMAL }, Align::Left, if on { t.text.mix(a, 0.2) } else { t.dim.alpha(0.6) });
-            }
-        }
-        let s = self.seek_rect();
-        self.seek_line(s, t, a);
-        let small = (h * 0.024).clamp(12.0, 30.0);
-        if self.playing {
-            let pos = self.seek_preview.unwrap_or(self.pos);
-            self.g.text(&fmt_time(pos), Rect::new(s.l, s.b + 8.0, s.l + 200.0, s.b + 8.0 + small * 1.5), small, NORMAL, Align::Left, t.dim);
-            self.g.text(&format!("-{}", fmt_time(np.length - pos)), Rect::new(s.r - 200.0, s.b + 8.0, s.r, s.b + 8.0 + small * 1.5), small, NORMAL, Align::Right, t.dim);
-        }
-        let r = self.btn(Hit::ModeFull);
-        let hot = self.hover == Hit::ModeFull;
-        if hot {
-            self.g.round(r, 8.0, t.panel);
-        }
-        self.g.icon(Icon::Shrink, r.inset(10.0, 10.0), if hot { t.text } else { t.faint });
-        if hot {
-            self.g.text(tr("Esc: exit   Space: play/pause   ↑↓: track   ←→: seek"), Rect::new(r.l - 520.0, r.t, r.l - 12.0, r.b), 11.5, NORMAL, Align::Right, t.dim);
-        }
+        self.ab_marks(s);
     }
 
     /// Window background: the playing cover scaled up from 8 px (a free blur), tinted by the theme.
@@ -268,9 +205,20 @@ impl App {
             return;
         }
         let path = self.np.path.clone();
-        if let Some(b) = self.cover(&path, &path, 8) {
-            // crop the outer pixel ring: edge clamping would show hard borders
-            self.g.image(&b, full.inset(-self.w * 0.15, -self.h * 0.15), 1.0, Some(Rect::new(1.0, 1.0, 7.0, 7.0)));
+        // crop the outer pixel ring: edge clamping would show hard borders
+        let (dst, src) = (full.inset(-self.w * 0.15, -self.h * 0.15), Some(Rect::new(1.0, 1.0, 7.0, 7.0)));
+        let b = self.cover(&path, &path, 8);
+        // after a track change the new cover fades in over the last one
+        let k = self.fade_k().filter(|_| b.is_some());
+        let prev = if k.is_some() || b.is_none() { self.fade_prev.clone() } else { String::new() };
+        let old = if prev.is_empty() { None } else { self.cover(&prev, &prev, 8) };
+        if let Some(o) = &old {
+            self.g.image(o, dst, 1.0, src);
+        }
+        if let Some(b) = b.as_ref() {
+            self.g.image(b, dst, if old.is_some() { k.unwrap_or(1.0) } else { 1.0 }, src);
+        }
+        if b.is_some() || old.is_some() {
             self.g.fill(full, t.bg.alpha(t.overlay));
         }
     }
@@ -506,7 +454,7 @@ impl App {
     }
 
     /// Cover placeholder: theme panel with the album initial.
-    fn placeholder(&mut self, r: Rect, name: &str) {
+    pub fn placeholder(&mut self, r: Rect, name: &str) {
         let t = self.theme();
         self.g.fill(r, t.bg.mix(self.accent, 0.18));
         let px = self.cover_px(r.w());
@@ -993,6 +941,7 @@ impl App {
         let len = self.np.length;
         let pos = self.seek_preview.unwrap_or(self.pos);
         let f = if len > 0.0 && self.playing { (pos / len).clamp(0.0, 1.0) as f32 } else { 0.0 };
+        self.ab_marks(s);
         if !self.wave_draw(s, f) {
             let bar = Rect::new(s.l, s.cy() - 2.0, s.r, s.cy() + 2.0);
             self.g.round(bar, 2.0, t.line.mix(t.text, 0.1));
