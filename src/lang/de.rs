@@ -547,4 +547,13 @@ pub static T: &[(&str, &str)] = &[
     ("TV mode screen", "Bildschirm für TV-Modus"),
     ("Another screen: a window of its own.", "Anderer Bildschirm: eigenes Fenster."),
     ("This screen", "Dieser Bildschirm"),
+    ("Type to find a playlist", "Tippen, um eine Playlist zu finden"),
+    ("No playlist matches", "Keine passende Playlist"),
+    ("Deleted playlists", "Gelöschte Playlists"),
+    ("Move to folder", "In Ordner verschieben"),
+    ("New folder", "Neuer Ordner"),
+    ("No folder", "Kein Ordner"),
+    ("Rename folder", "Ordner umbenennen"),
+    ("Remove folder (its playlists stay)", "Ordner entfernen (Playlists bleiben)"),
+    ("Disc {n}", "CD {n}"),
 ];

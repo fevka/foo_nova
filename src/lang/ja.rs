@@ -547,4 +547,13 @@ pub static T: &[(&str, &str)] = &[
     ("TV mode screen", "TVモードの画面"),
     ("Another screen: a window of its own.", "別の画面では独立したウィンドウ。"),
     ("This screen", "この画面"),
+    ("Type to find a playlist", "入力してプレイリストを検索"),
+    ("No playlist matches", "一致するプレイリストはありません"),
+    ("Deleted playlists", "削除したプレイリスト"),
+    ("Move to folder", "フォルダーへ移動"),
+    ("New folder", "新しいフォルダー"),
+    ("No folder", "フォルダーなし"),
+    ("Rename folder", "フォルダー名の変更"),
+    ("Remove folder (its playlists stay)", "フォルダーを解除（プレイリストは残ります）"),
+    ("Disc {n}", "ディスク {n}"),
 ];

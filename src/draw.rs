@@ -1,6 +1,7 @@
 //! Painting. Every section checks the dirty rect first, so partial invalidations stay cheap.
 
 use crate::app::*;
+use crate::folders::Act;
 use crate::gfx::{Align, Color, Icon, Rect};
 use crate::lang::tr;
 
@@ -80,10 +81,25 @@ impl App {
         let panel = t.bg.mix(t.text, if t.dark { 0.07 } else { 0.02 });
         self.g.round(p.rect.inset(-1.0, -1.0), 9.0, t.text.alpha(0.10));
         self.g.round(p.rect, 8.0, panel);
-        self.g.clip(p.rect);
+        if p.head > 0.0 {
+            // the selector's find line: what was typed, or what typing does
+            let r = Rect::new(p.rect.l + 6.0, p.rect.t + 6.0, p.rect.r - 6.0, p.rect.t + p.head);
+            let find = &self.sel.find;
+            self.g.round(r, 5.0, t.text.alpha(0.06));
+            self.g.circle(r.l + 13.0, r.cy() - 1.0, 5.0, t.dim);
+            self.g.circle(r.l + 13.0, r.cy() - 1.0, 3.5, panel.mix(t.text, 0.06));
+            self.g.line(r.l + 16.5, r.cy() + 2.5, r.l + 20.0, r.cy() + 6.0, t.dim, 1.5);
+            let (text, col) = if find.is_empty() { (tr("Type to find a playlist"), t.faint) } else { (find.as_str(), t.text) };
+            self.g.text(text, Rect::new(r.l + 30.0, r.t, r.r - 10.0, r.b), 12.5, NORMAL, Align::Left, col);
+            if !find.is_empty() {
+                let x = (r.l + 31.0 + self.g.measure(find, 12.5, NORMAL, 2000.0, false).0).min(r.r - 8.0);
+                self.g.line(x, r.cy() - 8.0, x, r.cy() + 8.0, a, 1.5);
+            }
+        }
+        self.g.clip(Rect::new(p.rect.l, p.rect.t + p.head, p.rect.r, p.rect.b));
         for i in 0..p.items.len() {
             let r = p.row(i);
-            if r.b < p.rect.t || r.t > p.rect.b {
+            if r.b < p.rect.t + p.head || r.t > p.rect.b {
                 continue; // scrolled out
             }
             let (label, on) = (&p.items[i].0, p.items[i].1);
@@ -94,8 +110,17 @@ impl App {
             if self.hover == Hit::PopItem(i) {
                 self.g.round(r, 5.0, t.text.alpha(0.10));
             }
-            if on {
-                let (x, y) = (r.l + 14.0, r.cy());
+            let act = p.acts.get(i).copied().unwrap_or(Act::None);
+            // playlists in a folder are indented under it
+            let x0 = r.l + if matches!(act, Act::List(_, true)) { 16.0 } else { 0.0 };
+            if let Act::Folder(k) = act {
+                let open = self.sel.folders.get(k).is_some_and(|f| f.open);
+                let (x, y, c) = (r.l + 14.0, r.cy(), if on { a } else { t.dim });
+                let (p0, p1, p2) = if open { ((x - 4.0, y - 2.0), (x, y + 2.0), (x + 4.0, y - 2.0)) } else { ((x - 2.0, y - 4.0), (x + 2.0, y), (x - 2.0, y + 4.0)) };
+                self.g.line(p0.0, p0.1, p1.0, p1.1, c, 1.5);
+                self.g.line(p1.0, p1.1, p2.0, p2.1, c, 1.5);
+            } else if on {
+                let (x, y) = (x0 + 14.0, r.cy());
                 self.g.line(x - 4.0, y, x - 1.0, y + 3.5, a, 1.8);
                 self.g.line(x - 1.0, y + 3.5, x + 5.0, y - 3.5, a, 1.8);
             }
@@ -107,14 +132,19 @@ impl App {
                 continue;
             }
             // "name\tcount": the count goes right, faint
-            self.g.text(main, Rect::new(r.l + 30.0, r.t, r.r - 60.0, r.b), 12.5, if on { SEMIBOLD } else { NORMAL }, Align::Left, if on { t.text } else { t.dim });
+            let bold = on || matches!(act, Act::Folder(_));
+            self.g.text(main, Rect::new(x0 + 30.0, r.t, r.r - 66.0, r.b), 12.5, if bold { SEMIBOLD } else { NORMAL }, Align::Left, if on { t.text } else { t.dim });
+            if p.playing == Some(i) {
+                self.g.icon(Icon::Play, Rect::xywh(r.r - 60.0, r.cy() - 4.5, 9.0, 9.0), a); // playing from here
+            }
             self.g.text(side, Rect::new(r.r - 60.0, r.t, r.r - 10.0, r.b), 11.5, NORMAL, Align::Right, t.faint);
         }
         let max = p.max_scroll();
         if max > 0.0 {
             // thin thumb: the list goes on, the wheel scrolls it
-            let (track, th) = (p.rect.h() - 12.0, ((p.rect.h() - 12.0) * p.rect.h() / p.content).max(24.0));
-            let y = p.rect.t + 6.0 + (track - th) * p.scroll / max;
+            let view = p.rect.h() - p.head;
+            let (track, th) = (view - 12.0, ((view - 12.0) * view / p.content).max(24.0));
+            let y = p.rect.t + p.head + 6.0 + (track - th) * p.scroll / max;
             self.g.round(Rect::new(p.rect.r - 5.0, y, p.rect.r - 2.0, y + th), 1.5, t.faint.alpha(0.6));
         }
         self.g.unclip();
@@ -590,6 +620,15 @@ impl App {
             }
             match ln.kind {
                 LineKind::Header(gi) => self.group_header(gi, r, hover_line == Some(li)),
+                LineKind::Disc(ri) => {
+                    let text = tr("Disc {n}").replace("{n}", &self.pl.rows[ri].disc.to_string());
+                    if hover_line == Some(li) {
+                        self.g.round(r.inset(4.0, 1.0), 7.0, t.panel);
+                    }
+                    let w = self.g.measure(&text, 12.0, SEMIBOLD, 300.0, false).0;
+                    self.g.text(&text, Rect::new(r.l + 56.0, r.t, r.r - 14.0, r.b), 12.0, SEMIBOLD, Align::Left, t.dim);
+                    self.g.line(r.l + 68.0 + w, r.cy(), r.r - 14.0, r.cy(), t.line, 1.0);
+                }
                 LineKind::Row(ri) => {
                     let row = &self.pl.rows[ri];
                     let playing = self.pl.playing_row == Some(ri);

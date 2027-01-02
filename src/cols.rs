@@ -18,9 +18,9 @@ const MIN_TITLE: f32 = 200.0;
 pub const PRESETS: [(&str, &str); 4] = [("BPM", "%bpm%"), ("Mood", "%mood%"), ("Codec", "%codec%"), ("Plays", "%play_count%")];
 
 /// The fixed row fields (see rebuild_playlist); each column adds a tab and its pattern.
-pub const ROW_BASE: &str = "$if2(%album artist%,[%artist%])\t$if2(%album%,$directory(%path%))\t[%date%]\t$if($greater(%totaldiscs%,1),%discnumber%.)[$num(%tracknumber%,2)]\t$if2(%title%,%filename%)\t[%artist%]\t%length%\t%length_seconds_fp%\t%path%\t[%rating%]";
+pub const ROW_BASE: &str = "$if2(%album artist%,[%artist%])\t$if2(%album%,$directory(%path%))\t[%date%]\t$if($greater(%totaldiscs%,1),%discnumber%.)[$num(%tracknumber%,2)]\t$if2(%title%,%filename%)\t[%artist%]\t%length%\t%length_seconds_fp%\t%path%\t[%rating%]\t[%discnumber%]";
 /// Fields in ROW_BASE.
-pub const BASE_FIELDS: usize = 10;
+pub const BASE_FIELDS: usize = 11;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Col {

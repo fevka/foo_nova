@@ -16,6 +16,8 @@ pub const CAPTION_W: f32 = 128.0;
 pub const BOTTOM: f32 = 96.0;
 pub const HEADER_H: f32 = 76.0;
 pub const ROW_H: f32 = 30.0;
+/// The "Disc 2" line inside an album group.
+pub const DISC_H: f32 = 26.0;
 pub const GROUP_GAP: f32 = 10.0;
 pub const TILE: f32 = 176.0;
 pub const TILE_TEXT: f32 = 48.0;
@@ -111,6 +113,7 @@ pub enum PopKind {
     Playlists,
     LibSort,
     Sleep,
+    Deleted,
     /// Source, ReplayGain, DSPs and output of the playing track (read only).
     Signal,
 }
@@ -121,22 +124,27 @@ pub struct Pop {
     pub items: Vec<(String, bool)>,
     /// Output device list only: what each row does.
     pub devs: Vec<crate::profile::Act>,
+    /// Playlist selector only: what each row does, and the row of the playing playlist.
+    pub acts: Vec<crate::folders::Act>,
+    pub playing: Option<usize>,
     pub rect: Rect,
     /// A list taller than the window scrolls with the wheel.
     pub scroll: f32,
     pub content: f32,
+    /// Height of the part above the rows that does not scroll (the selector's find line).
+    pub head: f32,
 }
 impl Pop {
     pub fn max_scroll(&self) -> f32 {
-        (self.content - self.rect.h()).max(0.0)
+        (self.content + self.head - self.rect.h()).max(0.0)
     }
     /// Row rect of item `i`.
     pub fn row(&self, i: usize) -> Rect {
-        let y = self.rect.t + 6.0 - self.scroll + self.items[..i].iter().map(|(s, _)| if s.is_empty() { POP_SEP } else { POP_ROW }).sum::<f32>();
+        let y = self.rect.t + self.head + 6.0 - self.scroll + self.items[..i].iter().map(|(s, _)| if s.is_empty() { POP_SEP } else { POP_ROW }).sum::<f32>();
         Rect::new(self.rect.l + 6.0, y, self.rect.r - 6.0, y + if self.items[i].0.is_empty() { POP_SEP } else { POP_ROW })
     }
     pub fn item_at(&self, y: f32) -> Option<usize> {
-        (0..self.items.len()).find(|&i| !self.items[i].0.is_empty() && { let r = self.row(i); y >= r.t && y < r.b })
+        (0..self.items.len()).find(|&i| y >= self.rect.t + self.head && !self.items[i].0.is_empty() && { let r = self.row(i); y >= r.t && y < r.b })
     }
 }
 
@@ -145,6 +153,8 @@ pub enum Popup {
     RowMenu(i32, i32),
     ThemeMenu(i32, i32),
     TabMenu(i32, i32, usize),
+    /// Right-click on a playlist folder in the selector.
+    FolderMenu(i32, i32, usize),
     /// The "+" next to the playlist selector: add files, folders, playlists.
     AddMenu(i32, i32),
     /// Library right-click on an album, a track of the album page or a group.
@@ -276,6 +286,8 @@ pub struct PlRow {
     pub secs: f64,
     pub path: String,
     pub rating: u8,
+    /// Disc number, 0 = none.
+    pub disc: u32,
     /// Values of the custom columns, in App::cols order (empty without columns).
     pub extra: Vec<String>,
 }
@@ -290,6 +302,7 @@ pub struct Group {
 pub enum LineKind {
     Header(usize), // group
     Row(usize),    // row
+    Disc(usize),   // "Disc n" above this row, its first track
 }
 pub struct Line {
     pub kind: LineKind,
@@ -500,6 +513,7 @@ pub struct App {
     pub np_file_last: String, // last written content, to skip identical writes
     pub stats: crate::stats::Stats,
     pub queue: crate::queue::QueueView,
+    pub sel: crate::folders::Selector,
     pub sleep: crate::sleep::Sleep,
     /// Taskbar thumbnail buttons and progress; made when Explorer reports the button.
     pub taskbar: Option<crate::taskbar::Taskbar>,
@@ -631,6 +645,7 @@ impl App {
             np_file_last: String::new(),
             stats: crate::stats::Stats::detect(),
             queue: Default::default(),
+            sel: Default::default(),
             sleep: Default::default(),
             taskbar: None,
             sig_btn: Rect::default(),
@@ -644,6 +659,7 @@ impl App {
         };
         a.svc.defaults = crate::backup::public_cfg(&a.config_text()); // nothing loaded yet: these are the defaults
         a.load_config();
+        a.folders_load();
         crate::lang::set(&a.lang);
         a.set_theme(&a.theme_name.clone());
         a.refresh_all();
@@ -823,6 +839,9 @@ impl App {
         }
         if flags & (NEW_TRACK | STOP) != 0 && self.pop.as_ref().is_some_and(|p| p.kind == PopKind::Signal) {
             self.close_pop(); // it describes the previous track
+        }
+        if flags & (NEW_TRACK | STOP | PLAYLIST) != 0 {
+            self.sel_refresh(false);
         }
         if flags & (NEW_TRACK | STOP | PAUSE) != 0 {
             self.refresh_state();
@@ -1356,6 +1375,7 @@ impl App {
             let get = |i: usize| f.get(i).copied().unwrap_or("").to_string();
             let row = PlRow {
                 rating: crate::stats::stars(f.get(9).copied().unwrap_or("")),
+                disc: disc_no(f.get(10).copied().unwrap_or("")),
                 handle: it.handle,
                 index,
                 selected: it.selected,
@@ -1407,7 +1427,12 @@ impl App {
             }
             lines.push(Line { kind: LineKind::Header(gi), y, h: HEADER_H });
             y += HEADER_H;
+            let mut discs = disc_starts(rows[g.first..g.first + g.count].iter().map(|r| r.disc)).into_iter().map(|i| g.first + i).peekable();
             for r in g.first..g.first + g.count {
+                if discs.next_if_eq(&r).is_some() {
+                    lines.push(Line { kind: LineKind::Disc(r), y, h: DISC_H });
+                    y += DISC_H;
+                }
                 lines.push(Line { kind: LineKind::Row(r), y, h: ROW_H });
                 y += ROW_H;
             }
@@ -1526,11 +1551,12 @@ impl App {
         self.invalidate(self.main());
     }
 
-    /// Index in `lines` of row `row` (lines are headers and rows in row order).
+    /// Index in `lines` of row `row` (lines are headers, disc lines and rows in row order).
     pub fn line_of_row(&self, row: usize) -> Option<usize> {
         let groups = &self.pl.groups;
         let i = self.pl.lines.partition_point(|l| match l.kind {
             LineKind::Row(r) => r < row,
+            LineKind::Disc(r) => r <= row,
             LineKind::Header(g) => groups.get(g).is_some_and(|g| g.first <= row),
         });
         self.pl.lines.get(i).filter(|l| matches!(l.kind, LineKind::Row(r) if r == row)).map(|_| i)
@@ -2108,7 +2134,7 @@ impl App {
         self.sync_playlist();
         let at = match self.hit(x, y) {
             Hit::Line(i) | Hit::Rate(i, _) if self.mode == Mode::Full => match self.pl.lines.get(i).map(|l| l.kind) {
-                Some(LineKind::Row(r)) => self.pl.rows.get(r),
+                Some(LineKind::Row(r) | LineKind::Disc(r)) => self.pl.rows.get(r),
                 Some(LineKind::Header(g)) => self.pl.groups.get(g).and_then(|g| self.pl.rows.get(g.first)),
                 None => None,
             }
@@ -2117,9 +2143,9 @@ impl App {
         };
         (self.pl.playlist, at.unwrap_or(usize::MAX))
     }
-    fn open_pop(&mut self, kind: PopKind) {
+    pub(crate) fn open_pop(&mut self, kind: PopKind) {
         let mut items: Vec<(String, bool)> = Vec::new();
-        let mut devs = Vec::new();
+        let (mut devs, mut acts) = (Vec::new(), Vec::new());
         match kind {
             PopKind::Order => {
                 if let Some(p) = &self.pls {
@@ -2143,18 +2169,8 @@ impl App {
                 items.push((String::new(), false));
                 items.push((crate::lang::tr("Fade out over the last 10 s").to_string(), self.sleep.fade));
             }
-            PopKind::Playlists => {
-                if let Some(p) = &self.pls {
-                    items.push((format!("{}\t{}", crate::lang::tr("Queue"), p.queue_count()), self.queue.open));
-                    items.push((String::new(), false));
-                    for i in 0..p.count() {
-                        let mark = if self.pl.auto.get(i) == Some(&true) { "✦ " } else { "" };
-                        items.push((format!("{mark}{}\t{}", p.name(i), p.item_count(i)), i == self.pl.playlist && !self.queue.open));
-                    }
-                }
-                items.push((String::new(), false));
-                items.push((format!("+  {}", crate::lang::tr("New playlist")), false));
-            }
+            PopKind::Playlists => (items, acts) = self.sel_rows(),
+            PopKind::Deleted => (items, acts) = self.deleted_rows(),
             PopKind::LibSort => {
                 let n = if self.stats.added { 4 } else { 3 };
                 items = (0..n).map(|i| (crate::lang::tr(crate::library::SORTS[i]).to_string(), i as u32 == self.lib.sort)).collect();
@@ -2168,11 +2184,12 @@ impl App {
             return;
         }
         let h = items.iter().map(|(s, _)| if s.is_empty() { POP_SEP } else { POP_ROW }).sum::<f32>() + 12.0;
-        let rect = if kind == PopKind::Playlists {
+        let head = if kind == PopKind::Playlists { POP_ROW + 8.0 } else { 0.0 };
+        let rect = if matches!(kind, PopKind::Playlists | PopKind::Deleted) {
             // drops down from the selector; a list longer than the window scrolls with the wheel
             let b = self.pl.tabs.get(self.pl.playlist).map_or(Rect::xywh(self.main().l + 16.0, self.main().t + 10.0, 200.0, 30.0), |t| t.1);
             let w = 380.0f32.max(b.w());
-            Rect::new(b.l, b.b + 6.0, b.l + w, (b.b + 6.0 + h).min(self.h - BOTTOM - 6.0))
+            Rect::new(b.l, b.b + 6.0, b.l + w, (b.b + 6.0 + head + h).min(self.h - BOTTOM - 6.0))
         } else if kind == PopKind::LibSort {
             let b = self.lib_sort_rect();
             Rect::new(b.l, b.b + 6.0, b.l + 200.0, b.b + 6.0 + h)
@@ -2188,7 +2205,8 @@ impl App {
             let l = if order { b.l } else { b.r - w }.clamp(8.0, (self.w - w - 8.0).max(8.0));
             Rect::new(l, (b.t - 8.0 - h).max(TOP), l + w, b.t - 8.0)
         };
-        let mut pop = Pop { kind, items, devs, rect, scroll: 0.0, content: h };
+        let playing = self.sel_playing(&acts);
+        let mut pop = Pop { kind, items, devs, acts, playing, rect, scroll: 0.0, content: h, head };
         if let Some(cur) = pop.items.iter().position(|i| i.1) {
             pop.scroll = (pop.row(cur).cy() - rect.cy()).clamp(0.0, pop.max_scroll()); // open on the current item
         }
@@ -2241,17 +2259,9 @@ impl App {
                 self.save_config();
                 self.invalidate(self.main());
             }
-            PopKind::Playlists => {
-                // the queue, separator, the playlists, separator, new playlist
-                let n = p.items.len().saturating_sub(4);
-                self.close_pop();
-                self.queue_show(i == 0);
-                if (2..n + 2).contains(&i) {
-                    if let Some(pls) = &self.pls {
-                        pls.set_active(i - 2);
-                    }
-                } else if i > 0 {
-                    self.pl_new();
+            PopKind::Playlists | PopKind::Deleted => {
+                if let Some(&a) = p.acts.get(i) {
+                    self.sel_pick(a);
                 }
                 return;
             }
@@ -2352,6 +2362,9 @@ impl App {
             }
             return None;
         }
+        if self.pop.as_ref().is_some_and(|p| p.rect.contains(x, y) && y < p.rect.t + p.head) {
+            return None; // the find line: typing already goes there
+        }
         // a click outside an open popover only closes it
         if self.pop.is_some() && !matches!(h, Hit::PopItem(_)) {
             let was = self.pop.as_ref().map(|p| p.kind);
@@ -2360,7 +2373,7 @@ impl App {
                 self.pl_start_rename(i); // the first click of the double-click opened the list
                 return None;
             }
-            if matches!((h, was), (Hit::Order, Some(PopKind::Order | PopKind::Sleep)) | (Hit::Device, Some(PopKind::Device)) | (Hit::PlTab(_), Some(PopKind::Playlists)) | (Hit::LibSort, Some(PopKind::LibSort)) | (Hit::Signal, Some(PopKind::Signal))) || !h.clickable() {
+            if matches!((h, was), (Hit::Order, Some(PopKind::Order | PopKind::Sleep)) | (Hit::Device, Some(PopKind::Device)) | (Hit::PlTab(_), Some(PopKind::Playlists | PopKind::Deleted)) | (Hit::LibSort, Some(PopKind::LibSort)) | (Hit::Signal, Some(PopKind::Signal))) || !h.clickable() {
                 return None;
             }
         }
@@ -2398,7 +2411,10 @@ impl App {
                 self.invalidate(self.main());
             }
             Hit::PlTab(i) if dbl && !self.queue.open => self.pl_start_rename(i),
-            Hit::PlTab(_) => self.open_pop(PopKind::Playlists),
+            Hit::PlTab(_) => {
+                self.sel.find.clear();
+                self.open_pop(PopKind::Playlists);
+            }
             Hit::ColHead(i) => self.col_sort(i),
             Hit::NewPl => {
                 let r = self.new_tab_rect();
@@ -2686,17 +2702,16 @@ impl App {
         if self.palette.is_some() {
             return None;
         }
-        // right-click on a playlist in the list: its menu (rename, duplicate, sort, delete...)
-        // (in the list the playlists come after the queue row and a separator)
-        let tab = match (self.hit(x, y), self.pop.as_ref().map(|p| p.kind)) {
-            (Hit::PlTab(i), _) => Some((!self.queue.open).then_some(i)),
-            (Hit::PopItem(i), Some(PopKind::Playlists)) => Some(i.checked_sub(2)),
+        // right-click on a playlist or folder in the list: its menu (rename, duplicate, sort, delete...)
+        let act = match (self.hit(x, y), &self.pop) {
+            (Hit::PlTab(_), _) if self.queue.open => Some(crate::folders::Act::None),
+            (Hit::PlTab(i), _) => Some(crate::folders::Act::List(i, false)),
+            (Hit::PopItem(i), Some(p)) => p.acts.get(i).copied(),
             _ => None,
         };
-        if let Some(i) = tab {
-            let n = self.pls.as_ref().map_or(0, |p| p.count());
+        if let Some(act) = act {
             self.close_pop();
-            return i.filter(|&i| i < n).map(|i| Popup::TabMenu(p.x, p.y, i));
+            return crate::folders::popup(act, p.x, p.y, self.pls.as_ref().map_or(0, |p| p.count()));
         }
         match self.hit(x, y) {
             Hit::Album(vi) => {
@@ -2750,6 +2765,7 @@ impl App {
                 None => return,
             },
             Some(LineKind::Row(r)) => r..r + 1,
+            Some(LineKind::Disc(r)) => r..r + self.pl.lines[i + 1..].iter().take_while(|l| matches!(l.kind, LineKind::Row(_))).count(),
             None => return,
         };
         let (first, last) = (rows.start, rows.end.saturating_sub(1));
@@ -3372,6 +3388,26 @@ pub fn starts_with_ci(hay: &str, needle: &str) -> bool {
     !needle.is_empty() && needle.chars().all(|c| h.next() == Some(c))
 }
 
+/// "2", "2/3" -> 2; 0 when there is no number.
+fn disc_no(s: &str) -> u32 {
+    s.trim().split(|c: char| !c.is_ascii_digit()).next().and_then(|n| n.parse().ok()).unwrap_or(0)
+}
+/// Where the "Disc n" lines go in an album group: its tracks that start a disc, none for a single disc.
+/// A track without a number counts to the disc before it.
+fn disc_starts(discs: impl Iterator<Item = u32>) -> Vec<usize> {
+    let (mut v, mut cur) = (Vec::new(), 0);
+    for (i, d) in discs.enumerate() {
+        if d != 0 && d != cur {
+            v.push(i);
+            cur = d;
+        }
+    }
+    if v.len() < 2 {
+        v.clear();
+    }
+    v
+}
+
 /// Order for playlist_reorder_items that moves the selected items, in their order, before item `at`:
 /// `order[i]` is the old index of the item that ends up at i.
 pub fn reorder_order(sel: &[bool], at: usize) -> Vec<usize> {
@@ -3538,12 +3574,26 @@ mod tests {
     }
 
     #[test]
+    fn disc_lines() {
+        let at = |d: &[u32]| disc_starts(d.iter().copied());
+        assert_eq!(at(&[1, 1, 2, 2, 3]), [0, 2, 4]);
+        assert!(at(&[1, 1, 1]).is_empty() && at(&[0, 0]).is_empty() && at(&[0, 2, 2]).is_empty() && at(&[]).is_empty());
+        assert_eq!(at(&[0, 1, 0, 2]), [1, 3]);
+        assert_eq!(at(&[1, 2, 1]), [0, 1, 2]); // shuffled
+        assert_eq!([disc_no("2"), disc_no("02/3"), disc_no(""), disc_no("A")], [2, 2, 0, 0]);
+    }
+
+    #[test]
     fn popover_scrolls() {
         let items = (0..40).map(|i| (format!("p{i}"), false)).collect::<Vec<_>>();
-        let mut p = Pop { kind: PopKind::Playlists, items, devs: Vec::new(), rect: Rect::new(0.0, 100.0, 200.0, 400.0), scroll: 0.0, content: 40.0 * POP_ROW + 12.0 };
+        let mut p = Pop { kind: PopKind::Playlists, items, devs: Vec::new(), acts: Vec::new(), playing: None, rect: Rect::new(0.0, 100.0, 200.0, 400.0), scroll: 0.0, content: 40.0 * POP_ROW + 12.0, head: 0.0 };
         assert_eq!(p.item_at(100.0 + 6.0 + POP_ROW * 2.5), Some(2));
         p.scroll = p.max_scroll();
         assert_eq!(p.max_scroll(), 40.0 * POP_ROW + 12.0 - 300.0);
+        assert_eq!(p.item_at(400.0 - 6.0 - POP_ROW * 0.5), Some(39));
+        p.head = 30.0; // a fixed line on top: the rows scroll under it
+        assert_eq!(p.item_at(120.0), None);
+        p.scroll = p.max_scroll();
         assert_eq!(p.item_at(400.0 - 6.0 - POP_ROW * 0.5), Some(39));
     }
 

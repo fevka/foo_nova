@@ -547,4 +547,13 @@ pub static T: &[(&str, &str)] = &[
     ("TV mode screen", "电视模式屏幕"),
     ("Another screen: a window of its own.", "其他屏幕：独立窗口。"),
     ("This screen", "本屏幕"),
+    ("Type to find a playlist", "输入以查找播放列表"),
+    ("No playlist matches", "没有匹配的播放列表"),
+    ("Deleted playlists", "已删除的播放列表"),
+    ("Move to folder", "移动到文件夹"),
+    ("New folder", "新建文件夹"),
+    ("No folder", "不放入文件夹"),
+    ("Rename folder", "重命名文件夹"),
+    ("Remove folder (its playlists stay)", "移除文件夹（保留其中的播放列表）"),
+    ("Disc {n}", "碟 {n}"),
 ];

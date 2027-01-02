@@ -62,6 +62,7 @@ mod tvwin;
 mod plays;
 mod profile;
 mod plman;
+mod folders;
 mod queue;
 mod sleep;
 mod wave;

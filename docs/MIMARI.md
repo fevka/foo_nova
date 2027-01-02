@@ -86,6 +86,7 @@ Bütün sayılar SDK başlığındaki sanal fonksiyon sırasından sayıldı. `s
 |---|---|---|
 | playback_control | 3 get_now_playing, 4 start, 5 stop, 6 is_playing, 7 is_paused, 8 pause, 11 set_volume, 12 get_volume, 16 seek, 18 can_seek, 19 get_position, 20 format_title | playback_control.h:38-100 |
 | playlist_manager | 3 count, 4 active, 5 set_active, 9 create, 11 item_count, 12 enum_items, 13 focus, 14 get_name, 16 set_selection, 17 remove_items, 19 set_focus, 20 insert_items, 29 playing_location, 39/40/42/43 playback order, 45 queue_add_item_playlist, 47 queue_get_count, 50/52 register/unregister (single), 56 execute_default_action | playlist.h:95-245 |
+| playlist_manager_v3 / v5 | 65 recycler_get_count, 67 recycler_get_name, 68 recycler_get_id, 70 recycler_restore; 73 playlist_get_guid (GUID gizli işaretçiyle döner). Hepsi yalnızca geçerli indeksle çağrılır; foobar2000 içinde denendi | playlist.h:505-540 |
 | play_callback_manager | 3 register, 4 unregister | play_callback.h:66-69 |
 | titleformat_compiler | 3 compile | (fb.rs yorumu, doğrulanmadı) |
 | metadb_handle | 3 get_location, 4 format_title | metadb_handle.h:43,52 |
@@ -121,7 +122,10 @@ Bu tablo 2026-12-17'de, v0.1.6 koduna (ve `feat-services` dalına) göre yeniden
 | Playlist yeniden adlandırma | var | F2 ya da sağ tık; sekmenin üstünde satır içi EDIT |
 | Playlist çoğaltma | var | Sekme sağ tık > Çoğalt |
 | Playlist sekmelerini sıralama | kısmi | Sağ tık > Yukarı/Aşağı taşı. Sekme sürükleme yok. |
-| Silinen listeyi geri alma (geri dönüşüm kutusu) | yok | playlist_manager_v3 recycler (doğrulanmadı) |
+| Silinen listeyi geri alma (geri dönüşüm kutusu) | var | Liste seçicide *Silinen listeler…* (`folders.rs`). Çekirdek kutuyu yeniden başlatınca boşaltır; geri gelen liste yeni GUID alır, klasörü oturum boyunca hatırlanır. Boşaltma komutu yok. |
+| Liste klasörleri, seçicide arama | var | `folders.rs`: `nova\folders.txt`, anahtar playlist GUID'i. Satırların ne yaptığı `Pop::acts` içinde; `Pop::head` kaymayan arama satırı. Çalan liste işaretli. |
+| Disk satırları | var | `LineKind::Disc(ilk satır)`, `disc_starts` (`app.rs`); birden çok diski olan albüm grubunda. |
+| Kuyruğun yeniden başlatmada korunması | var | `queue_save` / `queue_restore` (`queue.rs`): `nova\queue.txt`; liste + sıra + yol aynıysa geri eklenir. Listesiz eklenenler (Kütüphane, istekler) korunmaz. |
 | Parça silme | var | Del tuşu + sağ tık "Listeden kaldır" |
 | Parça taşıma / sürükleyerek sıralama | var | Seçili satırlar sürüklenir (`Drag::Rows`, `move_selected`, `reorder_order`) |
 | Kopyala/kes/yapıştır | var | Ctrl+C/X/V. Çekirdekte Düzen komutu yoksa Nova kendi listesini tutar (yalnızca Nova içinde yapışır). |

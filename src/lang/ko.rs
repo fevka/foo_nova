@@ -547,4 +547,13 @@ pub static T: &[(&str, &str)] = &[
     ("TV mode screen", "TV 모드 화면"),
     ("Another screen: a window of its own.", "다른 화면: 별도 창."),
     ("This screen", "이 화면"),
+    ("Type to find a playlist", "입력하여 재생목록 찾기"),
+    ("No playlist matches", "일치하는 재생목록이 없습니다"),
+    ("Deleted playlists", "삭제한 재생목록"),
+    ("Move to folder", "폴더로 이동"),
+    ("New folder", "새 폴더"),
+    ("No folder", "폴더 없음"),
+    ("Rename folder", "폴더 이름 바꾸기"),
+    ("Remove folder (its playlists stay)", "폴더 제거(재생목록은 유지)"),
+    ("Disc {n}", "디스크 {n}"),
 ];

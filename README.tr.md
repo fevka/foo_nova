@@ -40,8 +40,13 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
   tekrar tekrar çalar.
 - **CUE işaretleri:** tek dosya olarak çalan bir albümde ya da sette, yanındaki `.cue` dosyasında yazan parça
   başlangıçları seekbar'da görünür.
+- **Liste klasörleri ve arama:** liste seçici açıkken yazmaya başla, liste bulunur (Enter en iyi eşleşeni açar, Esc
+  temizler). Listeye sağ tık > *Klasöre taşı*; klasöre sağ tık: yeniden adlandır ya da kaldır. ▶ çalan listeyi
+  gösterir. *Silinen listeler…* foobar2000 açıldığından beri silinen listeleri geri getirir.
+- **Disk satırları:** birden çok diskli albümde küçük *Disk 1*, *Disk 2* satırları; tıklamak o diski seçer.
 - **Sıra (kuyruk):** playlist listesinin başındaki *Sıra* çalma kuyruğunu açar: kaldır (Delete), sırala (sürükle ya da
-  Alt+↑ / Alt+↓), *Sırayı temizle*, çift tıkla kuyruktaki parçayı hemen çal.
+  Alt+↑ / Alt+↓), *Sırayı temizle*, çift tıkla kuyruktaki parçayı hemen çal. Bir listeden
+  sıraya eklenen parçalar yeniden başlatınca da sırada kalır.
 - **Uyku zamanlayıcısı:** çalma sırası listesinde ve ☰ menüsünde: 15 - 90 dakika, çalan parçanın sonu ya da
   1 - 5 parça sonra; isteğe bağlı olarak son 10 saniyede ses kısılır (sonra eski düzeyine döner). Kalan süre
   sıra düğmesinin üstünde görünür.
@@ -376,6 +381,8 @@ ve **Ayarlar > Görünüm > Dil**'den seç.
 | `nova\stream\` | yayın dosyaları, yalnızca o seçenek açıksa |
 | `nova\waveforms\` | çalınan parçaların dalga biçimleri, yalnızca dalga biçimli seekbar açıksa (en çok 50 MB) |
 | `nova\bio\` | açtığın sanatçıların Wikipedia özetleri ve fotoğrafları, yalnızca sanatçı bilgisi açıksa |
+| `nova\folders.txt` | liste klasörleri: adları ve içlerindeki listeler (foobar2000'in liste kimliğiyle) |
+| `nova\queue.txt` | çalma sırası, kapanıştan bir sonraki açılışa kadar |
 | `nova\plays.txt` | her parçanın kaç kez çalındığı (sayı ve dosya yolu) |
 | `nova\listens.txt` | dinleme günlüğü: sayılan her çalmanın tarihi, dinlenen saniye, sanatçı, başlık, albüm, tür, biçim ve dosya yolu; yalnızca açıkken |
 | `nova\cards\` | hazırladığın dinleme kartları |

@@ -419,8 +419,8 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 return DefWindowProcW(h, msg, wp, lp); // a modifier on its own
             }
             let (ctrl, alt) = (GetKeyState(VK_CONTROL) < 0, GetKeyState(0x12) < 0);
-            if msg == WM_KEYDOWN && with_app(|a| a.pal_key(vk, ctrl, alt)).unwrap_or(false) {
-                SKIP_CHAR.store(false, Ordering::Relaxed); // typed letters go to the palette through WM_CHAR
+            if msg == WM_KEYDOWN && with_app(|a| a.pal_key(vk, ctrl, alt) || a.sel_key(vk, ctrl, alt)).unwrap_or(false) {
+                SKIP_CHAR.store(false, Ordering::Relaxed); // typed letters go to the palette or the selector through WM_CHAR
                 return 0;
             }
             let held = ctrl || alt;
@@ -453,7 +453,13 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_CHAR => {
             if !SKIP_CHAR.swap(false, Ordering::Relaxed) {
                 if let Some(c) = char::from_u32(wp as u32) {
-                    with_app(|a| if a.palette.is_some() { a.pal_char(c) } else { a.on_char(c) });
+                    with_app(|a| {
+                        if a.palette.is_some() {
+                            a.pal_char(c)
+                        } else if !a.sel_char(c) {
+                            a.on_char(c)
+                        }
+                    });
                 }
             }
             0
@@ -555,14 +561,20 @@ unsafe fn show_popup(h: HWND, p: Popup, scale: f32) {
             for (k, (label, _)) in crate::plman::SORTS.iter().enumerate() {
                 AppendMenuW(sort, MF_STRING, 20 + k, utf16(&format!("{}\0", crate::lang::tr(label))).as_ptr());
             }
-            let n = with_app(|a| a.pls.as_ref().map_or(0, |p| p.count())).unwrap_or(0);
+            let (up, down, guid) = with_app(|a| {
+                let guid = a.pls.as_ref().and_then(|p| p.guids().into_iter().nth(i).flatten()).unwrap_or_default();
+                (a.pl_neighbour(i, -1).is_some(), a.pl_neighbour(i, 1).is_some(), guid)
+            })
+            .unwrap_or_default();
+            let folders = crate::folders::submenu(&guid);
             for (id, label, on) in [
                 (1usize, "New playlist", true),
                 (2, "Rename\tF2", true),
                 (3, "Duplicate", true),
                 (0, "", true),
-                (4, "Move up", i > 0),
-                (5, "Move down", i + 1 < n),
+                (4, "Move up", up),
+                (5, "Move down", down),
+                (10, "Move to folder", !guid.is_empty()),
                 (9, "Sort", count > 1),
                 (6, "Undo\tCtrl+Z", true),
                 (7, "Redo\tCtrl+Y", true),
@@ -571,14 +583,18 @@ unsafe fn show_popup(h: HWND, p: Popup, scale: f32) {
             ] {
                 if id == 0 {
                     AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
-                } else if id == 9 {
-                    AppendMenuW(m, MF_POPUP | if on { 0 } else { MF_GRAYED }, sort as usize, utf16(&format!("{}\0", crate::lang::tr("Sort"))).as_ptr());
+                } else if id == 9 || id == 10 {
+                    let s = if id == 9 { sort } else { folders };
+                    AppendMenuW(m, MF_POPUP | if on { 0 } else { MF_GRAYED }, s as usize, utf16(&format!("{}\0", crate::lang::tr(label))).as_ptr());
                 } else {
                     AppendMenuW(m, MF_STRING | if on { 0 } else { MF_GRAYED }, id, utf16(&format!("{}\0", crate::lang::tr(label))).as_ptr());
                 }
             }
             let id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, 0, h, std::ptr::null()) as usize;
-            DestroyMenu(m); // destroys the sort submenu too
+            DestroyMenu(m); // destroys the submenus too
+            if crate::folders::submenu_pick(h, id, &guid) {
+                return;
+            }
             if id == 8 && count > 0 {
                 // the box runs its own message loop: pl_delete checks that tab i is still this playlist
                 let text = crate::lang::tr("Delete the playlist \"{name}\" ({n} tracks)?").replace("{name}", &name).replace("{n}", &count.to_string());
@@ -638,6 +654,7 @@ unsafe fn show_popup(h: HWND, p: Popup, scale: f32) {
                 _ => {}
             }
         }
+        Popup::FolderMenu(x, y, k) => crate::folders::menu(h, x, y, k),
         Popup::LibMenu(x, y, target) => crate::library::menu(h, x, y, target),
         Popup::CoverMenu(x, y) => {
             let m = CreatePopupMenu();
@@ -1073,6 +1090,7 @@ unsafe extern "system" fn ui_init(_: *mut Service, hook: usize) -> HWND {
                 a.hub_set(true);
             }
             a.services_start();
+            a.queue_restore();
         });
         DragAcceptFiles(h, 1);
     }
@@ -1106,6 +1124,7 @@ unsafe extern "system" fn ui_shutdown(_: *mut Service) {
         app.sleep_cancel(); // a fade in progress must not leave the volume down
         app.wave_flush(true);
         app.scrobble_shutdown();
+        app.queue_save();
         app.save_config();
         drop(app);
     }
