@@ -129,15 +129,27 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     let scale = || with_app(|a| a.g.scale()).unwrap_or(1.0);
     match msg {
         WM_CLOSE => {
-            // with the hub on, X sends the window to the taskbar; foobar's own exit never comes through here
+            // foobar's own exit never comes through here
+            if !fb::is_shutting_down() && with_app(|a| a.tray).unwrap_or(false) {
+                crate::tray::hide(h);
+                return 0;
+            }
+            // with the hub on, X sends the window to the taskbar
             if !fb::is_shutting_down() && with_app(|a| a.hub_on && a.close_min).unwrap_or(false) {
                 ShowWindow(h, SW_MINIMIZE);
                 return 0;
             }
-            with_app(|a| a.save_config());
-            if !fb::run_main_command(&fb::CMD_MAIN_EXIT) {
-                DestroyWindow(h);
-            }
+            exit(h);
+            0
+        }
+        WM_SHOWWINDOW if lp == 0 => {
+            // hidden to the notification area or back: no WM_SIZE comes, and Windows leaves the owned windows
+            ShowOwnedPopups(h, wp as BOOL);
+            post(h, WM_RESIZE);
+            DefWindowProcW(h, msg, wp, lp)
+        }
+        crate::tray::WM_TRAY => {
+            crate::tray::message(h, wp, lp);
             0
         }
         WM_ERASEBKGND => 1,
@@ -489,6 +501,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             if !crate::palette::run_pending(h) {
                 retry(h, msg);
             }
+            0
+        }
+        m if m == crate::tray::created_msg() => {
+            crate::tray::created(h);
             0
         }
         m if m == WM_TASKBAR || m == crate::taskbar::created_msg() => {
@@ -1100,6 +1116,7 @@ unsafe extern "system" fn ui_init(_: *mut Service, hook: usize) -> HWND {
             if a.hub_on {
                 a.hub_set(true);
             }
+            a.tray_sync();
             a.services_start();
             a.queue_restore();
         });
@@ -1131,6 +1148,7 @@ unsafe extern "system" fn ui_shutdown(_: *mut Service) {
     crate::web::stop();
     fb::unregister_callbacks();
     let h = WND.swap(std::ptr::null_mut(), Ordering::AcqRel);
+    crate::tray::set(h, None);
     if let Some(mut app) = APP.with(|a| a.borrow_mut().take()) {
         app.sleep_cancel(); // a fade in progress must not leave the volume down
         app.wave_flush(true);
@@ -1144,6 +1162,17 @@ unsafe extern "system" fn ui_shutdown(_: *mut Service) {
     }
 }
 unsafe extern "system" fn ui_activate(_: *mut Service) {
+    activate();
+}
+/// The user quits: X without an option that keeps foobar2000 running, or the tray menu.
+pub(crate) unsafe fn exit(h: HWND) {
+    with_app(|a| a.save_config());
+    if !fb::run_main_command(&fb::CMD_MAIN_EXIT) {
+        DestroyWindow(h);
+    }
+}
+/// Brings the main window to the front, also from the taskbar or the notification area.
+pub(crate) unsafe fn activate() {
     if IsIconic(hwnd()) != 0 {
         ShowWindow(hwnd(), SW_RESTORE);
     } else {

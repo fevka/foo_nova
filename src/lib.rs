@@ -85,6 +85,7 @@ mod qr;
 mod taskbar;
 mod img;
 mod theme;
+mod tray;
 mod ui;
 mod web;
 mod win;

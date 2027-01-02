@@ -114,6 +114,7 @@ pub enum Key {
     Hub,
     HubPop,
     HubCloseMin,
+    Tray,
     HubFullscreen,
     Lan,
     Requests,
@@ -154,7 +155,7 @@ pub struct Settings {
     /// How far the page is scrolled (only when the window is lower than the page), and its limit.
     scroll: f32,
     scroll_max: f32,
-    /// Height of the Services page, measured while it is drawn: its texts wrap differently in each language.
+    /// Height of the open page, Appearance or Services, measured while it is drawn: its texts wrap differently in each language.
     services_h: f32,
     /// The scrollbar thumb is held this far below its top.
     grab: Option<f32>,
@@ -288,6 +289,7 @@ impl App {
             Key::Hub => self.hub_on,
             Key::HubPop => self.hub_pop,
             Key::HubCloseMin => self.close_min,
+            Key::Tray => self.tray,
             Key::HubFullscreen => self.hub_fullscreen_hide,
             Key::Lan => self.web_lan,
             Key::Requests => self.requests_on,
@@ -342,7 +344,7 @@ impl App {
     }
 
     fn settings_paint(&mut self) {
-        const ALL_KEYS: [Key; 31] = [Key::Radio, Key::TvVinyl, Key::TvColors, Key::Diary, Key::Scrobble, Key::UpdateCheck, Key::CoverOnline, Key::ArtistBio, Key::WebOn, Key::Spectrum, Key::Waveform, Key::LyricsOnline, Key::Hub, Key::HubPop, Key::HubCloseMin, Key::HubFullscreen, Key::Lan, Key::Requests, Key::Safe, Key::NpFile, Key::OvCover, Key::OvProgress, Key::OvAlbum, Key::OvTime, Key::AccentCover, Key::OvLyric, Key::OvNext, Key::OvBy, Key::Moderate, Key::History, Key::Discord];
+        const ALL_KEYS: [Key; 32] = [Key::Tray, Key::Radio, Key::TvVinyl, Key::TvColors, Key::Diary, Key::Scrobble, Key::UpdateCheck, Key::CoverOnline, Key::ArtistBio, Key::WebOn, Key::Spectrum, Key::Waveform, Key::LyricsOnline, Key::Hub, Key::HubPop, Key::HubCloseMin, Key::HubFullscreen, Key::Lan, Key::Requests, Key::Safe, Key::NpFile, Key::OvCover, Key::OvProgress, Key::OvAlbum, Key::OvTime, Key::AccentCover, Key::OvLyric, Key::OvNext, Key::OvBy, Key::Moderate, Key::History, Key::Discord];
         const ALL_PICKS: [Pick; 18] = [Pick::DCorners, Pick::DBars, Pick::LibMode, Pick::HubStyle, Pick::HubSize, Pick::HubPos, Pick::HubLayer, Pick::HubMode, Pick::HubAlign, Pick::OvStyle, Pick::OvPos, Pick::OvHide, Pick::OvScale, Pick::DStyle, Pick::DGlow, Pick::DBg, Pick::DDim, Pick::ReqMax];
         // only the Requests & Discord page reads these
         let on_requests = self.settings.as_ref().is_some_and(|st| st.section == SEC_REQUESTS);
@@ -388,7 +390,7 @@ impl App {
         unsafe { GetClientRect(st.hwnd, &mut rc) };
         let dip = st.g.scale();
         let (ww, wh) = ((rc.right as f32 / dip).max(W), rc.bottom as f32 / dip);
-        let ph = wh.max(if st.section == SEC_SERVICES { st.services_h.max(H) } else { H }); // page height
+        let ph = wh.max(if matches!(st.section, 0 | SEC_SERVICES) { st.services_h.max(H) } else { H }); // page height
         let mut services_h = st.services_h;
         st.scroll_max = ph - wh;
         st.scroll = st.scroll.clamp(0.0, st.scroll_max);
@@ -607,6 +609,7 @@ impl App {
                 pics!(x0, "WINDOW", Mini::Window, 84.0, modes);
                 pics!(col2, "LIBRARY LAYOUT", Mini::Lib, 84.0, pk(Pick::LibMode, &[(0, "Large grid"), (1, "Small grid"), (2, "List")]));
                 y += 106.0;
+                switch!(Key::Tray, "Keep playing in the notification area when closed", tr("X hides the window; the icon brings it back. Quit: right-click the icon."));
                 if screens.len() > 1 {
                     label!("TV mode screen", tr("Another screen: a window of its own."));
                     let mut opts = vec![(Act::Pick(Pick::TvScreen, 0), tr("This screen").to_string(), tv_screen == 0)];
@@ -616,6 +619,7 @@ impl App {
                 }
                 switch!(Key::TvColors, "Moving colours in TV mode", tr("The cover's colours drift slowly over the background while music plays."));
                 switch!(Key::TvVinyl, "Record in TV mode", tr("The cover turns as a record while music plays."));
+                services_h = y + 8.0;
                 // a tip: in languages with longer texts the rows need the room
                 if y < ph - 46.0 {
                     g.para(tr("Other languages: copy profile\\nova\\lang\\_template.lang to <code>.lang and fill it in; it shows up here."), Rect::new(x0, ph - 40.0, x1, ph - 6.0), 11.5, 400, Align::Left, t.faint);
@@ -1179,6 +1183,10 @@ impl App {
                 Key::Hub => self.hub_set(!self.hub_on),
                 Key::HubPop => self.hub_pop = !self.hub_pop,
                 Key::HubCloseMin => self.close_min = !self.close_min,
+                Key::Tray => {
+                    self.tray = !self.tray;
+                    self.tray_sync();
+                }
                 Key::HubFullscreen => {
                     self.hub_fullscreen_hide = !self.hub_fullscreen_hide;
                     self.hub_foreground(); // off: a hub hidden behind a full-screen window comes back now

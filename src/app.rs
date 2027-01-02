@@ -561,6 +561,7 @@ pub struct App {
     pub sel: crate::folders::Selector,
     pub sleep: crate::sleep::Sleep,
     pub endless: crate::endless::Endless,
+    pub tray: bool, // an icon in the notification area; X hides the window
     /// Taskbar thumbnail buttons and progress; made when Explorer reports the button.
     pub taskbar: Option<crate::taskbar::Taskbar>,
     /// Signal path icon next to the format line, where it was last drawn.
@@ -699,6 +700,7 @@ impl App {
             sel: Default::default(),
             sleep: Default::default(),
             endless: Default::default(),
+            tray: false,
             taskbar: None,
             sig_btn: Rect::default(),
             wave: Default::default(),
@@ -970,6 +972,9 @@ impl App {
         self.np_file_update();
         self.scrobble_events(flags);
         self.endless_events(flags);
+        if self.tray && flags & (NEW_TRACK | EDITED | DYN | STOP) != 0 {
+            self.tray_sync();
+        }
     }
 
     fn no_stream_tag(&mut self) -> bool {
@@ -1100,9 +1105,13 @@ impl App {
         }
     }
 
+    /// The main window is minimized or in the notification area.
+    pub fn away(&self) -> bool {
+        unsafe { IsIconic(self.hwnd) != 0 || IsWindowVisible(self.hwnd) == 0 }
+    }
     pub fn update_timer(&mut self) {
         let tv = self.tvwin.is_some();
-        let small = unsafe { IsIconic(self.hwnd) != 0 };
+        let small = self.away();
         let iconic = small && !tv; // the TV window goes on while the main one is minimized
         let run = self.playing && !self.paused;
         // 30 fps only while bars are on screen; position, seekbar and lyrics are fine at 4 per second;
@@ -1929,7 +1938,7 @@ impl App {
         let old = self.pos;
         self.pos = pb.position();
         self.ab_tick();
-        let small = unsafe { IsIconic(self.hwnd) != 0 };
+        let small = self.away();
         if small && self.tvwin.is_none() {
             self.taskbar_sync(); // nothing else is on screen
             return;
@@ -3420,6 +3429,7 @@ impl App {
                 Some(("waveform", v)) => self.wave.on = v == "1",
                 Some(("sleep_fade", v)) => self.sleep.fade = v == "1",
                 Some(("endless", v)) => self.endless.on = v == "1",
+                Some(("tray", v)) => self.tray = v == "1",
                 Some(("eq", v)) => self.eq_values = crate::eq::from_cfg(v),
                 Some(("tv_screen", v)) => self.tv_screen = v.to_string(),
                 Some(("tv_vinyl", v)) => self.tv.vinyl = v == "1",
@@ -3498,6 +3508,7 @@ impl App {
                 + &self.dsp_off.as_ref().map(|c| format!("dsp_off={}\n", crate::profile::chain_to(c))).unwrap_or_default()
                 + &format!("artist_bio={}\n", self.bio_on as u8)
                 + &format!("endless={}\n", self.endless.on as u8)
+                + &format!("tray={}\n", self.tray as u8)
         }
     }
     fn window_cfg(&self) -> String {
