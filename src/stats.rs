@@ -49,6 +49,14 @@ pub fn stars(s: &str) -> u8 {
     (n.round() as u8).clamp(if v > 0.0 { 1 } else { 0 }, 5)
 }
 
+/// Corners of a star around (cx, cy), `f` times the size of the rating stars.
+pub fn star_shape(cx: f32, cy: f32, f: f32) -> [(f32, f32); 10] {
+    std::array::from_fn(|k| {
+        let (rad, ang) = (if k % 2 == 0 { 6.0 * f } else { 2.6 * f }, k as f32 * std::f32::consts::PI / 5.0);
+        (cx + rad * ang.sin(), cy - rad * ang.cos())
+    })
+}
+
 /// Star 1..=5 under x in a row of five starting at `r.l`.
 pub fn star_at(r: Rect, x: f32) -> u8 {
     (((x - r.l) / STAR_W).floor() as i32 + 1).clamp(1, 5) as u8
@@ -123,13 +131,8 @@ impl App {
                 self.g.circle(cx, cy, 1.5, dim.alpha(0.5));
                 continue;
             }
-            let mut pts = [(0.0f32, 0.0f32); 10];
-            for (k, p) in pts.iter_mut().enumerate() {
-                let (rad, ang) = (if k % 2 == 0 { 6.0 } else { 2.6 }, k as f32 * std::f32::consts::PI / 5.0);
-                *p = (cx + rad * ang.sin(), cy - rad * ang.cos());
-            }
             let on = i < shown;
-            self.g.poly(&pts, if !on { dim.alpha(0.3) } else if preview.is_some() { a.alpha(0.6) } else { a });
+            self.g.poly(&star_shape(cx, cy, 1.0), if !on { dim.alpha(0.3) } else if preview.is_some() { a.alpha(0.6) } else { a });
         }
     }
 }

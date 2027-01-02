@@ -80,6 +80,8 @@ pub enum Hit {
     LibSort,
     /// Row of a Library group list (index into gvisible).
     Group(usize),
+    /// The favourite star of a station in the Library's Radio tab.
+    RadioStar(usize),
     /// A star of a playlist line / of the now-playing panel (1..=5).
     Rate(usize, u8),
     NpRate(u8),
@@ -153,6 +155,8 @@ pub enum Popup {
     AddMenu(i32, i32),
     /// Library right-click on an album, a track of the album page or a group.
     LibMenu(i32, i32, crate::library::LibTarget),
+    /// Right-click on a station of the Radio tab.
+    RadioMenu(i32, i32, crate::radio::Station),
     /// Right-click on the now-playing cover while it shows none: "Find cover online".
     CoverMenu(i32, i32),
     LyricsMenu(i32, i32),
@@ -531,6 +535,7 @@ pub struct App {
     pub dsp_off: Option<crate::profile::Chain>,
     /// The playing cover fills the window.
     pub big_cover: bool,
+    pub radio: crate::radio::Radio,
     pub svc: crate::services::Svc, // scrobbling, update check, crash notice
     pub stream: crate::stream::Stream, // request moderation, history, next up, Discord
 }
@@ -660,6 +665,7 @@ impl App {
             profiles: Vec::new(),
             dsp_off: None,
             big_cover: false,
+            radio: Default::default(),
             svc: Default::default(),
             stream: Default::default(),
         };
@@ -2021,7 +2027,7 @@ impl App {
                 }
                 View::Library if self.lib_group_list() => {
                     if let Some(i) = self.group_at(y) {
-                        return Hit::Group(i);
+                        return self.radio_hit(i, x, y).unwrap_or(Hit::Group(i));
                     }
                 }
                 View::Library if self.lib.open.is_some() => {
@@ -2048,7 +2054,7 @@ impl App {
                 View::Visual => {}
             }
         }
-        if self.view == View::Library && self.lib.albums.is_empty() && self.lib_setup_rect().contains(x, y) {
+        if self.view == View::Library && (self.radio_off() || (self.lib.albums.is_empty() && self.lib.tab != crate::library::LibTab::Radio)) && self.lib_setup_rect().contains(x, y) {
             return Hit::LibSetup;
         }
         Hit::None
@@ -2331,7 +2337,7 @@ impl App {
                 }
             }
             Hit::Signal => self.invalidate(self.sig_btn.inset(-6.0, -6.0)),
-            Hit::Group(i) => self.invalidate(self.group_row_rect(i)),
+            Hit::Group(i) | Hit::RadioStar(i) => self.invalidate(self.group_row_rect(i)),
             Hit::LibTab(_) | Hit::LibSort => self.invalidate(Rect::new(self.main().l, self.main().t, self.main().r, self.main().t + crate::library::HEAD)),
             Hit::Album(_) | Hit::Scrollbar | Hit::PlTab(_) | Hit::NewPl | Hit::LibSetup | Hit::LibBack | Hit::AlbumPlay | Hit::AlbumTrack(_) | Hit::QueueRow(_) | Hit::QueueClear | Hit::ColHead(_) => self.invalidate(self.main()),
             Hit::None | Hit::Cover => {}
@@ -2536,7 +2542,7 @@ impl App {
                 }
             }
             Hit::LibBack => self.lib_back(),
-            Hit::LibTab(i) => self.lib_set_tab(crate::library::LibTab::ALL[(i as usize).min(8)]),
+            Hit::LibTab(i) => self.lib_set_tab(crate::library::LibTab::ALL[(i as usize).min(crate::library::LibTab::ALL.len() - 1)]),
             Hit::LibSort => self.open_pop(PopKind::LibSort),
             Hit::Rate(line, n) => self.rate_line(line, n),
             Hit::NpRate(n) => self.rate_playing(n),
@@ -2548,7 +2554,13 @@ impl App {
                     self.play_album(ai, 0);
                 }
             }
+            Hit::LibSetup if self.radio_off() => self.radio_set(true),
             Hit::LibSetup => fb::library_preferences(),
+            Hit::RadioStar(i) => {
+                if let Some(s) = self.radio.rows.get(i).cloned() {
+                    self.radio_star(&s);
+                }
+            }
             Hit::QueueClear => self.queue_clear(),
             Hit::QueueRow(i) => {
                 self.queue_select(i);
@@ -2778,6 +2790,13 @@ impl App {
                     self.lib.sel = Some(i);
                     self.invalidate(self.main());
                     return Some(Popup::LibMenu(p.x, p.y, LibTarget::Track(ai, i)));
+                }
+            }
+            Hit::Group(i) | Hit::RadioStar(i) if self.lib.tab == crate::library::LibTab::Radio => {
+                if let Some(s) = self.radio.rows.get(i).cloned() {
+                    self.lib.sel = Some(i);
+                    self.invalidate(self.main());
+                    return Some(Popup::RadioMenu(p.x, p.y, s));
                 }
             }
             Hit::Group(vi) => {
@@ -3095,6 +3114,9 @@ impl App {
     /// Enter in the search box: play the first match.
     pub fn play_first_match(&mut self) {
         if self.view == View::Library {
+            if self.lib.tab == crate::library::LibTab::Radio {
+                return self.radio_play(0);
+            }
             if let Some(&ai) = self.lib.visible.first() {
                 self.play_album(ai, 0);
             }
@@ -3119,6 +3141,9 @@ impl App {
             self.view = v;
             if v == View::Library {
                 self.build_library();
+                if self.lib.tab == crate::library::LibTab::Radio {
+                    self.lib_refilter(); // what was searched meanwhile
+                }
             }
             self.update_timer();
             self.save_config();

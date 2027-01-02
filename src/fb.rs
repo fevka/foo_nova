@@ -1092,6 +1092,8 @@ unsafe extern "system" fn notify_query(this: *mut Service, out: *mut *mut Servic
     ok
 }
 /// `items` is the core's own metadb_handle_list: it goes straight back into playlist_insert_items.
+/// The drop in DROP_PLAYLIST plays once it is in (radio stations).
+static DROP_PLAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 unsafe extern "system" fn notify_done(_: *mut Service, items: *const c_void) {
     let Some(p) = Playlists::get() else { return };
     let pl = DROP_PLAYLIST.load(Ordering::Relaxed);
@@ -1101,12 +1103,16 @@ unsafe extern "system" fn notify_done(_: *mut Service, items: *const c_void) {
         pl = p.create("Default");
         p.set_active(pl);
     }
-    let at = DROP_AT.load(Ordering::Relaxed).min(p.item_count(pl));
+    let n = p.item_count(pl);
+    let at = DROP_AT.load(Ordering::Relaxed).min(n);
     p.undo_backup(pl);
     p.set_selection(pl, &Bits::new(BitsKind::All(true)), &Bits::new(BitsKind::All(false)));
     let all = Bits::new(BitsKind::All(true));
     svc!(p.0, 20, (usize, usize, *const c_void, *const c_void) -> usize, pl, at, items, all.ptr());
     p.set_focus(pl, at);
+    if DROP_PLAY.swap(false, Ordering::Relaxed) && p.item_count(pl) > n {
+        p.play(pl, at);
+    }
 }
 unsafe extern "system" fn notify_aborted(_: *mut Service) {}
 static NOTIFY_VTBL: NotifyVtbl = NotifyVtbl {
@@ -1116,10 +1122,11 @@ static NOTIFY_VTBL: NotifyVtbl = NotifyVtbl {
 };
 static NOTIFY_OBJ: crate::Shared<Service> = crate::Shared(Service { vtbl: &NOTIFY_VTBL.base });
 
-/// Adds files, folders or playlists to playlist `pl` at item `at` (usize::MAX: the end). False when the
+/// Adds files, folders, playlists or stream addresses to playlist `pl` at item `at` (usize::MAX: the end)
+/// and plays the first one when `play` is set. False when the
 /// core has no incoming-item filter v2 (older than 0.9.3).
 /// shortcut: one target for all running drops, a second drop before the first finished lands at the newer spot.
-pub fn add_locations(paths: &[String], pl: usize, at: usize, parent: *mut c_void) -> bool {
+pub fn add_locations(paths: &[String], pl: usize, at: usize, parent: *mut c_void, play: bool) -> bool {
     // pfc::list_base_const_t<const char*>: vtable [get_count, get_item_ex]
     #[repr(C)]
     struct Urls {
@@ -1146,6 +1153,7 @@ pub fn add_locations(paths: &[String], pl: usize, at: usize, parent: *mut c_void
     }
     DROP_PLAYLIST.store(pl, Ordering::Relaxed);
     DROP_AT.store(at, Ordering::Relaxed);
+    DROP_PLAY.store(play, Ordering::Relaxed);
     // by-value service_ptr_t: the callee releases it (a no-op on our static object)
     let mut notify = &NOTIFY_OBJ.0 as *const Service as *mut Service;
     unsafe {

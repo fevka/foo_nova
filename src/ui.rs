@@ -39,7 +39,7 @@ const WM_TASKBAR: u32 = 0x8000 + 12; // WM_APP + 12: "TaskbarButtonCreated" that
 /// Messages that must not be lost when they arrive while the app is busy (a menu or a foobar2000
 /// dialog opened from inside an app call). Each gets a one-shot 15 ms timer that posts it again:
 /// reposting at once would spin the message loop at 100% CPU for as long as the dialog is open.
-const RETRY: [u32; 11] = [crate::palette::WM_LATER, WM_EVENTS, WM_REPAINT, WM_RESIZE, WM_DPI_SYNC, WM_TASKBAR, crate::web::WM_WEB, crate::lyrics::WM_LYRICS_READY, crate::img::WM_COVER_READY, crate::cover::WM_COVER_FOUND, crate::bio::WM_BIO_READY];
+const RETRY: [u32; 13] = [crate::palette::WM_LATER, WM_EVENTS, WM_REPAINT, WM_RESIZE, WM_DPI_SYNC, WM_TASKBAR, crate::web::WM_WEB, crate::lyrics::WM_LYRICS_READY, crate::img::WM_COVER_READY, crate::cover::WM_COVER_FOUND, crate::bio::WM_BIO_READY, crate::radio::WM_RADIO, crate::lastfm::WM_LASTFM];
 const RETRY_ID: usize = 100;
 unsafe fn retry(h: HWND, msg: u32) {
     if let Some(i) = RETRY.iter().position(|m| *m == msg) {
@@ -334,6 +334,18 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         crate::bio::WM_BIO_READY => {
             if with_app(|a| a.on_bio_ready()).is_none() {
+                retry(h, msg);
+            }
+            0
+        }
+        crate::radio::WM_RADIO => {
+            if with_app(|a| a.on_radio()).is_none() {
+                retry(h, msg);
+            }
+            0
+        }
+        crate::lastfm::WM_LASTFM => {
+            if with_app(|a| a.on_lastfm()).is_none() {
                 retry(h, msg);
             }
             0
@@ -640,6 +652,7 @@ unsafe fn show_popup(h: HWND, p: Popup, scale: f32) {
         }
         Popup::LibMenu(x, y, target) => crate::library::menu(h, x, y, target),
         Popup::LyricsMenu(x, y) => crate::lyrui::menu(h, x, y),
+        Popup::RadioMenu(x, y, s) => crate::radio::menu(h, x, y, &s),
         Popup::CoverMenu(x, y) => {
             let m = CreatePopupMenu();
             let l = utf16(&format!("{}\0", crate::lang::tr("Find cover online")));
@@ -939,7 +952,7 @@ unsafe fn drop_files(h: HWND, drop: *mut c_void) {
     }
     let s = with_app(|a| a.g.scale()).unwrap_or(1.0);
     let (pl, at) = with_app(|a| a.drop_target(pt.x as f32 / s, pt.y as f32 / s)).unwrap_or((usize::MAX, usize::MAX));
-    if fb::add_locations(&paths, pl, at, h) {
+    if fb::add_locations(&paths, pl, at, h, false) {
         return;
     }
     // a core without that API: its `/add` command line, in pieces under the 32K limit (appends only)

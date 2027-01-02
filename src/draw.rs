@@ -737,11 +737,10 @@ impl App {
             return;
         }
         let t = self.theme();
-        let m = self.main();
         let l = self.list();
         let n = self.lib.visible.len();
-        if self.lib.albums.is_empty() {
-            self.g.text(tr("Library"), Rect::new(m.l + 24.0, m.t + 8.0, m.l + 240.0, m.t + 44.0), 18.0, BOLD, Align::Left, t.text);
+        self.lib_header();
+        if self.lib.albums.is_empty() && self.lib.tab != crate::library::LibTab::Radio {
             self.g.text(tr("Your library looks empty"), Rect::new(l.l, l.cy() - 40.0, l.r, l.cy()), 17.0, SEMIBOLD, Align::Center, t.dim);
             self.g.text(tr("Add your music folders and albums show up here as a grid"), Rect::new(l.l, l.cy() - 6.0, l.r, l.cy() + 16.0), 13.0, NORMAL, Align::Center, t.faint);
             let b = self.lib_setup_rect();
@@ -749,9 +748,12 @@ impl App {
             self.g.text(tr("Add folder…"), b, 14.0, SEMIBOLD, Align::Center, t.text);
             return;
         }
-        self.lib_header();
         if self.lib_group_list() {
-            self.lib_groups_view(dirty);
+            if self.lib.tab == crate::library::LibTab::Radio {
+                self.radio_view(dirty);
+            } else {
+                self.lib_groups_view(dirty);
+            }
             self.scrollbar_view();
             return;
         }
