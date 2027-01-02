@@ -52,9 +52,7 @@ Using Beefweb or another now-playing plugin? See [conflicts](docs/GUIDE.md#compa
 
 Everything else is under **☰ > Settings**. [All shortcuts](docs/GUIDE.md#keyboard)
 
-## Coming in the next version
-
-Already in the source, not yet in the download:
+## New in 0.1.12
 
 - Endless play, star ratings without another component, an icon in the notification area
 - Lyrics on the desktop, translated lines, visualisers behind the lyrics in TV mode
