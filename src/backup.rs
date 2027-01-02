@@ -185,6 +185,7 @@ fn apply(a: &mut App, cfg: &str) {
     a.hub_restyle();
     a.guest_sync();
     a.desk_set(a.desk_cfg.on);
+    a.tray_sync();
     if web != (a.web_on, a.web_port, a.web_lan) {
         crate::web::stop();
         if a.web_on {

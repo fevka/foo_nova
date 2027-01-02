@@ -811,7 +811,7 @@ pub unsafe fn raw_location(track: *mut Service) -> Option<(*const c_char, u32)> 
 pub fn track_location(track: &Ptr) -> Option<(String, u32)> {
     unsafe { raw_location(track.0).map(|(p, n)| (cstr(p), n)) }
 }
-/// Tells the whole player that what Nova's %play_count% says about `track` changed (metadb.h:63,
+/// Tells the whole player that what Nova's %play_count% or %rating% says about `track` changed (metadb.h:63,
 /// metadb_io slot 15: dispatch_refresh).
 pub fn refresh_track(track: &Ptr) {
     if let Some(io) = get(&METADB_IO) {
@@ -907,6 +907,8 @@ impl Playback {
 pub enum Event {
     NewTrack,
     Stop,
+    /// Stopped because there was no track left to play.
+    Ended,
     Seek,
     Pause,
     Edited,
@@ -942,7 +944,10 @@ unsafe extern "system" fn pc_new_track(_: *mut c_void, t: *mut *mut Service) {
 }
 unsafe extern "system" fn pc_stop(_: *mut c_void, reason: u32) {
     // reason 2 = starting another track: NewTrack follows, avoid a flash of the stopped state
-    if reason != 2 {
+    // reason 1 = end of file: the list is over, or "stop after current" (also the sleep timer's) ended it
+    if reason == 1 && Playback::get().is_some_and(|p| !p.stop_after_current()) {
+        crate::ui::event(Event::Ended);
+    } else if reason != 2 {
         crate::ui::event(Event::Stop);
     }
 }

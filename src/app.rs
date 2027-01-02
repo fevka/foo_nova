@@ -99,6 +99,7 @@ pub enum Hit {
     BioLink,
     QueueRow(usize),
     QueueClear,
+    QueueSave,
     /// A custom column's name above the playlist rows (index into App::cols).
     ColHead(usize),
     /// The signal path icon next to the format line.
@@ -572,6 +573,8 @@ pub struct App {
     pub queue: crate::queue::QueueView,
     pub sel: crate::folders::Selector,
     pub sleep: crate::sleep::Sleep,
+    pub endless: crate::endless::Endless,
+    pub tray: bool, // an icon in the notification area; X hides the window
     /// Taskbar thumbnail buttons and progress; made when Explorer reports the button.
     pub taskbar: Option<crate::taskbar::Taskbar>,
     /// Signal path icon next to the format line, where it was last drawn.
@@ -715,6 +718,8 @@ impl App {
             queue: Default::default(),
             sel: Default::default(),
             sleep: Default::default(),
+            endless: Default::default(),
+            tray: false,
             taskbar: None,
             sig_btn: Rect::default(),
             wave: Default::default(),
@@ -849,6 +854,7 @@ impl App {
             Hit::LibMode(i) => self.lib_mode_rect(i),
             Hit::VisMode(i) => self.vis_chip(i),
             Hit::NpArtist => self.bio_chip().unwrap_or_default(),
+            Hit::QueueClear | Hit::QueueSave => self.queue_btn(hit == Hit::QueueSave),
             _ => Rect::default(),
         }
     }
@@ -988,6 +994,10 @@ impl App {
         self.hub_events(flags);
         self.np_file_update();
         self.scrobble_events(flags);
+        self.endless_events(flags);
+        if self.tray && flags & (NEW_TRACK | EDITED | DYN | STOP) != 0 {
+            self.tray_sync();
+        }
     }
 
     fn no_stream_tag(&mut self) -> bool {
@@ -1118,9 +1128,13 @@ impl App {
         }
     }
 
+    /// The main window is minimized or in the notification area.
+    pub fn away(&self) -> bool {
+        unsafe { IsIconic(self.hwnd) != 0 || IsWindowVisible(self.hwnd) == 0 }
+    }
     pub fn update_timer(&mut self) {
         let tv = self.tvwin.is_some();
-        let small = unsafe { IsIconic(self.hwnd) != 0 };
+        let small = self.away();
         let iconic = small && !tv; // the TV window goes on while the main one is minimized
         let run = self.playing && !self.paused;
         // 30 fps only while bars are on screen; position, seekbar and lyrics are fine at 4 per second;
@@ -1953,7 +1967,7 @@ impl App {
         let old = self.pos;
         self.pos = pb.position();
         self.ab_tick();
-        let small = unsafe { IsIconic(self.hwnd) != 0 };
+        let small = self.away();
         if small && self.tvwin.is_none() {
             self.taskbar_sync(); // nothing else is on screen
             if self.desk.is_some() {
@@ -2082,8 +2096,8 @@ impl App {
             if self.new_tab_rect().contains(x, y) {
                 return Hit::NewPl;
             }
-            if self.queue.open && !self.queue.rows.is_empty() && self.queue_clear_rect().contains(x, y) {
-                return Hit::QueueClear;
+            if let Some(h) = [Hit::QueueClear, Hit::QueueSave].into_iter().find(|&h| self.btn(h).contains(x, y)) {
+                return h;
             }
             if let Some(h) = self.col_hit(x, y) {
                 return h;
@@ -2301,6 +2315,7 @@ impl App {
                 items.push((String::new(), false)); // separator
                 let sac = self.pb.as_ref().is_some_and(|p| p.stop_after_current());
                 items.push((crate::lang::tr("Stop after current").to_string(), sac));
+                items.push((crate::lang::tr("Endless play").to_string(), self.endless.on));
                 items.push((String::new(), false));
                 items.push((format!("{}…", crate::lang::tr("Sleep timer")), self.sleep.choice != 0));
             }
@@ -2381,8 +2396,8 @@ impl App {
     }
     fn pop_pick(&mut self, i: usize) {
         let Some(p) = self.pop.as_ref() else { return };
-        // order list: the orders, separator, stop after current, separator, sleep timer
-        let (kind, n_orders) = (p.kind, p.items.len().saturating_sub(4));
+        // order list: the orders, separator, stop after current, endless play, separator, sleep timer
+        let (kind, n_orders) = (p.kind, p.items.len().saturating_sub(5));
         match kind {
             PopKind::Order if i < n_orders => {
                 if let Some(pls) = &self.pls {
@@ -2395,6 +2410,7 @@ impl App {
                     pb.set_stop_after_current(!pb.stop_after_current());
                 }
             }
+            PopKind::Order if i == n_orders + 2 => self.endless_toggle(),
             PopKind::Order => {
                 self.close_pop();
                 return self.open_pop(PopKind::Sleep);
@@ -2453,7 +2469,7 @@ impl App {
             Hit::Radio(i) | Hit::RadioStar(i) => self.invalidate(self.radio_row_rect(i)),
             Hit::RadioTab(_) | Hit::RadioLang => self.invalidate(Rect::new(self.main().l, self.main().t, self.main().r, self.list().t)),
             Hit::LibTab(_) | Hit::LibSort => self.invalidate(Rect::new(self.main().l, self.main().t, self.main().r, self.main().t + crate::library::HEAD)),
-            Hit::Album(_) | Hit::Scrollbar | Hit::PlTab(_) | Hit::NewPl | Hit::LibSetup | Hit::LibBack | Hit::AlbumPlay | Hit::AlbumTrack(_) | Hit::QueueRow(_) | Hit::QueueClear | Hit::ColHead(_) => self.invalidate(self.main()),
+            Hit::Album(_) | Hit::Scrollbar | Hit::PlTab(_) | Hit::NewPl | Hit::LibSetup | Hit::LibBack | Hit::AlbumPlay | Hit::AlbumTrack(_) | Hit::QueueRow(_) | Hit::QueueClear | Hit::QueueSave | Hit::ColHead(_) => self.invalidate(self.main()),
             Hit::None | Hit::Cover => {}
             Hit::Pal(_) => self.invalidate(self.pal_rect()),
             Hit::Seek | Hit::Volume | Hit::Spectrum | Hit::Time => self.invalidate(self.bottom()),
@@ -2701,6 +2717,7 @@ impl App {
                 }
             }
             Hit::QueueClear => self.queue_clear(),
+            Hit::QueueSave => self.queue_to_playlist(),
             Hit::QueueRow(i) => {
                 self.queue_select(i);
                 if dbl {
@@ -3457,6 +3474,8 @@ impl App {
                 Some(("time_left", v)) => self.time_left = v == "1",
                 Some(("waveform", v)) => self.wave.on = v == "1",
                 Some(("sleep_fade", v)) => self.sleep.fade = v == "1",
+                Some(("endless", v)) => self.endless.on = v == "1",
+                Some(("tray", v)) => self.tray = v == "1",
                 Some(("eq", v)) => self.eq_values = crate::eq::from_cfg(v),
                 Some(("tv_screen", v)) => self.tv_screen = v.to_string(),
                 Some(("tv_vinyl", v)) => self.tv.vinyl = v == "1",
@@ -3538,6 +3557,8 @@ impl App {
                 + &format!("artist_bio={}\n", self.bio_on as u8)
                 + &format!("web_guest={}\nweb_guest_key={}\n", self.web_guest as u8, self.web_guest_key)
                 + &format!("lyrics_trans={}\ndesk_lyrics={}\n", self.lyrics_trans as u8, self.desk_cfg.save())
+                + &format!("endless={}\n", self.endless.on as u8)
+                + &format!("tray={}\n", self.tray as u8)
         }
     }
     fn window_cfg(&self) -> String {

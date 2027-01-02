@@ -73,6 +73,7 @@ extern "system" {
     pub fn SetForegroundWindow(h: HWND) -> BOOL;
     pub fn IsWindowVisible(h: HWND) -> BOOL;
     pub fn IsIconic(h: HWND) -> BOOL;
+    pub fn ShowOwnedPopups(h: HWND, show: BOOL) -> BOOL;
     pub fn BeginPaint(h: HWND, ps: *mut PAINTSTRUCT) -> HDC;
     pub fn EndPaint(h: HWND, ps: *const PAINTSTRUCT) -> BOOL;
     pub fn GetClientRect(h: HWND, r: *mut RECT) -> BOOL;
@@ -417,6 +418,7 @@ pub const WM_MOUSEWHEEL: u32 = 0x020A;
 pub const WM_MOUSELEAVE: u32 = 0x02A3;
 pub const WM_CAPTURECHANGED: u32 = 0x0215;
 pub const WM_DPICHANGED: u32 = 0x02E0;
+pub const WM_SHOWWINDOW: u32 = 0x0018;
 pub const WM_SETCURSOR: u32 = 0x0020;
 pub const CS_DBLCLKS: u32 = 0x0008;
 pub const WS_CHILD: u32 = 0x4000_0000;

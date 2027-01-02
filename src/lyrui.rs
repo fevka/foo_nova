@@ -244,7 +244,7 @@ impl App {
             }
         }
         let panel = self.mode == Mode::Tv || (self.mode == Mode::Full && self.bio.is_none());
-        let seen = desk || self.tvwin.is_some() || (panel && unsafe { IsIconic(self.hwnd) == 0 });
+        let seen = desk || self.tvwin.is_some() || (panel && !self.away());
         if !seen || !self.playing || self.paused {
             return;
         }

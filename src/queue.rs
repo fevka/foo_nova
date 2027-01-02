@@ -2,7 +2,7 @@
 //! Rows are read from the core when the view opens and on every playback_queue_callback, never while idle.
 //! shortcut: no requester column, the core's queue item carries none; add it when !sr stores who asked.
 
-use crate::app::{App, Hit, ROW_H};
+use crate::app::{App, Hit, View, ROW_H};
 use crate::draw::{NORMAL, SEMIBOLD};
 use crate::fb::{self, Bits, BitsKind, PfcStr};
 use crate::gfx::{Align, Rect};
@@ -133,9 +133,14 @@ impl App {
         let l = self.list();
         Rect::xywh(l.l, l.t + i as f32 * ROW_H - self.queue.scroll, l.w(), ROW_H)
     }
-    pub fn queue_clear_rect(&self) -> Rect {
+    /// "Clear queue", and "Save as playlist" left of it; empty while they are not on screen.
+    pub fn queue_btn(&self, save: bool) -> Rect {
+        if self.view != View::Playlist || !self.queue.open || self.queue.rows.is_empty() {
+            return Rect::default();
+        }
         let m = self.main();
-        Rect::new(m.r - 150.0, m.t + 10.0, m.r - 20.0, m.t + 40.0)
+        let r = if save { m.r - 158.0 } else { m.r - 20.0 };
+        Rect::new(r - if save { 150.0 } else { 130.0 }, m.t + 10.0, r, m.t + 40.0)
     }
     /// The queue row under window y.
     pub fn queue_row_at(&self, y: f32) -> Option<usize> {
@@ -171,6 +176,21 @@ impl App {
         if let Some(p) = &self.pls {
             p.queue_remove(&Bits::new(BitsKind::All(true)));
         }
+    }
+    /// Copies the queue into a new playlist, "Queue" or "Queue (2)"...; the queue stays as it is.
+    pub fn queue_to_playlist(&mut self) {
+        let Some(p) = &self.pls else { return };
+        let tracks: Vec<fb::Ptr> = p.queue_contents().into_iter().map(|q| q.handle).collect();
+        if tracks.is_empty() {
+            return;
+        }
+        let names: Vec<String> = (0..p.count()).map(|i| p.name(i)).collect();
+        let base = tr("Queue");
+        let name = (2..).map(|n| format!("{base} ({n})")).find(|n| !names.contains(n)).filter(|_| names.iter().any(|n| n == base)).unwrap_or(base.to_string());
+        p.insert(p.create(&name), 0, &tracks);
+        self.status = tr("Added {n} tracks to \"{name}\"").replace("{n}", &tracks.len().to_string()).replace("{name}", &name);
+        self.pl_changed();
+        self.invalidate_all();
     }
     /// Moves row `from` before row `to`; the selection follows it.
     pub fn queue_move(&mut self, from: usize, to: usize) {
@@ -228,9 +248,11 @@ impl App {
         let l = self.list();
         let n = self.queue.rows.len();
         if n > 0 {
-            let b = self.queue_clear_rect();
-            self.g.round(b, 7.0, if self.hover == Hit::QueueClear { t.panel.mix(t.text, 0.08) } else { t.panel });
-            self.g.text(tr("Clear queue"), b, 12.5, SEMIBOLD, Align::Center, t.dim);
+            for (h, label) in [(Hit::QueueClear, "Clear queue"), (Hit::QueueSave, "Save as playlist")] {
+                let b = self.btn(h);
+                self.g.round(b, 7.0, if self.hover == h { t.panel.mix(t.text, 0.08) } else { t.panel });
+                self.g.text(tr(label), b.inset(6.0, 0.0), 12.5, SEMIBOLD, Align::Center, t.dim);
+            }
         } else {
             self.g.para(tr("The queue is empty — press Q on a track or middle-click it"), Rect::new(l.l + 20.0, l.cy() - 10.0, l.r - 20.0, l.b), 14.0, NORMAL, Align::Center, t.faint);
             return;

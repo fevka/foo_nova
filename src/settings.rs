@@ -118,6 +118,7 @@ pub enum Key {
     Hub,
     HubPop,
     HubCloseMin,
+    Tray,
     HubFullscreen,
     Lan,
     Guest,
@@ -159,8 +160,7 @@ pub struct Settings {
     /// How far the page is scrolled (only when the window is lower than the page), and its limit.
     scroll: f32,
     scroll_max: f32,
-    /// Height of the Services page, measured while it is drawn: its texts wrap differently in each language.
-    /// Height of the last drawn page that may be longer than the window (Appearance, Services).
+    /// Height of the open page, Appearance, Streamer kit or Services, measured while it is drawn: its texts wrap differently in each language.
     page_h: f32,
     /// The scrollbar thumb is held this far below its top.
     grab: Option<f32>,
@@ -296,6 +296,7 @@ impl App {
             Key::Hub => self.hub_on,
             Key::HubPop => self.hub_pop,
             Key::HubCloseMin => self.close_min,
+            Key::Tray => self.tray,
             Key::HubFullscreen => self.hub_fullscreen_hide,
             Key::Lan => self.web_lan,
             Key::Guest => self.web_guest,
@@ -352,7 +353,7 @@ impl App {
     }
 
     fn settings_paint(&mut self) {
-        const ALL_KEYS: [Key; 32] = [Key::Guest, Key::Radio, Key::DeskLyrics, Key::TvVinyl, Key::Diary, Key::Scrobble, Key::UpdateCheck, Key::CoverOnline, Key::ArtistBio, Key::WebOn, Key::Spectrum, Key::Waveform, Key::LyricsOnline, Key::Hub, Key::HubPop, Key::HubCloseMin, Key::HubFullscreen, Key::Lan, Key::Requests, Key::Safe, Key::NpFile, Key::OvCover, Key::OvProgress, Key::OvAlbum, Key::OvTime, Key::AccentCover, Key::OvLyric, Key::OvNext, Key::OvBy, Key::Moderate, Key::History, Key::Discord];
+        const ALL_KEYS: [Key; 33] = [Key::Tray, Key::Guest, Key::Radio, Key::DeskLyrics, Key::TvVinyl, Key::Diary, Key::Scrobble, Key::UpdateCheck, Key::CoverOnline, Key::ArtistBio, Key::WebOn, Key::Spectrum, Key::Waveform, Key::LyricsOnline, Key::Hub, Key::HubPop, Key::HubCloseMin, Key::HubFullscreen, Key::Lan, Key::Requests, Key::Safe, Key::NpFile, Key::OvCover, Key::OvProgress, Key::OvAlbum, Key::OvTime, Key::AccentCover, Key::OvLyric, Key::OvNext, Key::OvBy, Key::Moderate, Key::History, Key::Discord];
         const ALL_PICKS: [Pick; 19] = [Pick::TvBack, Pick::DCorners, Pick::DBars, Pick::LibMode, Pick::HubStyle, Pick::HubSize, Pick::HubPos, Pick::HubLayer, Pick::HubMode, Pick::HubAlign, Pick::OvStyle, Pick::OvPos, Pick::OvHide, Pick::OvScale, Pick::DStyle, Pick::DGlow, Pick::DBg, Pick::DDim, Pick::ReqMax];
         // only the Requests & Discord page reads these
         let on_requests = self.settings.as_ref().is_some_and(|st| st.section == SEC_REQUESTS);
@@ -619,6 +620,7 @@ impl App {
                 pics!(x0, "WINDOW", Mini::Window, 84.0, modes);
                 pics!(col2, "LIBRARY LAYOUT", Mini::Lib, 84.0, pk(Pick::LibMode, &[(0, "Large grid"), (1, "Small grid"), (2, "List")]));
                 y += 106.0;
+                switch!(Key::Tray, "Keep playing in the notification area when closed", tr("X hides the window; the icon brings it back. Quit: right-click the icon."));
                 if screens.len() > 1 {
                     label!("TV mode screen", tr("Another screen: a window of its own."));
                     let mut opts = vec![(Act::Pick(Pick::TvScreen, 0), tr("This screen").to_string(), tv_screen == 0)];
@@ -1209,6 +1211,10 @@ impl App {
                 Key::Hub => self.hub_set(!self.hub_on),
                 Key::HubPop => self.hub_pop = !self.hub_pop,
                 Key::HubCloseMin => self.close_min = !self.close_min,
+                Key::Tray => {
+                    self.tray = !self.tray;
+                    self.tray_sync();
+                }
                 Key::HubFullscreen => {
                     self.hub_fullscreen_hide = !self.hub_fullscreen_hide;
                     self.hub_foreground(); // off: a hub hidden behind a full-screen window comes back now

@@ -20,7 +20,7 @@ pub enum Stop {
     List,
 }
 /// Tab order: top bar left to right, the list, the artist info button, then the bottom bar left to right.
-pub const STOPS: [Stop; 20] = [
+pub const STOPS: [Stop; 22] = [
     Stop::Btn(Hit::Menu),
     Stop::Btn(Hit::ViewTab(View::Playlist)),
     Stop::Btn(Hit::ViewTab(View::Library)),
@@ -32,7 +32,9 @@ pub const STOPS: [Stop; 20] = [
     Stop::Btn(Hit::WinMax),
     Stop::Btn(Hit::WinClose),
     Stop::List,
-    Stop::Btn(Hit::NpArtist), // skipped while hidden
+    Stop::Btn(Hit::QueueSave), // these three are skipped while hidden
+    Stop::Btn(Hit::QueueClear),
+    Stop::Btn(Hit::NpArtist),
     Stop::Btn(Hit::Order),
     Stop::Btn(Hit::Prev),
     Stop::Btn(Hit::Play),
@@ -81,7 +83,7 @@ impl App {
             self.kfocus = STOPS.iter().position(|s| *s == Stop::Search); // clicked into the search box, now tabbing on
         }
         let mut i = next_stop(self.kfocus, back, STOPS.len());
-        if STOPS[i] == Stop::Btn(Hit::NpArtist) && self.bio_chip().is_none() {
+        while self.stop_rect(STOPS[i]).w() <= 0.0 {
             i = next_stop(Some(i), back, STOPS.len());
         }
         self.kfocus = Some(i);

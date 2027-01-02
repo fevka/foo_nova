@@ -1,11 +1,12 @@
 //! Ratings and play statistics, read through title formatting (%rating%, %play_count%, %added%).
-//! foo_playcount answers them when it is installed; otherwise Nova's own counter (plays.rs) answers
-//! %play_count% and a RATING tag answers %rating%. A rating is set with foo_playcount's own context menu commands, so its
-//! database, its tag writing option and other components all see the change.
+//! foo_playcount answers them when it is installed, and a rating is then set with its own context menu commands, so
+//! its database, its tag writing option and other components all see the change. Otherwise Nova's own numbers
+//! (plays.rs) answer %play_count% and %rating%; a track the user did not rate shows its RATING tag.
 
 use crate::app::{App, Hit, LineKind};
 use crate::fb::{self, ContextMenu, PfcStr, Ptr};
 use crate::gfx::{Color, Rect};
+use crate::plays;
 
 /// foo_playcount's context menu: Playback Statistics > Rating > 1..5 and "<not set>".
 const RATE_MENU: [&str; 2] = ["Playback Statistics", "Rating"];
@@ -22,8 +23,7 @@ impl Stats {
     pub fn detect() -> Stats {
         let f = fb::display_fields();
         let has = |n: &str| f.iter().any(|x| x == n);
-        // without a component behind %rating% nothing can store one: the context menu is never asked
-        Stats { plays: has("play_count"), added: has("added"), rate: if has("rating") { None } else { Some(false) } }
+        Stats { plays: has("play_count"), added: has("added"), rate: if plays::own() { Some(true) } else { None } }
     }
     pub fn can_rate(&self) -> bool {
         self.rate == Some(true)
@@ -65,8 +65,12 @@ pub fn star_at(r: Rect, x: f32) -> u8 {
 impl App {
     /// Sets the rating of `h` to `n` stars, or clears it when it already has `n`; returns the rating it has then.
     pub fn rate(&mut self, h: &Ptr, n: u8, cur: u8) -> u8 {
-        let name = if n == cur { "<not set>".to_string() } else { n.to_string() };
-        if let Some(c) = ContextMenu::for_tracks_flags(std::slice::from_ref(h), 8) {
+        let n = if n == cur { 0 } else { n };
+        let name = if n == 0 { "<not set>".to_string() } else { n.to_string() };
+        if plays::own() {
+            plays::RATINGS.set(h, |_| n as u32);
+            fb::refresh_track(h);
+        } else if let Some(c) = ContextMenu::for_tracks_flags(std::slice::from_ref(h), 8) {
             c.run_path(&[RATE_MENU[0], RATE_MENU[1], &name], true);
         }
         // read back instead of assuming: the command can be missing or refused

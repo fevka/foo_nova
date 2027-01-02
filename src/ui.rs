@@ -65,6 +65,8 @@ pub mod ev {
     pub const ORDER: u32 = 2048;
     pub const LIBRARY: u32 = 4096;
     pub const QUEUE: u32 = 8192;
+    /// Comes with STOP: the list is over.
+    pub const ENDED: u32 = 1 << 20;
 }
 static PENDING: AtomicU32 = AtomicU32::new(0);
 static ENSURE_ITEM: AtomicUsize = AtomicUsize::new(0);
@@ -81,6 +83,7 @@ pub fn event(e: Event) {
     let bit = match e {
         Event::NewTrack => NEW_TRACK,
         Event::Stop => STOP,
+        Event::Ended => STOP | ENDED,
         Event::Pause => PAUSE,
         Event::Seek => SEEK,
         Event::Edited => EDITED,
@@ -126,15 +129,27 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     let scale = || with_app(|a| a.g.scale()).unwrap_or(1.0);
     match msg {
         WM_CLOSE => {
-            // with the hub on, X sends the window to the taskbar; foobar's own exit never comes through here
+            // foobar's own exit never comes through here
+            if !fb::is_shutting_down() && with_app(|a| a.tray).unwrap_or(false) {
+                crate::tray::hide(h);
+                return 0;
+            }
+            // with the hub on, X sends the window to the taskbar
             if !fb::is_shutting_down() && with_app(|a| a.hub_on && a.close_min).unwrap_or(false) {
                 ShowWindow(h, SW_MINIMIZE);
                 return 0;
             }
-            with_app(|a| a.save_config());
-            if !fb::run_main_command(&fb::CMD_MAIN_EXIT) {
-                DestroyWindow(h);
-            }
+            exit(h);
+            0
+        }
+        WM_SHOWWINDOW if lp == 0 => {
+            // hidden to the notification area or back: no WM_SIZE comes, and Windows leaves the owned windows
+            ShowOwnedPopups(h, wp as BOOL);
+            post(h, WM_RESIZE);
+            DefWindowProcW(h, msg, wp, lp)
+        }
+        crate::tray::WM_TRAY => {
+            crate::tray::message(h, wp, lp);
             0
         }
         WM_ERASEBKGND => 1,
@@ -488,6 +503,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             0
         }
+        m if m == crate::tray::created_msg() => {
+            crate::tray::created(h);
+            0
+        }
         m if m == WM_TASKBAR || m == crate::taskbar::created_msg() => {
             if with_app(|a| a.taskbar_created()).is_none() {
                 retry(h, WM_TASKBAR);
@@ -567,9 +586,9 @@ unsafe fn show_popup(h: HWND, p: Popup, scale: f32) {
             for (k, (label, _)) in crate::plman::SORTS.iter().enumerate() {
                 AppendMenuW(sort, MF_STRING, 20 + k, utf16(&format!("{}\0", crate::lang::tr(label))).as_ptr());
             }
-            let (up, down, guid) = with_app(|a| {
+            let (up, down, guid, auto) = with_app(|a| {
                 let guid = a.pls.as_ref().and_then(|p| p.guids().into_iter().nth(i).flatten()).unwrap_or_default();
-                (a.pl_neighbour(i, -1).is_some(), a.pl_neighbour(i, 1).is_some(), guid)
+                (a.pl_neighbour(i, -1).is_some(), a.pl_neighbour(i, 1).is_some(), guid, a.pl.auto.get(i) == Some(&true))
             })
             .unwrap_or_default();
             let folders = crate::folders::submenu(&guid);
@@ -582,6 +601,7 @@ unsafe fn show_popup(h: HWND, p: Popup, scale: f32) {
                 (5, "Move down", down),
                 (10, "Move to folder", !guid.is_empty()),
                 (9, "Sort", count > 1),
+                (11, "Remove duplicates", count > 1 && !auto),
                 (6, "Undo\tCtrl+Z", true),
                 (7, "Redo\tCtrl+Y", true),
                 (0, "", true),
@@ -619,6 +639,7 @@ unsafe fn show_popup(h: HWND, p: Popup, scale: f32) {
                     a.pl_undo(id == 7);
                 }
                 8 => a.pl_delete(i, &name),
+                11 => a.pl_remove_dups(i),
                 20..=29 => {
                     if let Some((_, pat)) = crate::plman::SORTS.get(id - 20) {
                         a.pl_sort(i, pat);
@@ -1105,6 +1126,7 @@ unsafe extern "system" fn ui_init(_: *mut Service, hook: usize) -> HWND {
                 a.hub_set(true);
             }
             a.desk_set(a.desk_cfg.on);
+            a.tray_sync();
             a.services_start();
             a.queue_restore();
         });
@@ -1136,6 +1158,7 @@ unsafe extern "system" fn ui_shutdown(_: *mut Service) {
     crate::web::stop();
     fb::unregister_callbacks();
     let h = WND.swap(std::ptr::null_mut(), Ordering::AcqRel);
+    crate::tray::set(h, None);
     if let Some(mut app) = APP.with(|a| a.borrow_mut().take()) {
         app.sleep_cancel(); // a fade in progress must not leave the volume down
         app.wave_flush(true);
@@ -1149,6 +1172,17 @@ unsafe extern "system" fn ui_shutdown(_: *mut Service) {
     }
 }
 unsafe extern "system" fn ui_activate(_: *mut Service) {
+    activate();
+}
+/// The user quits: X without an option that keeps foobar2000 running, or the tray menu.
+pub(crate) unsafe fn exit(h: HWND) {
+    with_app(|a| a.save_config());
+    if !fb::run_main_command(&fb::CMD_MAIN_EXIT) {
+        DestroyWindow(h);
+    }
+}
+/// Brings the main window to the front, also from the taskbar or the notification area.
+pub(crate) unsafe fn activate() {
     if IsIconic(hwnd()) != 0 {
         ShowWindow(hwnd(), SW_RESTORE);
     } else {

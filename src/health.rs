@@ -1,5 +1,5 @@
 //! Library health: albums with something to fix (no cover, no ReplayGain, no year, no genre, low quality) as
-//! groups of the Library. It only looks: no file is changed. Tags are read through title formatting when the
+//! groups of the Library, and the tracks that are there twice (dups.rs). It only looks: no file is changed. Tags are read through title formatting when the
 //! tab is opened; whether an album has a cover takes reading files, so that runs on its own thread.
 
 use crate::app::{Album, App};
@@ -20,7 +20,11 @@ pub struct Health {
     /// Albums without a cover, once the scan is done.
     bare: Option<Vec<u32>>,
     scan: Option<Receiver<Vec<u32>>>,
+    /// Tracks with a copy: (number of the group, album, track).
+    pub dups: Vec<(u32, u32, u32)>,
 }
+/// Key of the "Duplicates" row, which opens a page of tracks instead of the album grid.
+pub const DUPS: &str = "5";
 
 /// Which of LABELS[1..] a track's FORMAT line is a case of.
 fn faults(line: &str) -> [bool; 4] {
@@ -45,12 +49,16 @@ fn rows(found: [(Vec<u32>, u32); 5], scanning: bool) -> Vec<GroupRow> {
 impl App {
     /// The groups of the Health tab; starts the cover scan the first time.
     pub fn health_groups(&mut self) -> Vec<GroupRow> {
-        let Some(tf) = Script::compile(FORMAT) else { return Vec::new() };
+        let (Some(tf), Some(song)) = (Script::compile(FORMAT), Script::compile(crate::dups::FIELDS)) else { return Vec::new() };
+        let mut songs = Vec::with_capacity(self.lib.item_count);
         let albums: &[Album] = &self.lib.albums[..self.lib.real];
         let mut found: [(Vec<u32>, u32); 5] = Default::default();
         let mut s = PfcStr::new();
         for (ai, a) in albums.iter().enumerate() {
-            for (_, h) in &a.tracks {
+            for (ti, (_, h)) in a.tracks.iter().enumerate() {
+                song.format(h, &mut s);
+                let (name, secs) = crate::dups::song(s.as_str());
+                songs.push((ai as u32, ti as u32, name, secs));
                 tf.format(h, &mut s);
                 for (bad, f) in faults(s.as_str()).into_iter().zip(&mut found[1..]) {
                     if bad {
@@ -82,7 +90,15 @@ impl App {
             });
             self.health.scan = spawned.ok().map(|_| rx);
         }
-        rows(found, self.health.bare.is_none() && self.health.scan.is_some())
+        let mut out = rows(found, self.health.bare.is_none() && self.health.scan.is_some());
+        self.health.dups = crate::dups::groups(songs);
+        if !self.health.dups.is_empty() {
+            let mut albums: Vec<u32> = self.health.dups.iter().map(|d| d.1).collect();
+            albums.sort_unstable();
+            albums.dedup();
+            out.push(GroupRow { key: DUPS.to_string(), name: tr("Duplicates").to_string(), depth: 0, albums, tracks: self.health.dups.len() as u32 });
+        }
+        out
     }
 
     /// The cover scan is done: puts its result into the list on screen, wherever in it the user is.
