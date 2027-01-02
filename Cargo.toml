@@ -9,4 +9,7 @@ crate-type = ["cdylib", "rlib"]
 [profile.release]
 panic = "abort"
 lto = true
+# a fifth smaller than opt-level 3; visuals and search measured equally fast (2027-01-02)
+opt-level = "s"
+codegen-units = 1
 debug = "line-tables-only"
