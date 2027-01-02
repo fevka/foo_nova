@@ -25,6 +25,11 @@
 - **Lyrics:** click a synced line to go there (TV mode too), turn the wheel to read ahead; Enhanced LRC files with word
   times colour each word as it is sung. Right-click the lyrics to search LRCLIB by hand, use another result, shift the
   lyrics by 0.5 s (only files in `profile\lyrics`) or remove them.
+- **Translated lyrics:** when an `.lrc` file has a second line with the same time, Nova shows it below the main line,
+  smaller. Right-click the lyrics > *Show translated lines* turns it off.
+- **Desktop lyrics** (off by default): the current line above all other windows, also while Nova is minimised. Switch it
+  on in Settings > Appearance, with a right-click on the lyrics or in the command palette. Drag to move, wheel for the
+  size; a right-click locks it so that clicks pass through, and the palette or the lyrics menu unlocks it.
 - **Artist info** (off by default): the person button next to the playing artist opens their Wikipedia summary and
   photo in place of the lyrics (see [Services and privacy](#services-and-privacy)).
 - **Big cover:** double-click the playing cover to fill the window with it; a click or Esc closes it.
@@ -53,6 +58,10 @@
 - **Queue:** *Queue* at the top of the playlist list opens the play queue: remove (Delete), reorder (drag or
   Alt+↑ / Alt+↓), *Clear queue*, double-click to play a queued track now. Tracks queued from a playlist are still queued
   after a restart.
+  *Save as playlist* copies the queue into a new playlist.
+- **Endless play** (playback order menu, off by default): when a list ends by itself, up to 50 similar tracks go on in
+  the playlist *Nova*; Ctrl+Z there brings its old content back.
+- **Remove duplicates** (right-click a playlist): takes the later copies out of that playlist only; undo brings them back.
 - **Custom columns** (Settings > Columns): up to 4 extra playlist columns, each a name, a title formatting
   pattern (`%bpm%`, `%mood%`, `%codec%`, `%play_count%`, anything foobar2000 formats) and a width (S / M / L).
   A line above the rows shows their names; a click on a name sorts the playlist by that pattern (undo
@@ -72,9 +81,12 @@
   opens the group's albums (Backspace or the breadcrumb goes back). Albums sort by artist, album, year or
   date added. Click selects, arrows / Page / Home / End move, Enter or a double-click opens; right-click an
   album, a track or a whole group for **Play**, **Play next** (queue) and **Add to playlist**.
-- **Ratings and statistics:** with foo_playcount installed, a five-star column in the playlist and under the
-  now-playing text (hover previews, click sets, click the same star again clears) and a **Recently added**
-  Library tab (top 100). Without it a `RATING` tag is shown read-only.
+- **Folder tree** (Library > Folders): the arrow or → / ← opens and closes a folder; a double-click or Enter plays
+  everything in it, subfolders included. The search box opens the matching branches; a right-click queues the folder,
+  adds it to a playlist or shows it in Explorer.
+- **Ratings:** five stars in the playlist (they appear under the mouse) and under the now-playing text. A click rates, a
+  click on the same star clears. Kept in `profile\nova\ratings.txt`, never in the music files; until you rate a track
+  its `RATING` tag shows. With foo_playcount installed its ratings are used, and a **Recently added** tab (top 100) appears.
 - **Play counter:** Nova counts plays itself: a track counts once half of it or 4 minutes were heard. The count
   is `%play_count%` everywhere in foobar2000: a column, the Library's **Most played** tab (top 100), smart
   playlists. It is kept in
@@ -84,6 +96,7 @@
   for half a year, and tracks you never played.
 - **Library health** (Library tab): albums without a cover, ReplayGain, year or genre, and lossy files under
   192 kbps. It only shows them; no file is changed.
+  *Duplicates* lists tracks with the same artist and title and lengths within 2 seconds, with format and folder.
 - **Listening card** (☰ > Listening card): the last 7 days, 30 days or 12 months as one picture to share: time,
   plays, top artists, tracks and album. Made on your computer and saved in `profile\nova\cards`. It is drawn
   from the **listening diary**, which notes the date of every counted play from now on (switch: Settings > Services).
@@ -124,13 +137,16 @@
   played; it runs only while a spectrum is on screen.
 - **Window modes:** full window, always-on-top mini player, TV mode (F11).
 - **TV mode:** full screen for a second monitor or a television: big cover or a turning record, as many lyric
-  lines as fit, and slowly moving colours from the cover. Both effects have a switch in Settings > Appearance
-  and are drawn only while music plays. With two or more monitors, *TV mode screen* in Settings > Appearance
+  lines as fit, and slowly moving colours from the cover, drawn only while music plays. With two or more monitors, *TV mode screen* in Settings > Appearance
   opens it in a window of its own on the chosen one, and the main window stays usable.
+  *TV mode background* picks the colours, the cover or a moving visual (Nova, Tunnel, Galaxy); the visuals need more
+  processor time, Tunnel the most, and stop on pause.
 - **Hub:** a small floating strip at the screen edge (Island / Compact / Control modes) that opens into a
   player card on hover; can stay below other windows.
 - **Taskbar:** previous / play-pause / next buttons under the taskbar preview, and the track's progress on the
   taskbar button (yellow while paused).
+- **Notification area** (Settings > Appearance, off by default): X hides the window and the music goes on. Click the icon
+  to show or hide Nova; right-click it for playback and Exit.
 - **Themes:** 9 built-in themes, a live designer (colours, flat / glass / cyber style, corners, glow,
   background picture or blurred cover), your own `.ini` themes, and theme packs to share them.
 
@@ -264,6 +280,9 @@ Each visual option is picked from a small drawing of what it changes:
    foobar2000: open *Windows Security > Firewall & network protection > Allow an app through firewall* and
    tick foobar2000 for your network type. At home, set the Wi-Fi to *Private network* in Windows and allow
    *Private* only. Phone and PC must be on the same network; the router needs no open port.
+   **Guest link** (same page, off by default) gives visitors an address of their own: they see the playing track, the
+   lyric line and what is next, and can search and request songs, but control nothing. *Accept song requests* must be on;
+   your bans, waiting time and approval apply. *New guest link* locks out everyone who has the old one.
 4. **Stream Deck:** install a Beefweb-based foobar2000 Stream Deck plugin and point it at
    `http://127.0.0.1:8880`. No other foobar component is needed.
 5. **Chat bot:** *Song request (!sr)* and *Now playing (!song)* copy ready-made bot commands.
@@ -388,6 +407,7 @@ pick it in **Settings > Appearance > Language**. A file named like a built-in la
 | `nova\bio\` | Wikipedia summaries and photos of artists you opened, only with artist info on |
 | `nova\folders.txt` | playlist folders: their names and the playlists in them (by foobar2000's playlist id) |
 | `nova\queue.txt` | the play queue, from exit to the next start |
+| `nova\ratings.txt` | your star ratings (stars and file path) |
 | `nova\plays.txt` | how often each track was played (count and file path) |
 | `nova\listens.txt` | listening diary: date, seconds heard, artist, title, album, genre, format and path of every counted play, only while it is switched on |
 | `nova\cards\` | listening cards you made |

@@ -25,6 +25,11 @@
 - **Şarkı sözleri:** senkron bir satıra tıklayınca oraya gidilir (TV modunda da), tekerlekle ileri okunur; kelime zamanlı
   (Enhanced LRC) dosyalarda her kelime söylendikçe renklenir. Sözlere sağ tık: LRCLIB'de elle arama, başka bir sonuç,
   0,5 sn kaydırma (yalnızca `profile\lyrics` içindeki dosyalar) ve kaldırma.
+- **Çevirili sözler:** bir `.lrc` dosyasında aynı zamanlı ikinci bir satır varsa Nova onu ana satırın altında daha küçük
+  gösterir. Kapatmak için sözlere sağ tık > *Çeviri satırlarını göster*.
+- **Masaüstü sözleri** (varsayılan kapalı): çalan satır, Nova küçültülmüşken bile diğer pencerelerin üstünde durur.
+  Ayarlar > Görünüm'den, sözlere sağ tıklayarak ya da komut paletinden açılır. Sürükleyerek taşı, tekerlekle boyutunu
+  değiştir; sağ tıkla kilitleyince tıklamalar alttaki pencereye geçer, kilidi palet ya da söz menüsü açar.
 - **Sanatçı bilgisi** (varsayılan kapalı): çalan sanatçının yanındaki kişi düğmesi, şarkı sözlerinin yerinde
   sanatçının Wikipedia özetini ve fotoğrafını açar ([Servisler ve gizlilik](#servisler-ve-gizlilik)).
 - **Büyük kapak:** çalan kapağa çift tıkla, pencereyi doldursun; tık ya da Esc kapatır.
@@ -54,6 +59,10 @@
 - **Sıra (kuyruk):** playlist listesinin başındaki *Sıra* çalma kuyruğunu açar: kaldır (Delete), sırala (sürükle ya da
   Alt+↑ / Alt+↓), *Sırayı temizle*, çift tıkla kuyruktaki parçayı hemen çal. Bir listeden
   sıraya eklenen parçalar yeniden başlatınca da sırada kalır.
+  *Liste olarak kaydet* sırayı yeni bir listeye kopyalar.
+- **Bitince benzerleriyle sürdür** (çalma sırası menüsü, varsayılan kapalı): liste kendiliğinden bitince *Nova*
+  listesinde en çok 50 benzer parça çalmaya devam eder; orada Ctrl+Z eski içeriği geri getirir.
+- **Yinelenenleri kaldır** (listeye sağ tık): sonraki kopyaları yalnızca o listeden çıkarır; geri alınabilir.
 - **Özel sütunlar** (Ayarlar > Sütunlar): çalma listesine en çok 4 ek sütun; her biri bir ad, bir başlık
   biçimlendirme deseni (`%bpm%`, `%mood%`, `%codec%`, `%play_count%`, foobar2000'in biçimlendirdiği her şey)
   ve bir genişlik (S / M / L). Satırların üstündeki çizgi sütun adlarını gösterir; bir ada tıklamak listeyi o
@@ -74,9 +83,12 @@
   yıla ya da eklenme tarihine göre sıralanır. Tık seçer, oklar / Page / Home / End gezdirir, Enter ya da çift tık
   açar; albüme, parçaya ya da bütün bir gruba sağ tıkla: **Oynat**, **Sıradaki olarak çal** (kuyruk),
   **Listeye ekle**.
-- **Puanlar ve istatistikler:** foo_playcount kuruluysa playlist'te ve çalan parçanın altında beş yıldız
-  (üzerine gelince önizler, tık puanlar, aynı yıldıza tekrar tık siler) ve Kütüphane'de
-  **Son eklenen** sekmesi (ilk 100). Kurulu değilse `RATING` etiketi salt okunur gösterilir.
+- **Klasör ağacı** (Kütüphane > Klasörler): ok ya da → / ← tuşları klasörü açıp kapatır; çift tık ya da Enter, alt
+  klasörleriyle birlikte içindeki her şeyi çalar. Arama kutusu eşleşen dalları açar; sağ tık klasörü sıraya ya da bir
+  listeye ekler, Gezgin'de gösterir.
+- **Puanlar:** çalma listesinde (fare satırın üstündeyken görünür) ve çalan parçanın altında beş yıldız. Tık puanlar, aynı
+  yıldıza tekrar tık siler. `profile\nova\ratings.txt` içinde tutulur, müzik dosyalarına yazılmaz; sen puan verene kadar
+  dosyadaki `RATING` etiketi görünür. foo_playcount kuruluysa onun puanları kullanılır ve **Son eklenen** sekmesi (ilk 100) açılır.
 - **Çalma sayacı:** Nova çalmaları kendisi sayar: parçanın yarısı ya da 4 dakikası dinlenince sayı bir artar. Sayı
   foobar2000'in her yerinde `%play_count%` olarak görünür: sütun, Kütüphane'deki **En çok çalınan** sekmesi
   (ilk 100), akıllı listeler.
@@ -86,6 +98,7 @@
   çalınmış ya da 4+ yıldızlı) ve hiç çalmadıkların.
 - **Kütüphane sağlığı** (Kütüphane sekmesi): kapağı, ReplayGain'i, yılı ya da türü eksik albümler ve 192 kbps
   altındaki kayıplı dosyalar. Yalnızca gösterir, hiçbir dosyayı değiştirmez.
+  *Yinelenen parçalar*, sanatçısı ve adı aynı, süresi en çok 2 saniye farklı parçaları biçimi ve klasörüyle listeler.
 - **Dinleme kartı** (☰ > Dinleme kartı): son 7 gün, 30 gün ya da 12 ay, paylaşılacak tek bir resimde: süre,
   çalma sayısı, en çok dinlenen sanatçılar, parçalar ve albüm. Bilgisayarında hazırlanır, `profile\nova\cards`
   içine kaydedilir. Kaynağı **dinleme günlüğü**: bundan sonra sayılan her çalmanın tarihini yazar (anahtar:
@@ -127,12 +140,16 @@
   anda görünür; yalnızca ekranda bir spektrum varken çalışır.
 - **Pencere modları:** tam pencere, her zaman üstte mini oynatıcı, TV modu (F11).
 - **TV modu:** ikinci ekran ya da televizyon için tam ekran: büyük kapak ya da dönen plak, sığdığı kadar söz satırı ve
-  kapaktan gelen, yavaşça gezinen renkler. İki efektin de anahtarı Ayarlar > Görünüm'de; yalnızca müzik çalarken çizilirler.
+  kapaktan gelen, yavaşça gezinen renkler; yalnızca müzik çalarken çizilirler.
   İki ya da daha çok monitörde Ayarlar > Görünüm > *TV modu ekranı* onu seçilen monitörde ayrı bir pencere olarak açar; ana pencere kullanılmaya devam eder.
+  *TV modu arka planı* renkleri, kapağı ya da hareketli bir görseli (Nova, Tünel, Galaksi) seçer; görseller daha çok
+  işlemci kullanır, en çok da Tünel, ve duraklatınca durur.
 - **Hub:** ekran kenarında küçük yüzen bir şerit (Ada / Kompakt / Kontrol modları); üstüne gelince oynatıcı
   kartına dönüşür, istenirse diğer pencerelerin altında kalır.
 - **Görev çubuğu:** önizlemenin altında önceki / oynat-duraklat / sonraki düğmeleri, görev çubuğu simgesinde parçanın
   ilerlemesi (duraklatınca sarı).
+- **Bildirim alanı** (Ayarlar > Görünüm, varsayılan kapalı): X pencereyi gizler, müzik sürer. Saatin yanındaki simgeye tık
+  Nova'yı gösterir ya da gizler; sağ tık çalma komutlarını ve Çıkış'ı açar.
 - **Temalar:** 9 hazır tema, canlı tasarım ekranı (renkler, düz / cam / siber stil, köşeler, ışıltı, arka plan
   resmi ya da bulanık kapak), kendi `.ini` temaların ve onları paylaşmak için tema paketleri.
 
@@ -267,6 +284,9 @@ Görsel ayarların her biri, neyi değiştirdiğini gösteren küçük bir çizi
    foobar2000'i engelliyordur: *Windows Güvenliği > Güvenlik duvarı ve ağ koruması > Bir uygulamanın güvenlik
    duvarını geçmesine izin ver* yolunda foobar2000'i kendi ağ türün için işaretle. Evde Wi-Fi'ı Windows'ta
    *Özel ağ* yapıp yalnızca *Özel* kutusunu işaretlemek yeterli. Telefon ve bilgisayar aynı ağda olmalı; modemde port açmak gerekmez.
+   **Misafir bağlantısı** (aynı sayfada, varsayılan kapalı) misafirlere ayrı bir adres verir: çalan parçayı, söz satırını ve
+   sıradakileri görür, şarkı arayıp isteyebilirler, ama hiçbir şeyi yönetemezler. Şarkı isteklerinin açık olması gerekir;
+   yasakların, bekleme süren ve onayın geçerlidir. *Yeni misafir bağlantısı* eskisini bilen herkesi dışarıda bırakır.
 4. **Stream Deck:** Beefweb tabanlı bir foobar2000 Stream Deck eklentisi kur ve `http://127.0.0.1:8880`
    adresine yönlendir. Başka foobar bileşeni gerekmez.
 5. **Sohbet botu:** *Şarkı isteği (!sr)* ve *Şimdi çalıyor (!song)* hazır bot komutlarını kopyalar.
@@ -392,6 +412,7 @@ ve **Ayarlar > Görünüm > Dil**'den seç.
 | `nova\bio\` | açtığın sanatçıların Wikipedia özetleri ve fotoğrafları, yalnızca sanatçı bilgisi açıksa |
 | `nova\folders.txt` | liste klasörleri: adları ve içlerindeki listeler (foobar2000'in liste kimliğiyle) |
 | `nova\queue.txt` | çalma sırası, kapanıştan bir sonraki açılışa kadar |
+| `nova\ratings.txt` | verdiğin yıldızlar (puan ve dosya yolu) |
 | `nova\plays.txt` | her parçanın kaç kez çalındığı (sayı ve dosya yolu) |
 | `nova\listens.txt` | dinleme günlüğü: sayılan her çalmanın tarihi, dinlenen saniye, sanatçı, başlık, albüm, tür, biçim ve dosya yolu; yalnızca açıkken |
 | `nova\cards\` | hazırladığın dinleme kartları |

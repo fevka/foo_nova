@@ -52,6 +52,14 @@ Beefweb ya da başka bir "şimdi çalıyor" eklentisi mi kullanıyorsun? [Çakı
 
 Geri kalan her şey **☰ > Ayarlar** içinde. [Bütün kısayollar](docs/KILAVUZ.md#klavye)
 
+## Sonraki sürümde
+
+Kaynak kodda hazır, indirilen pakette henüz yok:
+
+- Liste bitince benzerleriyle sürdürme, ek bileşen istemeyen yıldızlar, bildirim alanında simge
+- Masaüstünde sözler, çeviri satırları, TV modunda sözlerin arkasında görselleştirme
+- Gerçek klasör ağacı, yinelenen parçaları bulma ve telefon kumandası için misafir bağlantısı
+
 ## 0.1.11'de yeni
 
 - Radyo sekmesi, ekolayzer penceresi, komut paleti ve ses profilleri

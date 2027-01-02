@@ -695,7 +695,10 @@ impl App {
                             Hit::Rate(i, n) if i == li => Some(n),
                             _ => None,
                         };
-                        self.draw_stars(s, rating, preview, t.dim);
+                        // an unrated row only shows where to click while the mouse is on it
+                        if rating > 0 || hover_line == Some(li) {
+                            self.draw_stars(s, rating, preview, t.dim);
+                        }
                         right = s.l - 8.0;
                     }
                     if !extra.is_empty() {

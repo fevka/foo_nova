@@ -125,7 +125,7 @@ impl App {
     }
 
     /// Five stars in `r`: `value` filled, `preview` (a hovered star) outlines what a click would set.
-    /// An unrated row that is not hovered gets five dots: no path geometry for most of a long list.
+    /// Without a rating it shows five dots to click on.
     pub fn draw_stars(&mut self, r: Rect, value: u8, preview: Option<u8>, dim: Color) {
         let a = self.accent;
         let shown = preview.unwrap_or(value);

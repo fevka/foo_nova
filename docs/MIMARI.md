@@ -191,7 +191,12 @@ Bu tablo 2026-12-17'de, v0.1.6 koduna (ve `feat-services` dalına) göre yeniden
 ### Servisler (ağ ve yedek): mimari notu
 
 - `net.rs`: tek bir `request(method, host, path, headers, body)` fonksiyonu (WinHTTP, sistem proxy'si ve sertifikaları). Bloklar; yalnızca arka plan iş parçacıklarından çağrılır. `lyrics.rs` de bunu kullanır.
-- `plays.rs`: çalma sayacı. `metadb_display_field_provider` olarak `%play_count%` alanını foobar2000'e verir; foo_playcount yüklüyse alan verilmez, sayma sürer. `plays.txt` sona eklenir, açılışta gerekirse sıkıştırılır.
+- `plays.rs`: çalma sayacı. `metadb_display_field_provider` olarak `%play_count%` alanını foobar2000'e verir; foo_playcount yüklüyse alan verilmez, sayma sürer. `plays.txt` sona eklenir, açılışta gerekirse sıkıştırılır. Aynı dosya biçimiyle `ratings.txt` yıldızları tutar ve `%rating%` alanını verir.
+- `endless.rs`: liste kendiliğinden bitince benzer parçalarla sürdürme (durma nedeni 1; "bundan sonra dur" ve uyku zamanlayıcısı sayılmaz).
+- `dups.rs`: yinelenen parçalar (katlanmış sanatçı + ad, süre farkı en çok 2 sn); karma tablosuyla, ikili karşılaştırma yok.
+- `tray.rs`: bildirim alanı simgesi; açıkken X pencereyi gizler, gizli pencere çizmez.
+- `ftree.rs`: Kütüphane > Klasörler ağacı; kütüphane değişince bir kez kurulur, yalnızca görünen satırlar çizilir.
+- `guest.rs`: telefon kumandasının misafirleri; ayrı anahtar ve çerez, yöntem + yol izin listesi, kendi sabit yanıtlı `/guest/...` yolları.
 - `scrobble.rs`: "nova-scrobble" iş parçacığı ilk işte başlar, kanal üzerinde uyur (zamanlayıcı yok). Dinleme süresi olaylardan (yeni parça, duraklat, dur) duvar saatiyle hesaplanır; pencere simge durumundayken de doğrudur. Kapanışta bekleyen dinleme kuyruk dosyasına ana iş parçacığında yazılır.
 - `update.rs`: "nova-update" iş parçacığı günde en çok bir kez, tek istek. Sonuç bir `Mutex<String>` içinde durur; menü açılırken okunur, pencereye mesaj gönderilmez.
 - `radio.rs`: sunucu DNS SRV kaydından seçilir. Yalnızca sekme açıkken, yazma durduktan 400 ms sonra kısa ömürlü bir iş parçacığı sorar; sonuç `WM_RADIO` (WM_APP+41). Sekme açılışta geri yüklenmez, böylece açılışta istek yoktur. Tıklama sayımı (`/json/url`) bilerek gönderilmez.
