@@ -470,7 +470,7 @@ pub static T: &[(&str, &str)] = &[
     // artist info
     ("Artist info", "艺术家信息"),
     ("Artist info from Wikipedia", "来自 Wikipedia 的艺术家信息"),
-    ("An \"i\" next to the playing artist opens their Wikipedia summary and photo. Asked for only when you open it; kept in profile\\nova\\bio for 30 days.", "点击当前艺术家旁的“i”可打开其 Wikipedia 简介和照片。仅在打开时查询，并在 profile\\nova\\bio 中保留 30 天。"),
+    ("The person button next to the playing artist opens their Wikipedia summary and photo. Asked for only when you open it; kept in profile\\nova\\bio for 30 days.", "点击当前艺术家旁的人物按钮可打开其 Wikipedia 简介和照片。仅在打开时查询，并在 profile\\nova\\bio 中保留 30 天。"),
     ("Loading artist info…", "正在加载艺术家信息…"),
     ("Wikipedia has no article about this artist", "Wikipedia 上没有关于此艺术家的条目"),
     ("Could not reach Wikipedia", "无法连接 Wikipedia"),

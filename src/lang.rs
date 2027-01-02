@@ -628,7 +628,7 @@ pub static TR: &[(&str, &str)] = &[
     // artist info
     ("Artist info", "Sanatçı bilgisi"),
     ("Artist info from Wikipedia", "Wikipedia'dan sanatçı bilgisi"),
-    ("An \"i\" next to the playing artist opens their Wikipedia summary and photo. Asked for only when you open it; kept in profile\\nova\\bio for 30 days.", "Çalan sanatçının yanındaki \"i\" Wikipedia özetini ve fotoğrafını açar. Yalnızca sen açınca sorulur; 30 gün profile\\nova\\bio klasöründe saklanır."),
+    ("The person button next to the playing artist opens their Wikipedia summary and photo. Asked for only when you open it; kept in profile\\nova\\bio for 30 days.", "Çalan sanatçının yanındaki kişi düğmesi Wikipedia özetini ve fotoğrafını açar. Yalnızca sen açınca sorulur; 30 gün profile\\nova\\bio klasöründe saklanır."),
     ("Loading artist info…", "Sanatçı bilgisi yükleniyor…"),
     ("Wikipedia has no article about this artist", "Wikipedia'da bu sanatçı hakkında makale yok"),
     ("Could not reach Wikipedia", "Wikipedia'ya ulaşılamadı"),

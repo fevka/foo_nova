@@ -103,7 +103,7 @@ kullanmaz ve yalnızca değişen yeri yeniden çizer.
   gürlük, parçanın bütünleşik gürlüğü (iki eşikle; bu görünüm açıkken çalan bölümü kapsar), sol ve sağ kanalın
   gerçek tepesi (Nova'nın kendi filtresiyle 4 kat örnekleme; sertifikalı bir ölçerden birkaç ondalık dB
   sapabilir) ve bir çift analog VU ibresi (0 VU = -18 dBFS).
-- **Sanatçı bilgisi** (varsayılan kapalı): çalan sanatçının yanındaki **i**, şarkı sözlerinin yerinde
+- **Sanatçı bilgisi** (varsayılan kapalı): çalan sanatçının yanındaki kişi düğmesi, şarkı sözlerinin yerinde
   sanatçının Wikipedia özetini ve fotoğrafını açar ([Servisler ve gizlilik](#servisler-ve-gizlilik)).
 - **Pencere modları:** tam pencere, her zaman üstte mini oynatıcı, TV modu (F11).
 - **TV modu:** ikinci ekran ya da televizyon için tam ekran: büyük kapak ya da dönen plak, sığdığı kadar söz satırı ve
@@ -319,7 +319,7 @@ kumanda) bilgisayarında ya da kendi ağında kalır.
 | İnternet radyosu | kapalı | Ayarlar > Servisler > İnternet radyosu ya da Radyo sekmesindeki düğme | Yalnızca o sekme açıkken: aradığın metin ve seçtiğin dil bir `radio-browser.info` sunucusuna. Çalınca istasyonun kendisine bağlanılır. |
 | Güncelleme denetimi | kapalı | Ayarlar > Servisler > Güncellemeleri denetle | Günde bir kez, açılışta `api.github.com` adresine Nova'nın en yeni sürüm etiketi sorulur. Sen ya da müziğin hakkında veri gitmez. |
 | Kapak arama | kapalı | Ayarlar > Servisler > Kapakları internette bul | Yalnızca *Kapağı internette bul*'a tıkladığında: albüm sanatçısı ve albüm adı `musicbrainz.org` adresine (saniyede en çok bir istek), sonra seçilen sürüm kimliği `coverartarchive.org` adresine. |
-| Sanatçı bilgisi | kapalı | Ayarlar > Servisler > Wikipedia'dan sanatçı bilgisi | Yalnızca **i** düğmesine basınca çalan sanatçının adı, `en.wikipedia.org` adresine; fotoğraf `thumb.wikimedia.org` ya da `upload.wikimedia.org` adresinden gelir. |
+| Sanatçı bilgisi | kapalı | Ayarlar > Servisler > Wikipedia'dan sanatçı bilgisi | Yalnızca kişi düğmesine basınca çalan sanatçının adı, `en.wikipedia.org` adresine; fotoğraf `thumb.wikimedia.org` ya da `upload.wikimedia.org` adresinden gelir. |
 
 **Scrobble (ListenBrainz).** Kullanıcı anahtarını (token) <https://listenbrainz.org/settings/> sayfasından
 kopyala, **Ayarlar > Servisler > Anahtarı panodan yapıştır** de ve scrobble'ı aç. Anahtar `nova.cfg` içinde durur ve hiç gösterilmez.

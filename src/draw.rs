@@ -454,15 +454,17 @@ impl App {
                 self.g.text(&np.title, Rect::new(i.l, i.t, i.r, i.t + 30.0), 21.0, BOLD, Align::Center, t.text);
                 match self.bio_chip() {
                     Some(c) => {
-                        // the artist line leaves room for the "i" on both sides, so it stays centred
-                        self.g.text(&np.artist, Rect::new(i.l + 22.0, i.t + 30.0, i.r - 22.0, i.t + 54.0), 15.0, SEMIBOLD, Align::Center, self.accent);
+                        // the artist line leaves room for the button on both sides, so it stays centred
+                        self.g.text(&np.artist, Rect::new(i.l + 30.0, i.t + 30.0, i.r - 30.0, i.t + 54.0), 15.0, SEMIBOLD, Align::Center, self.accent);
                         let (on, hot) = (self.bio.is_some(), self.hover == Hit::NpArtist);
-                        if on {
-                            self.g.circle(c.cx(), c.cy(), c.w() / 2.0, self.accent);
-                        } else {
-                            self.g.round_stroke(c.inset(0.5, 0.5), c.w() / 2.0, if hot { self.accent } else { t.dim }, 1.2);
-                        }
-                        self.g.text("i", c, 11.5, BOLD, Align::Center, if on { t.bg } else if hot { self.accent } else { t.dim });
+                        // the same shape in every state, only the colours change
+                        self.g.round(c, 6.0, if on { self.accent.alpha(if hot { 0.34 } else { 0.24 }) } else if hot { t.panel.mix(t.text, 0.10) } else { t.panel });
+                        let ink = if on { self.accent } else if hot { t.text } else { t.dim };
+                        // a person: head and shoulders
+                        self.g.circle(c.cx(), c.cy() - 3.2, 2.9, ink);
+                        let arc = |k: i32| std::f32::consts::PI * k as f32 / 12.0;
+                        let body: Vec<(f32, f32)> = (0..=12).map(|k| (c.cx() + 5.6 * arc(k).cos(), c.cy() + 6.4 - 5.0 * arc(k).sin())).collect();
+                        self.g.poly(&body, ink);
                     }
                     None => self.g.text(&np.artist, Rect::new(i.l, i.t + 30.0, i.r, i.t + 54.0), 15.0, SEMIBOLD, Align::Center, self.accent),
                 }

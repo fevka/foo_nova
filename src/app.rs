@@ -94,7 +94,7 @@ pub enum Hit {
     /// A star of a playlist line / of the now-playing panel (1..=5).
     Rate(usize, u8),
     NpRate(u8),
-    /// The "i" next to the playing artist: opens / closes the artist panel. The panel's Wikipedia link.
+    /// The person button next to the playing artist: opens / closes the artist panel. The panel's Wikipedia link.
     NpArtist,
     BioLink,
     QueueRow(usize),

@@ -861,7 +861,7 @@ impl App {
                     y += 32.0;
                 }
                 switch!(Key::CoverOnline, "Find covers online", tr("Adds \"Find cover online\" to the menu of an album without a cover: it asks MusicBrainz and saves the picture as cover.jpg in the album's folder."));
-                switch!(Key::ArtistBio, "Artist info from Wikipedia", tr("An \"i\" next to the playing artist opens their Wikipedia summary and photo. Asked for only when you open it; kept in profile\\nova\\bio for 30 days."));
+                switch!(Key::ArtistBio, "Artist info from Wikipedia", tr("The person button next to the playing artist opens their Wikipedia summary and photo. Asked for only when you open it; kept in profile\\nova\\bio for 30 days."));
                 switch!(Key::Diary, "Listening diary", tr("Notes the date of every play in profile\\nova\\listens.txt, for the listening card and Rediscover. It stays on this computer."));
                 y += 20.0;
                 group!("BACKUP");
@@ -1237,7 +1237,7 @@ impl App {
                 Key::ArtistBio => {
                     self.bio_on = !self.bio_on;
                     self.bio = None;
-                    self.invalidate_all(); // the "i" next to the artist comes and goes
+                    self.invalidate_all(); // the button next to the artist comes and goes
                 }
                 Key::AccentCover => {
                     self.theme.accent = if self.theme.accent.is_some() { None } else { Some(self.accent) };

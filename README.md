@@ -100,7 +100,7 @@ repaints only what changed.
   ITU-R BS.1770, integrated loudness of the track (with both gates; it covers the part played while this view
   is open), true peak of the left and right channel (4x oversampling with Nova's own filter, so a reading can
   be a few tenths of a dB off a certified meter) and a pair of analogue VU needles (0 VU = -18 dBFS).
-- **Artist info** (off by default): an **i** next to the playing artist opens their Wikipedia summary and
+- **Artist info** (off by default): the person button next to the playing artist opens their Wikipedia summary and
   photo in place of the lyrics (see [Services and privacy](#services-and-privacy)).
 - **Window modes:** full window, always-on-top mini player, TV mode (F11).
 - **TV mode:** full screen for a second monitor or a television: big cover or a turning record, as many lyric
@@ -314,7 +314,7 @@ or your own network.
 | Internet radio | off | Settings > Services > Internet radio, or the button in the Radio tab | Only while that tab is open: your search text and the chosen language to a `radio-browser.info` server. Playing connects to the station itself. |
 | Update check | off | Settings > Services > Check for updates | One request a day at start-up to `api.github.com` for Nova's newest release tag. No data about you or your music. |
 | Cover search | off | Settings > Services > Find covers online | Only when you click *Find cover online*: the album artist and title to `musicbrainz.org` (at most one request a second), then the chosen release id to `coverartarchive.org`. |
-| Artist info | off | Settings > Services > Artist info from Wikipedia | The name of the playing artist, to `en.wikipedia.org`, only when you press the **i**; the photo comes from `thumb.wikimedia.org` or `upload.wikimedia.org`. |
+| Artist info | off | Settings > Services > Artist info from Wikipedia | The name of the playing artist, to `en.wikipedia.org`, only when you press the person button; the photo comes from `thumb.wikimedia.org` or `upload.wikimedia.org`. |
 
 **Scrobbling (ListenBrainz).** Copy your user token from <https://listenbrainz.org/settings/>, then
 **Settings > Services > Paste token from clipboard** and switch scrobbling on. The token is kept in `nova.cfg` and never shown.

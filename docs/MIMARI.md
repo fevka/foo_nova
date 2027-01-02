@@ -168,7 +168,7 @@ Bu tablo 2026-12-17'de, v0.1.6 koduna (ve `feat-services` dalına) göre yeniden
 | Şarkı sözü | var | Yerel .lrc, etiket, `profile\lyrics`; eksikler LRCLIB'den indirilir (anahtarı var, `lyrics.rs`). Senkron. |
 | Söz etkileşimi | var | `lrc.rs` ayrıştırır (satır ve kelime zamanları, `[offset:]`), `lyrui.rs` tıklama, tekerlek, menü ve elle arama. Kelime zamanı varsa bir sonraki kelimeye tek seferlik zamanlayıcı (TIMER_WORD 45) kurulur, yalnızca o satır çizilir; yoksa ek iş yok. Nova'nın yazdığı dosya `[re:Nova]`, elle seçilen `[re:Nova chosen]` ile başlar (müziğin yanındaki dosyadan önce gelir); boş .lrc: kaldırıldı, yeniden indirilmez. |
 | Görselleştirme | var | Alt çubukta spektrum (4 stil) + Görsel sekmesi: spektrum, spektrogram, tepe/RMS, osiloskop, gürlük (`vis.rs`, hesap `loud.rs`). Yalnızca çalarken. |
-| Sanatçı bilgisi | var | Varsayılan kapalı. Çalan sanatçının yanındaki "i" Wikipedia özetini açar; önbellek `profile\nova\bio`, 30 gün (`bio.rs`). |
+| Sanatçı bilgisi | var | Varsayılan kapalı. Çalan sanatçının yanındaki kişi düğmesi Wikipedia özetini açar; önbellek `profile\nova\bio`, 30 gün (`bio.rs`). |
 | Tema paketi | var | `.novatheme`: tema .ini + resmi tek dosyada, yedek arşivi biçiminde (`designer.rs`). |
 | Kapak | kısmi | Yalnızca FLAC, ID3v2 ve MP4 gömülü kapakları ile klasör resimleri. APE/WavPack/Ogg/Opus gömülü kapakları ve akış kapakları çekirdek API'si kullanılmadığı için yok. |
 | Çökme güvenliği | kısmi | `panic=abort` + `nova-panic.log`; nova.cfg geçici dosya + yeniden adlandırma ile yazılır. Bkz. R2-R4. |

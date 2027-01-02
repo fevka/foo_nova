@@ -470,7 +470,7 @@ pub static T: &[(&str, &str)] = &[
     // artist info
     ("Artist info", "아티스트 정보"),
     ("Artist info from Wikipedia", "Wikipedia 아티스트 정보"),
-    ("An \"i\" next to the playing artist opens their Wikipedia summary and photo. Asked for only when you open it; kept in profile\\nova\\bio for 30 days.", "재생 중인 아티스트 옆의 “i”를 누르면 Wikipedia 요약과 사진이 열립니다. 열 때만 요청하며 profile\\nova\\bio에 30일 동안 보관합니다."),
+    ("The person button next to the playing artist opens their Wikipedia summary and photo. Asked for only when you open it; kept in profile\\nova\\bio for 30 days.", "재생 중인 아티스트 옆의 사람 모양 버튼을 누르면 Wikipedia 요약과 사진이 열립니다. 열 때만 요청하며 profile\\nova\\bio에 30일 동안 보관합니다."),
     ("Loading artist info…", "아티스트 정보를 불러오는 중…"),
     ("Wikipedia has no article about this artist", "Wikipedia에 이 아티스트에 관한 문서가 없습니다"),
     ("Could not reach Wikipedia", "Wikipedia에 연결할 수 없습니다"),

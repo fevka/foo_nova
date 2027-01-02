@@ -470,7 +470,7 @@ pub static T: &[(&str, &str)] = &[
     // artist info
     ("Artist info", "アーティスト情報"),
     ("Artist info from Wikipedia", "Wikipedia のアーティスト情報"),
-    ("An \"i\" next to the playing artist opens their Wikipedia summary and photo. Asked for only when you open it; kept in profile\\nova\\bio for 30 days.", "再生中のアーティスト名の横にある「i」から、Wikipedia の概要と写真を開けます。取得するのは開いたときだけで、profile\\nova\\bio に 30 日間保存されます。"),
+    ("The person button next to the playing artist opens their Wikipedia summary and photo. Asked for only when you open it; kept in profile\\nova\\bio for 30 days.", "再生中のアーティスト名の横にある人物ボタンから、Wikipedia の概要と写真を開けます。取得するのは開いたときだけで、profile\\nova\\bio に 30 日間保存されます。"),
     ("Loading artist info…", "アーティスト情報を読み込んでいます…"),
     ("Wikipedia has no article about this artist", "このアーティストの記事は Wikipedia にありません"),
     ("Could not reach Wikipedia", "Wikipedia に接続できませんでした"),

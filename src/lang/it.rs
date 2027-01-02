@@ -470,7 +470,7 @@ pub static T: &[(&str, &str)] = &[
     // artist info
     ("Artist info", "Info artista"),
     ("Artist info from Wikipedia", "Info artista da Wikipedia"),
-    ("An \"i\" next to the playing artist opens their Wikipedia summary and photo. Asked for only when you open it; kept in profile\\nova\\bio for 30 days.", "Una «i» accanto all'artista in riproduzione apre il suo riassunto e la sua foto da Wikipedia. Richiesti solo quando la apri; conservati in profile\\nova\\bio per 30 giorni."),
+    ("The person button next to the playing artist opens their Wikipedia summary and photo. Asked for only when you open it; kept in profile\\nova\\bio for 30 days.", "Il pulsante con la persona accanto all'artista in riproduzione apre il suo riassunto e la sua foto da Wikipedia. Richiesti solo quando la apri; conservati in profile\\nova\\bio per 30 giorni."),
     ("Loading artist info…", "Caricamento info artista…"),
     ("Wikipedia has no article about this artist", "Wikipedia non ha una voce su questo artista"),
     ("Could not reach Wikipedia", "Impossibile raggiungere Wikipedia"),

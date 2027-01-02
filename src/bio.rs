@@ -297,10 +297,10 @@ use crate::lang::tr;
 const PIC: f32 = 64.0;
 
 impl App {
-    /// The "i" at the end of the artist line; only with the setting on and a track playing.
+    /// The artist info button at the end of the artist line; only with the setting on and a track playing.
     pub fn bio_chip(&self) -> Option<Rect> {
         let i = self.info_rect();
-        (self.bio_on && self.np.valid && !self.np.artist.is_empty() && self.mode == Mode::Full).then(|| Rect::xywh(i.r - 18.0, i.t + 33.0, 18.0, 18.0))
+        (self.bio_on && self.np.valid && !self.np.artist.is_empty() && self.mode == Mode::Full).then(|| Rect::xywh(i.r - 24.0, i.t + 31.0, 24.0, 22.0))
     }
     /// The attribution line at the bottom of an article.
     pub fn bio_link(&self) -> Option<Rect> {
