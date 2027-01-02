@@ -1,5 +1,5 @@
-//! The Visualizer view: stereo spectrum, spectrogram, peak/RMS meters, oscilloscope, Nova, ridges, tunnel
-//! and loudness (the arithmetic is in loud.rs).
+//! The Visualizer view: stereo spectrum, spectrogram, peak/RMS meters, oscilloscope, Nova, ridges, tunnel,
+//! loudness (the arithmetic is in loud.rs), galaxy and horizon.
 //! Band modes read the filter bank (bank.rs) through `App::levels`.
 //! Data comes from foobar2000's visualisation stream on the 33 ms play timer; nothing runs when paused,
 //! stopped, minimised or when another view is shown.
@@ -12,8 +12,12 @@ use crate::lang::tr;
 pub const BANDS: usize = crate::bank::BANDS;
 const GRAM_W: usize = 240;
 const SCOPE_N: usize = 384;
-pub const MODES: [&str; 8] = ["Spectrum", "Spectrogram", "Meters", "Scope", "Nova", "Ridges", "Tunnel", "Loudness"];
+pub const MODES: [&str; 10] = ["Spectrum", "Spectrogram", "Meters", "Scope", "Nova", "Ridges", "Tunnel", "Loudness", "Galaxy", "Horizon"];
 const LOUDNESS: u32 = 7;
+const GALAXY: u32 = 8;
+const HORIZON: u32 = 9;
+/// Stars of the Galaxy mode, one draw call each.
+const STARS: usize = 320;
 /// Echo rings the Nova mode keeps (one every 3 frames: ~1.3 s of trail).
 const RINGS: usize = 13;
 /// Ridges and tunnel: past spectra kept (one every 2 frames: ~2.4 s).
@@ -73,7 +77,7 @@ impl Default for Vis {
 impl Vis {
     /// Modes drawn from the filter-bank bands (the others read raw audio themselves).
     pub fn uses_bands(&self) -> bool {
-        matches!(self.mode, 0 | 1 | 4 | 5 | 6)
+        matches!(self.mode, 0 | 1 | 4 | 5 | 6 | GALAXY | HORIZON)
     }
 
     /// Advances the Nova mode one frame from the smoothed spectrum.
@@ -106,6 +110,13 @@ impl Vis {
         }
         self.sparks.retain(|s| s[4] > 0.0);
     }
+    /// Advances Galaxy and Horizon: turning / driving follows the music, bass is smoothed for the pulse.
+    fn drift(&mut self) {
+        let sum = |b: std::ops::Range<usize>, s: &[[f32; BANDS]; 2]| s.iter().map(|c| c[b.clone()].iter().sum::<f32>()).sum::<f32>() / (2 * b.len()) as f32;
+        let (bass, level) = (sum(0..6, &self.spec), sum(0..BANDS, &self.spec));
+        self.bass += (bass - self.bass) * 0.4;
+        self.spin += 0.004 + level * 0.03;
+    }
     fn rand(&mut self) -> f32 {
         self.seed ^= self.seed << 13;
         self.seed ^= self.seed >> 17;
@@ -136,7 +147,7 @@ impl App {
     pub fn vis_chip(&self, i: u32) -> Rect {
         let m = self.main();
         let n = MODES.len() as f32;
-        let w = ((m.w() - 108.0) / n).clamp(64.0, 84.0); // eight chips: narrower before they run into the side panel
+        let w = ((m.w() - 108.0) / n).clamp(58.0, 84.0); // ten chips: narrower before they run into the side panel
         Rect::xywh(m.r - 24.0 - (n - i as f32) * w, m.t + 13.0, w, 26.0)
     }
 
@@ -148,7 +159,7 @@ impl App {
         let (bg, acc) = (self.theme.bg, self.accent);
         let v = &mut self.vis;
         match v.mode {
-            0 | 1 | 4 | 5 | 6 => {
+            0 | 1 | 4 | 5 | 6 | GALAXY | HORIZON => {
                 if !fed {
                     return;
                 }
@@ -156,7 +167,9 @@ impl App {
                 if v.mode == 4 {
                     v.nova_step();
                 }
-                if v.mode >= 5 {
+                if v.mode >= GALAXY {
+                    v.drift();
+                } else if v.mode >= 5 {
                     v.tick = v.tick.wrapping_add(1);
                     if v.tick % 2 == 0 {
                         v.hist.push_front(std::array::from_fn(|b| (v.spec[0][b] + v.spec[1][b]) * 0.5));
@@ -242,7 +255,7 @@ impl App {
                 } else if self.hover == crate::app::Hit::VisMode(i) {
                     self.g.round(r, 5.0, t.text.alpha(0.05));
                 }
-                self.g.text(tr(MODES[i as usize]), r, 12.5, if on { crate::draw::SEMIBOLD } else { crate::draw::NORMAL }, Align::Center, if on { t.text } else { t.dim });
+                self.g.text(tr(MODES[i as usize]), r, if r.w() < 76.0 { 11.0 } else { 12.5 }, if on { crate::draw::SEMIBOLD } else { crate::draw::NORMAL }, Align::Center, if on { t.text } else { t.dim });
             }
         }
         let r = self.list().inset(16.0, 12.0);
@@ -320,6 +333,11 @@ impl App {
                 self.g.unclip();
             }
             LOUDNESS => self.loudness_vis(r),
+            GALAXY | HORIZON => {
+                self.g.clip(self.list());
+                if v.mode == GALAXY { self.galaxy_vis(r) } else { self.horizon_vis(r) }
+                self.g.unclip();
+            }
             _ => {
                 let half = r.h() / 2.0;
                 for c in 0..2 {
@@ -460,6 +478,95 @@ impl App {
                 .collect();
             self.g.poly_stroke(&pts, a.mix(c2, f).alpha((1.0 - f).powf(1.5) * 0.9), 0.8 + 2.2 * (1.0 - f));
         }
+    }
+
+    /// Galaxy: stars on two spiral arms, each tuned to one band: bass in the core, treble outside. A loud band
+    /// lights its stars up and pushes them out. Seen from above at an angle.
+    fn galaxy_vis(&mut self, r: Rect) {
+        use std::f32::consts::{PI, TAU};
+        let a = self.accent;
+        let v = &self.vis;
+        let c2 = Color { r: a.b, g: a.r, b: a.g, a: 1.0 };
+        let white = Color::hex(0xFFFFFF);
+        let (cx, cy) = (r.cx(), r.cy());
+        let big = (r.w() * 0.47).min(r.h() * 0.8);
+        // core: many faint discs add up to a soft glow
+        for k in 0..14 {
+            let q = 1.0 - k as f32 / 14.0;
+            self.g.circle(cx, cy, big * 0.36 * q * q * (1.0 + v.bass * 0.4), a.mix(white, 1.0 - q).alpha(0.05 + 0.10 * (1.0 - q)));
+        }
+        let noise = |i: usize, k: u32| {
+            let mut h = (i as u32 + 1).wrapping_mul(0x9E37_79B1) ^ k.wrapping_mul(0x85EB_CA6B);
+            h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
+            h = (h ^ (h >> 12)).wrapping_mul(0x297A_2D39);
+            ((h ^ (h >> 15)) >> 8) as f32 / (1u32 << 24) as f32
+        };
+        for i in 0..STARS {
+            let f = (i as f32 + 0.5) / STARS as f32; // 0 core .. 1 rim
+            let band = ((f * BANDS as f32) as usize).min(BANDS - 1);
+            let e = v.spec[i % 2][band];
+            let spread = (noise(i, 7) + noise(i, 8) - 1.0) * (1.5 - 0.7 * f);
+            let ang = (i % 2) as f32 * PI + f.sqrt() * TAU * 0.9 + spread - v.spin * (1.5 - f);
+            let rad = big * (0.06 + 0.84 * f.powf(0.8) + 0.10 * (noise(i, 9) - 0.5)) * (1.0 + e * 0.16);
+            let (x, y) = (cx + ang.cos() * rad, cy + ang.sin() * rad * 0.52);
+            let size = 0.6 + 1.2 * noise(i, 99) + e * (0.8 + 2.4 * noise(i, 5));
+            let col = a.mix(c2, f).mix(white, e * 0.5);
+            if e > 0.35 {
+                self.g.circle(x, y, size * 2.4, col.alpha(e * 0.10));
+            }
+            self.g.circle(x, y, size, col.alpha(0.28 + 0.7 * e));
+        }
+    }
+
+    /// Horizon: a sun over a grid that drives towards the viewer, with the spectrum as hills on the skyline.
+    fn horizon_vis(&mut self, r: Rect) {
+        let t = self.theme();
+        let a = self.accent;
+        let v = &self.vis;
+        let c2 = Color { r: a.b, g: a.r, b: a.g, a: 1.0 };
+        let sky = r.t + r.h() * 0.56;
+        let rad = r.h() * 0.26 * (1.0 + v.bass * 0.10);
+        let sun = sky - rad * 0.45;
+        for k in 0..4 {
+            self.g.circle(r.cx(), sun, rad * (1.5 - k as f32 * 0.12), a.alpha(0.03));
+        }
+        // the sun in slices: whole at the top, cut by wider and wider gaps towards the horizon
+        for k in 0..30 {
+            let y = sun - rad + rad * 2.0 * k as f32 / 30.0;
+            let h = rad * 2.0 / 30.0 * if k < 12 { 1.06 } else { 1.0 - (k - 11) as f32 * 0.05 };
+            let half = |y: f32| (rad * rad - (y - sun) * (y - sun)).max(0.0).sqrt();
+            if y < sky {
+                let y1 = (y + h).min(sky);
+                let (w0, wm, w1) = (half(y), half((y + y1) / 2.0), half(y1));
+                let x = r.cx();
+                self.g.poly(&[(x - w0, y), (x + w0, y), (x + wm, (y + y1) / 2.0), (x + w1, y1), (x - w1, y1), (x - wm, (y + y1) / 2.0)], a.mix(c2, k as f32 / 30.0).mix(Color::hex(0xFFFFFF), 0.12));
+            }
+        }
+        // hills: bass in the middle, left channel to the left
+        let mut hills: Vec<(f32, f32)> = vec![(r.l - 40.0, sky)];
+        for k in 0..BANDS * 2 {
+            let (c, b) = if k < BANDS { (0, BANDS - 1 - k) } else { (1, k - BANDS) };
+            hills.push((r.l - 16.0 + (r.w() + 32.0) * (k as f32 + 0.5) / (BANDS * 2) as f32, sky - v.spec[c][b] * r.h() * 0.34));
+        }
+        hills.push((r.r + 40.0, sky));
+        self.g.poly(&hills, t.bg.alpha(0.82));
+        self.g.polyline(&hills, c2.mix(Color::hex(0xFFFFFF), 0.25), 1.8);
+        // floor: lines to the vanishing point, and cross lines that come closer with the music
+        let (floor, bottom) = (r.h() * 0.44 + 14.0, r.b + 14.0);
+        let l = self.list();
+        self.g.fill(Rect::new(l.l, sky, l.r, bottom), t.bg.alpha(0.55));
+        for k in -14i32..=14 {
+            let x = k as f32 / 14.0;
+            self.g.line(r.cx() + x * r.w() * 0.55, sky, r.cx() + x * r.w() * 2.6, bottom, a.alpha(0.34), 1.0);
+        }
+        let step = (v.spin * 2.5).fract();
+        for k in 0..16 {
+            let z = (k as f32 + 1.0 - step) / 2.0; // distance
+            let y = sky + floor / (1.0 + z * 1.6);
+            let near = (y - sky) / floor;
+            self.g.line(l.l, y, l.r, y, a.alpha(0.12 + 0.6 * near), 0.8 + 1.4 * near);
+        }
+        self.g.line(l.l, sky, l.r, sky, a.mix(Color::hex(0xFFFFFF), 0.3), 1.6);
     }
 
     /// Nova: the spectrum as a mirrored ring round a pulsing orb; older rings drift outward and fade

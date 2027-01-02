@@ -130,7 +130,7 @@ fn history_path() -> Option<std::path::PathBuf> {
     crate::ui::nova_dir("history.txt")
 }
 
-fn now_secs() -> u64 {
+pub fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 

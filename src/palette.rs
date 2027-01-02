@@ -301,6 +301,9 @@ impl App {
             add(s, "Settings", Cmd::Section(i));
         }
         add("foobar2000 preferences", "Settings", Cmd::Menu(&["File", "Preferences"]));
+        for s in &crate::card::SPANS {
+            add(s.2, "Listening card", Cmd::Nova(s.0));
+        }
         add("Language", "Settings", Cmd::Nova(id::LANG_MENU));
         add("Open remote in browser", "Streamer kit", Cmd::Nova(id::OPEN_REMOTE));
         add("Copy remote URL", "Streamer kit", Cmd::Nova(id::COPY_REMOTE));

@@ -301,7 +301,12 @@ impl Gfx {
             if vcall!(self.d2d, 14, (*const RtProps, *const HwndProps, *mut *mut c_void) -> HRESULT, &props, &hp, &mut rt) < 0 {
                 return false;
             }
-            let rt = Com(rt);
+            self.adopt(Com(rt));
+            true
+        }
+    }
+    fn adopt(&mut self, rt: Com) {
+        unsafe {
             let white = Color::hex(0xffffff);
             let mut br = null_mut();
             vcall!(rt, 8, (*const Color, *const c_void, *mut *mut c_void) -> HRESULT, &white, std::ptr::null(), &mut br);
@@ -309,8 +314,21 @@ impl Gfx {
             vcall!(rt, 34, (u32) -> (), 2);
             self.brush = Com::from(br);
             self.rt = Some(rt);
-            true
         }
+    }
+    /// Draws into a picture in memory (img::canvas) instead of a window from now on.
+    pub fn draw_to(&mut self, bmp: &Com) -> bool {
+        let props = RtProps {
+            kind: 0,
+            pf: PixelFormat { format: DXGI_FORMAT_B8G8R8A8_UNORM, alpha: D2D1_ALPHA_MODE_PREMULTIPLIED },
+            dpi_x: 96.0,
+            dpi_y: 96.0,
+            usage: 0,
+            min_level: 0,
+        };
+        let mut rt = null_mut();
+        unsafe { vcall!(self.d2d, 13, (*mut c_void, *const RtProps, *mut *mut c_void) -> HRESULT, bmp.raw(), &props, &mut rt) };
+        unsafe { Com::from(rt) }.map(|rt| self.adopt(rt)).is_some()
     }
 
     /// Drops device resources; bitmaps created from this target must be dropped by the caller too.

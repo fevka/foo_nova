@@ -129,6 +129,58 @@ unsafe fn decode(wic: &Com, bytes: &[u8], max: u32, want_accent: bool) -> Option
 }
 
 /// Frame -> scaler (Fant: good quality when shrinking) -> PBGRA converter.
+/// The WIC factory; the calling thread must have COM set up (foobar2000's main thread has).
+fn factory() -> Option<Com> {
+    let mut f = null_mut();
+    unsafe {
+        if cfg!(test) {
+            CoInitializeEx(null_mut(), 0);
+        }
+        CoCreateInstance(&CLSID_WIC, null_mut(), 1, &IID_WIC, &mut f);
+        Com::from(f)
+    }
+}
+/// Decodes the cover of `path` (or a picture inside the DLL) right now, with its colours.
+pub fn load_now(path: &str, size: u32) -> Option<Image> {
+    let job = Job { key: String::new(), path: path.to_string(), size, accent: true };
+    unsafe { load(&factory()?, &job) }
+}
+/// An empty picture in memory to draw into (Gfx::draw_to).
+pub fn canvas(w: u32, h: u32) -> Option<Com> {
+    let mut b = null_mut();
+    unsafe { vcall!(factory()?, 17, (u32, u32, *const Guid, u32, *mut *mut c_void) -> HRESULT, w, h, &PBGRA, 2 /*WICBitmapCacheOnLoad*/, &mut b) };
+    unsafe { Com::from(b) }
+}
+/// Writes a canvas as a PNG file.
+pub fn save_png(bmp: &Com, w: u32, h: u32, file: &Path) -> Option<()> {
+    const PNG: Guid = Guid(0x1b7cfaf4, 0x713f, 0x473c, [0xbb, 0xcd, 0x61, 0x37, 0x42, 0x5f, 0xae, 0xaf]);
+    let ok = |hr: HRESULT| (hr >= 0).then_some(());
+    let name: Vec<u16> = file.to_string_lossy().encode_utf16().chain([0]).collect();
+    unsafe {
+        let wic = factory()?;
+        let (mut s, mut e, mut f) = (null_mut(), null_mut(), null_mut());
+        vcall!(wic, 14, (*mut *mut c_void) -> HRESULT, &mut s);
+        let stream = Com::from(s)?;
+        ok(vcall!(stream, 15, (*const u16, u32) -> HRESULT, name.as_ptr(), 0x4000_0000 /*GENERIC_WRITE*/))?;
+        vcall!(wic, 8, (*const Guid, *const Guid, *mut *mut c_void) -> HRESULT, &PNG, std::ptr::null(), &mut e);
+        let enc = Com::from(e)?;
+        ok(vcall!(enc, 3, (*mut c_void, u32) -> HRESULT, stream.raw(), 2 /*WICBitmapEncoderNoCache*/))?;
+        ok(vcall!(enc, 10, (*mut *mut c_void, *mut *mut c_void) -> HRESULT, &mut f, null_mut()))?;
+        let frame = Com::from(f)?;
+        ok(vcall!(frame, 3, (*mut c_void) -> HRESULT, null_mut()))?;
+        ok(vcall!(frame, 4, (u32, u32) -> HRESULT, w, h))?;
+        let mut pf = PBGRA; // the encoder answers with the nearest format it has; WriteSource converts
+        ok(vcall!(frame, 6, (*mut Guid) -> HRESULT, &mut pf))?;
+        ok(vcall!(frame, 11, (*mut c_void, *const c_void) -> HRESULT, bmp.raw(), std::ptr::null()))?;
+        ok(vcall!(frame, 12, () -> HRESULT))?;
+        ok(vcall!(enc, 11, () -> HRESULT))
+    }
+}
+/// The track at `path` has a cover Nova would show. Files that are not on a local path count as covered.
+pub fn has_art(path: &str) -> bool {
+    path.contains("://") || embedded_art(Path::new(path)).is_some() || folder_art(Path::new(path), true).is_some()
+}
+
 unsafe fn scaled(wic: &Com, frame: &Com, w: u32, h: u32) -> Option<Com> {
     let mut sc = null_mut();
     vcall!(wic, 11, (*mut *mut c_void) -> HRESULT, &mut sc);

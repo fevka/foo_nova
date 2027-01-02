@@ -11,6 +11,7 @@ use crate::theme::Theme;
 /// The moving colours are a tiny picture stretched over the screen: the GPU's filter does the blur.
 const BW: usize = 40;
 const BH: usize = 24;
+pub const SIZE: (usize, usize) = (BW, BH);
 /// Turns of a 33 1/3 record, in radians per second.
 const SPIN: f32 = 3.49;
 

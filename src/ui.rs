@@ -320,6 +320,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             0
         }
+        crate::health::WM_ART_SCANNED => {
+            if with_app(|a| a.art_scanned()).is_none() {
+                retry(h, msg);
+            }
+            0
+        }
         crate::cover::WM_COVER_FOUND => {
             if with_app(|a| a.on_cover_found()).is_none() {
                 retry(h, msg);
@@ -708,6 +714,7 @@ pub(crate) mod id {
     pub const THEME_PACK_IMPORT: u32 = 513;
     pub const LANG_MENU: u32 = 514;
     pub const PALETTE: u32 = 520;
+    pub const CARD0: u32 = 530; // ..=532
 }
 const OVERLAY_STYLES: [(&str, &str); 4] = [("card", "Card"), ("bar", "Bottom band"), ("minimal", "Minimal"), ("vinyl", "Vinyl")];
 
@@ -759,6 +766,11 @@ unsafe fn nova_menu() -> (*mut c_void, Vec<String>) {
     AppendMenuW(sl, MF_SEPARATOR, 0, std::ptr::null());
     item(sl, id::SLEEP_FADE, "Fade out over the last 10 s", fade);
     sub(m, sl, "Sleep timer");
+    let cards = CreatePopupMenu();
+    for s in &crate::card::SPANS {
+        item(cards, s.0, s.2, false);
+    }
+    sub(m, cards, "Listening card");
     let st = CreatePopupMenu();
     let ov = CreatePopupMenu();
     for (i, (_, label)) in OVERLAY_STYLES.iter().enumerate() {
@@ -829,7 +841,7 @@ pub(crate) fn open_settings() {
 }
 
 fn nova_command(cmd: u32, themes: &[String]) {
-    if crate::designer::run(cmd) || crate::services::run(cmd) {
+    if crate::designer::run(cmd) || crate::services::run(cmd) || crate::card::run(cmd) {
         return;
     }
     let port = crate::web::port();

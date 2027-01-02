@@ -40,7 +40,7 @@ impl App {
             self.pos = a;
         }
     }
-    /// The marks on the seek bar `s`: the repeated part tinted, a line at each end.
+    /// The marks on the seek bar `s`: cue sheet tracks, then the repeated part tinted, a line at each end.
     pub fn ab_marks(&mut self, s: Rect) {
         let len = self.np.length;
         if len <= 0.0 || !self.playing {
@@ -48,6 +48,9 @@ impl App {
         }
         let x = |t: f64| s.l + s.w() * (t / len).clamp(0.0, 1.0) as f32;
         let (top, bot, c) = (s.cy() - s.h().max(10.0) / 2.0 - 3.0, s.cy() + s.h().max(10.0) / 2.0 + 3.0, self.theme().text);
+        for &m in self.cue.iter().filter(|m| **m < len) {
+            self.g.line(x(m), top + 2.0, x(m), bot - 2.0, c.alpha(0.55), 1.0);
+        }
         if let (Some(a), Some(b)) = (self.ab.a, self.ab.b) {
             self.g.fill(Rect::new(x(a), top, x(b), bot), self.accent.alpha(0.22));
         }

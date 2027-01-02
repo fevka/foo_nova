@@ -452,6 +452,9 @@ pub struct App {
     pub fade_prev: String,
     pub tv: crate::tv::Tv,
     pub ab: crate::abloop::Ab,
+    pub health: crate::health::Health,
+    /// Start times of the tracks a cue sheet next to the playing file names, drawn on the seek bar.
+    pub cue: Vec<f64>,
     pub lang: String, // auto, en, tr or a .lang file
     pub mode: Mode,
     restore: Option<(RECT, bool)>, // full-mode window rect + maximized, while in Mini/Tv
@@ -580,6 +583,8 @@ impl App {
             fade_prev: String::new(),
             tv: Default::default(),
             ab: Default::default(),
+            health: Default::default(),
+            cue: Vec::new(),
             lang: "auto".into(),
             mode: Mode::Full,
             restore: None,
@@ -1142,6 +1147,7 @@ impl App {
         self.bio_track_changed();
         if changed || self.lyrics.path != self.np.path {
             self.load_lyrics(&tag_lyrics);
+            self.cue = crate::cue::marks(&self.pb.as_ref().and_then(|p| p.now_playing()).and_then(|h| fb::track_location(&h)));
         }
         self.wave_track();
         self.acc_notify(crate::a11y::EVENT_VALUE, crate::a11y::CHILD_NOW);
@@ -2442,7 +2448,7 @@ impl App {
                 }
             }
             Hit::LibBack => self.lib_back(),
-            Hit::LibTab(i) => self.lib_set_tab(crate::library::LibTab::ALL[(i as usize).min(6)]),
+            Hit::LibTab(i) => self.lib_set_tab(crate::library::LibTab::ALL[(i as usize).min(8)]),
             Hit::LibSort => self.open_pop(PopKind::LibSort),
             Hit::Rate(line, n) => self.rate_line(line, n),
             Hit::NpRate(n) => self.rate_playing(n),

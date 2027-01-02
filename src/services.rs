@@ -205,12 +205,12 @@ mod tests {
     #[test]
     fn cfg_roundtrip() {
         let mut s = Svc::default();
-        assert_eq!(s.save(), "scrobble_lb=0\nlb_token=\nupdate_check=0\ncover_online=0\nupdate_day=0\nupdate_new=\ncrash_ack=0\n"); // every service off by default
+        assert_eq!(s.save(), "scrobble_lb=0\nlb_token=\nupdate_check=0\ncover_online=0\ndiary=1\nupdate_day=0\nupdate_new=\ncrash_ack=0\n"); // every service off by default
         for (k, v) in [("scrobble_lb", "1"), ("lb_token", "0123abcd-45ef"), ("update_check", "1"), ("cover_online", "1"), ("update_day", "20000"), ("crash_ack", "17"), ("theme", "Neon")] {
             s.load(k, v);
         }
         assert!(s.lb_on && s.update_on && s.cover_on && s.lb_token == "0123abcd-45ef" && s.update_day == 20000 && s.crash_ack == 17);
-        assert!(s.save().starts_with("scrobble_lb=1\nlb_token=0123abcd-45ef\nupdate_check=1\ncover_online=1\nupdate_day=20000\n"));
+        assert!(s.save().starts_with("scrobble_lb=1\nlb_token=0123abcd-45ef\nupdate_check=1\ncover_online=1\ndiary=1\nupdate_day=20000\n"));
         s.load("lb_token", "bad token\r\nX: y");
         assert_eq!(s.lb_token, "");
     }

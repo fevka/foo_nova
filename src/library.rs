@@ -21,24 +21,29 @@ pub enum LibTab {
     Folders,
     MostPlayed,
     RecentlyAdded,
+    Rediscover,
+    Health,
 }
 impl LibTab {
-    pub const ALL: [LibTab; 7] = [LibTab::Albums, LibTab::Artists, LibTab::Genres, LibTab::Years, LibTab::Folders, LibTab::MostPlayed, LibTab::RecentlyAdded];
+    pub const ALL: [LibTab; 9] = [LibTab::Albums, LibTab::Artists, LibTab::Genres, LibTab::Years, LibTab::Folders, LibTab::MostPlayed, LibTab::RecentlyAdded, LibTab::Rediscover, LibTab::Health];
     pub fn label(self) -> &'static str {
-        ["Albums", "Artists", "Genres", "Years", "Folders", "Most played", "Recently added"][self as usize]
+        ["Albums", "Artists", "Genres", "Years", "Folders", "Most played", "Recently added", "Rediscover", "Health"][self as usize]
     }
     /// Shows a list of groups that drill into the album grid.
     pub fn grouped(self) -> bool {
-        matches!(self, LibTab::Artists | LibTab::Genres | LibTab::Years | LibTab::Folders)
+        matches!(self, LibTab::Artists | LibTab::Genres | LibTab::Years | LibTab::Folders | LibTab::Health)
     }
     /// Index of the top list this tab shows (TOPS).
     pub fn top(self) -> Option<usize> {
-        (self as usize).checked_sub(LibTab::MostPlayed as usize)
+        (self as usize).checked_sub(LibTab::MostPlayed as usize).filter(|&k| k < TOPS.len())
     }
 }
 /// Top lists: (field that ranks the tracks, album page row format).
-const TOPS: [(&str, &str); 2] =
-    [("[%play_count%]", "%play_count%\t[%artist% - ]%title%\t[%length%]"), ("[%added%]", "$substr(%added%,6,10)\t[%artist% - ]%title%\t[%length%]")];
+const TOPS: [(&str, &str); 3] =
+    [("[%play_count%]", "%play_count%\t[%artist% - ]%title%\t[%length%]"), ("[%added%]", "$substr(%added%,6,10)\t[%artist% - ]%title%\t[%length%]"),
+     ("[%play_count%]\t[%rating%]\t[%last_played%]", "$if2([%play_count%],–)\t[%artist% - ]%title%\t[%length%]")];
+/// "Rediscover" leaves out what was heard in the last half year.
+const AWAY_DAYS: u64 = 180;
 const TOP_N: usize = 100;
 /// Album sort choices; "Date added" needs a component that knows %added%.
 pub const SORTS: [&str; 4] = ["Artist", "Album", "Year", "Date added"];
@@ -165,10 +170,28 @@ fn top_key(v: &str) -> Option<String> {
     (!v.is_empty() && v != "0" && v != "?").then(|| if v.bytes().all(|c| c.is_ascii_digit()) { format!("{v:0>12}") } else { v.to_string() })
 }
 
+/// A track as "Rediscover" sees it.
+struct Seen {
+    at: (u32, u32),
+    plays: u32,
+    stars: u8,
+    recent: bool,
+}
+/// Favourites not heard for half a year (played twice or rated 4+), then tracks never played: both shuffled,
+/// half and half while there are enough of each. The same `seed` gives the same list.
+fn rediscover(mut v: Vec<Seen>, seed: u64) -> Vec<(u32, u32)> {
+    v.retain(|t| !t.recent);
+    crate::palette::shuffle(&mut v, seed);
+    let (mut favs, rest): (Vec<Seen>, Vec<Seen>) = v.into_iter().partition(|t| t.plays >= 2 || t.stars >= 4);
+    let fresh: Vec<Seen> = rest.into_iter().filter(|t| t.plays == 0).collect();
+    favs.truncate((TOP_N / 2).max(TOP_N.saturating_sub(fresh.len())));
+    favs.iter().chain(&fresh).take(TOP_N).map(|t| t.at).collect()
+}
+
 impl App {
     fn lib_tab_shown(&self, t: LibTab) -> bool {
         match t {
-            LibTab::MostPlayed => self.stats.plays,
+            LibTab::MostPlayed | LibTab::Rediscover => self.stats.plays,
             LibTab::RecentlyAdded => self.stats.added,
             _ => true,
         }
@@ -178,8 +201,11 @@ impl App {
     pub fn lib_tab_rect(&self, i: usize) -> Rect {
         let m = self.main();
         let mut x = m.l + 16.0;
+        let want = |t: &LibTab| if self.lib_tab_shown(*t) { tr(t.label()).chars().count() as f32 * 6.8 + 22.0 } else { 0.0 };
+        // a narrow window gives every chip a little less
+        let fit = ((m.w() - 32.0 - 6.0 * (LibTab::ALL.len() - 1) as f32) / LibTab::ALL.iter().map(want).sum::<f32>()).min(1.0);
         for (k, t) in LibTab::ALL.iter().enumerate() {
-            let w = if self.lib_tab_shown(*t) { tr(t.label()).chars().count() as f32 * 6.8 + 22.0 } else { 0.0 };
+            let w = want(t) * fit;
             if k == i {
                 return Rect::xywh(x, m.t + 9.0, w, 28.0);
             }
@@ -243,8 +269,9 @@ impl App {
         self.lib.groups_of = None;
         self.lib.group = None;
         self.lib.sel = None;
+        self.health = Default::default();
         if let (true, Some(key)) = (tab.grouped(), group_key) {
-            self.lib.groups = groups(tab, &self.lib.albums);
+            self.lib.groups = self.lib_groups(tab);
             self.lib.groups_of = Some(tab);
             self.lib.group = self.lib.groups.iter().position(|g| g.key == key);
         }
@@ -258,12 +285,12 @@ impl App {
             self.lib.tab = LibTab::Albums; // a search looks through the albums
         }
         let tab = self.lib.tab;
-        let lib = &mut self.lib;
-        if tab.grouped() && lib.groups_of != Some(tab) {
-            lib.groups = groups(tab, &lib.albums);
-            lib.groups_of = Some(tab);
-            lib.group = None;
+        if tab.grouped() && self.lib.groups_of != Some(tab) {
+            self.lib.groups = self.lib_groups(tab);
+            self.lib.groups_of = Some(tab);
+            self.lib.group = None;
         }
+        let lib = &mut self.lib;
         let n = self.search.to_lowercase();
         lib.gvisible = if tab.grouped() { (0..lib.groups.len()).filter(|&i| n.is_empty() || lib.groups[i].name.to_lowercase().contains(&n)).collect() } else { Vec::new() };
         let hit = |a: &Album| n.is_empty() || a.title.to_lowercase().contains(&n) || a.artist.to_lowercase().contains(&n);
@@ -277,6 +304,9 @@ impl App {
             self.lib_open_top(k);
         }
         self.clamp_scroll();
+    }
+    fn lib_groups(&mut self, tab: LibTab) -> Vec<GroupRow> {
+        if tab == LibTab::Health { self.health_groups() } else { groups(tab, &self.lib.albums) }
     }
     pub fn lib_set_tab(&mut self, tab: LibTab) {
         self.lib.tab = tab;
@@ -294,15 +324,31 @@ impl App {
         let Some(tf) = Script::compile(TOPS[k].0) else { return };
         let mut s = PfcStr::new();
         let mut v: Vec<(String, u32, u32)> = Vec::new();
+        let now = crate::stream::now_secs();
+        let away = now.saturating_sub(AWAY_DAYS * 86_400);
+        let find = LibTab::MostPlayed as usize + k == LibTab::Rediscover as usize;
+        let heard: std::collections::HashSet<String> = if find { crate::diary::load().into_iter().filter(|e| e.at >= away).map(|e| e.key).collect() } else { Default::default() };
+        let since = crate::card::date(away / 86_400);
+        let mut seen: Vec<Seen> = Vec::new();
         for (ai, a) in self.lib.albums.iter().enumerate() {
             for (ti, (_, h)) in a.tracks.iter().enumerate() {
                 tf.format(h, &mut s);
-                if let Some(key) = top_key(s.as_str()) {
+                if find {
+                    let f: Vec<&str> = s.as_str().split('\t').collect();
+                    let get = |i: usize| f.get(i).copied().unwrap_or("");
+                    let recent = get(2) >= since.as_str() && get(2).starts_with(|c: char| c.is_ascii_digit())
+                        || fb::track_location(h).is_some_and(|(p, n)| heard.contains(crate::plays::key(&p, n).as_ref()));
+                    seen.push(Seen { at: (ai as u32, ti as u32), plays: get(0).parse().unwrap_or(0), stars: crate::stats::stars(get(1)), recent });
+                } else if let Some(key) = top_key(s.as_str()) {
                     v.push((key, ai as u32, ti as u32));
                 }
             }
         }
         v.sort_by(|a, b| b.0.cmp(&a.0));
+        if find {
+            // one list a day: it stays put while the Library reloads
+            v = rediscover(seen, (now / 86_400).wrapping_mul(0x9E37_79B9_7F4A_7C15)).into_iter().map(|(a, t)| (String::new(), a, t)).collect();
+        }
         let tracks: Vec<(String, Ptr)> = v.iter().take(TOP_N).map(|&(_, ai, ti)| (String::new(), self.lib.albums[ai as usize].tracks[ti as usize].1.clone())).collect();
         let path = tracks.first().map(|t| fb::track_path(&t.1)).unwrap_or_default();
         let title = tr(LibTab::ALL[LibTab::MostPlayed as usize + k].label()).to_string();
@@ -486,7 +532,8 @@ impl App {
             }
             let on = self.lib.tab == *tab;
             self.g.round(r, 8.0, if on { a.alpha(0.22) } else if self.hover == Hit::LibTab(i as u32) { t.panel.mix(t.text, 0.06) } else { t.panel });
-            self.g.text(tr(tab.label()), r, 12.5, if on { SEMIBOLD } else { NORMAL }, Align::Center, if on { t.text } else { t.dim });
+            let size = (12.5 * (r.w() - 6.0) / (tr(tab.label()).chars().count() as f32 * 6.8)).clamp(10.0, 12.5);
+            self.g.text(tr(tab.label()), r, size, if on { SEMIBOLD } else { NORMAL }, Align::Center, if on { t.text } else { t.dim });
         }
         let group = self.lib.group.and_then(|g| self.lib.groups.get(g)).map(|g| if g.name.is_empty() { tr("(unknown)").to_string() } else { g.name.clone() });
         let b = self.lib_back_rect();
@@ -542,7 +589,8 @@ impl App {
         let l = self.list();
         let n = self.lib.gvisible.len();
         if n == 0 {
-            self.g.text(tr("Nothing matches the search"), l, 14.0, NORMAL, Align::Center, t.faint);
+            let ok = self.lib.tab == LibTab::Health && self.search.is_empty();
+            self.g.text(tr(if ok { "Nothing to fix" } else { "Nothing matches the search" }), l, 14.0, NORMAL, Align::Center, t.faint);
             return;
         }
         self.g.clip(l);
@@ -712,6 +760,19 @@ mod tests {
         assert_eq!(order(2), [1, 2, 0, 3]);
         assert_eq!(order(3), [2, 0, 1, 3]);
         assert_eq!(["2019-05-17", "17.05.2019", "19", "", "abcd2020x", "ölü 1999"].map(year_of), ["2019", "2019", "", "", "2020", "1999"]);
+    }
+
+    #[test]
+    fn rediscover_mixes() {
+        let t = |i: u32, plays, stars, recent| Seen { at: (0, i), plays, stars, recent };
+        let v = || (0..400).map(|i| t(i, [0, 1, 3, 3][i as usize % 4], 0, i % 4 == 3)).chain([t(900, 1, 5, false), t(901, 0, 5, true)]).collect::<Vec<_>>();
+        let a = rediscover(v(), 7);
+        assert_eq!(a.len(), TOP_N);
+        assert!(a[..50].iter().all(|x| x.1 % 4 == 2 || x.1 == 900) && a[50..].iter().all(|x| x.1 % 4 == 0));
+        assert_eq!(a, rediscover(v(), 7));
+        assert_ne!(a, rediscover(v(), 8));
+        // nothing new left: favourites fill the list
+        assert_eq!(rediscover((0..80).map(|i| t(i, 2, 0, false)).collect(), 1).len(), 80);
     }
 
     #[test]
