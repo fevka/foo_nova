@@ -554,6 +554,9 @@ pub struct App {
     /// TV mode in its own window, and the screen it goes to (device name; empty: the main window's screen).
     pub tvwin: Option<Box<crate::tvwin::TvWin>>,
     pub tv_screen: String,
+    /// The floating lyrics window and its settings.
+    pub desk: Option<Box<crate::desklyr::Desk>>,
+    pub desk_cfg: crate::desklyr::Cfg,
     /// Equalizer values, kept here while it is switched off.
     pub eq_values: crate::eq::Values,
     pub theme_image: Option<String>, // "file:<path>" of the theme's background picture
@@ -693,6 +696,8 @@ impl App {
             eq: None,
             tvwin: None,
             tv_screen: String::new(),
+            desk: None,
+            desk_cfg: Default::default(),
             eq_values: [0; crate::eq::BANDS],
             theme_image: None,
             rename: None,
@@ -963,6 +968,9 @@ impl App {
             }
         }
         self.stream_events(flags);
+        if flags & (NEW_TRACK | STOP | PAUSE) != 0 {
+            self.desk_events();
+        }
         if self.hidden {
             return; // the next track's event brings everything below up to date
         }
@@ -1913,6 +1921,7 @@ impl App {
             }
         }
         self.lyric_words();
+        self.desk_sync();
     }
 
     /// Scroll offset of unsynced lyrics of height `th` in a box `inner_h` high: set by hand, else it
@@ -1936,6 +1945,9 @@ impl App {
         let small = unsafe { IsIconic(self.hwnd) != 0 };
         if small && self.tvwin.is_none() {
             self.taskbar_sync(); // nothing else is on screen
+            if self.desk.is_some() {
+                self.update_lyric_line(false); // but the desktop lyrics
+            }
             return;
         }
         if old.floor() != self.pos.floor() {
@@ -3361,6 +3373,7 @@ impl App {
                 InvalidateRect(e.hwnd, std::ptr::null(), 0);
             }
         }
+        self.desk_sync(); // the accent
         self.invalidate_all();
     }
     pub fn edit_colors(&self) -> (u32, u32) {
@@ -3414,6 +3427,7 @@ impl App {
                 Some(("hub_align", v)) => self.hub_align = v.parse().unwrap_or(1).min(2),
                 Some(("close_min", v)) => self.close_min = v == "1",
                 Some(("lyrics_online", v)) => self.lyrics_online = v == "1",
+                Some(("desk_lyrics", v)) => self.desk_cfg = crate::desklyr::Cfg::parse(v),
                 Some(("lyrics_trans", v)) => self.lyrics_trans = v == "1",
                 Some(("artist_bio", v)) => self.bio_on = v == "1",
                 Some(("overlay", v)) => self.ov = Overlay::parse(v),
@@ -3499,7 +3513,7 @@ impl App {
                 + &format!("profiles={}\n", crate::profile::to_cfg(&self.profiles))
                 + &self.dsp_off.as_ref().map(|c| format!("dsp_off={}\n", crate::profile::chain_to(c))).unwrap_or_default()
                 + &format!("artist_bio={}\n", self.bio_on as u8)
-                + &format!("lyrics_trans={}\n", self.lyrics_trans as u8)
+                + &format!("lyrics_trans={}\ndesk_lyrics={}\n", self.lyrics_trans as u8, self.desk_cfg.save())
         }
     }
     fn window_cfg(&self) -> String {

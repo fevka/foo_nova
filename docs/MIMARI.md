@@ -166,6 +166,8 @@ Bu tablo 2026-12-17'de, v0.1.6 koduna (ve `feat-services` dalına) göre yeniden
 | Diller | var | İngilizce (kaynak) + Türkçe yerleşik, `.lang` dosyalarıyla başka diller (`lang.rs`) |
 | Explorer'dan sürükle-bırak | var | Bırakılan satırın önüne ekler (`fb::add_locations`); eski çekirdekte `/add` komut satırı |
 | Şarkı sözü | var | Yerel .lrc, etiket, `profile\lyrics`; eksikler LRCLIB'den indirilir (anahtarı var, `lyrics.rs`). Senkron. |
+| Çeviri satırı | var | Aynı zaman damgalı satırlar `lrc.rs`'te birleşir (`trans`, en çok iki satır); satır yükseklikleri `lyrui::Rows`'ta hesaplanır. Web, OBS ve telefona yalnızca asıl satır gider |
+| Masaüstü sözleri | var | `desklyr.rs`: `UpdateLayeredWindow` ile saydam pencere, kendi zamanlayıcısı yok; `desk_sync` yalnızca satır, kelime ya da renk değişince çizer. Ana pencere küçükken TIMER_WORD satır başlarına kurulur |
 | Söz etkileşimi | var | `lrc.rs` ayrıştırır (satır ve kelime zamanları, `[offset:]`), `lyrui.rs` tıklama, tekerlek, menü ve elle arama. Kelime zamanı varsa bir sonraki kelimeye tek seferlik zamanlayıcı (TIMER_WORD 45) kurulur, yalnızca o satır çizilir; yoksa ek iş yok. Nova'nın yazdığı dosya `[re:Nova]`, elle seçilen `[re:Nova chosen]` ile başlar (müziğin yanındaki dosyadan önce gelir); boş .lrc: kaldırıldı, yeniden indirilmez. |
 | Görselleştirme | var | Alt çubukta spektrum (4 stil) + Görsel sekmesi: spektrum, spektrogram, tepe/RMS, osiloskop, gürlük (`vis.rs`, hesap `loud.rs`). Yalnızca çalarken. |
 | Sanatçı bilgisi | var | Varsayılan kapalı. Çalan sanatçının yanındaki kişi düğmesi Wikipedia özetini açar; önbellek `profile\nova\bio`, 30 gün (`bio.rs`). |

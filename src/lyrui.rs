@@ -225,7 +225,10 @@ impl App {
     /// After every position update of a word-timed track: repaints the current line when its next word has
     /// started, and wakes up for the one after that if the normal timer would come too late.
     pub fn lyric_words(&mut self) {
-        if self.lyrics.words.is_empty() {
+        // only the desktop lyrics are on screen: no timer of the window moves the lines on
+        let desk = self.desk.as_ref().is_some_and(|d| !d.covered);
+        let alone = desk && self.tvwin.is_none() && unsafe { IsIconic(self.hwnd) != 0 };
+        if self.lyrics.words.is_empty() && !alone {
             return;
         }
         let t = self.pos + self.lyrics.lead();
@@ -241,13 +244,13 @@ impl App {
             }
         }
         let panel = self.mode == Mode::Tv || (self.mode == Mode::Full && self.bio.is_none());
-        let seen = self.tvwin.is_some() || (panel && unsafe { IsIconic(self.hwnd) == 0 });
+        let seen = desk || self.tvwin.is_some() || (panel && unsafe { IsIconic(self.hwnd) == 0 });
         if !seen || !self.playing || self.paused {
             return;
         }
         if let Some(next) = lrc::next_change(&self.lyrics.lines, &self.lyrics.words, cur, t) {
             let ms = ((next - t) * 1000.0).ceil() as u32;
-            if ms < self.timer {
+            if alone || ms < self.timer {
                 unsafe { SetTimer(self.hwnd, TIMER_WORD, ms, std::ptr::null()) };
             }
         }
@@ -350,7 +353,7 @@ fn remove(h: HWND, file: &Path, lrc: &Path) {
 /// The right-click menu of the lyrics box.
 pub unsafe fn menu(h: HWND, x: i32, y: i32) {
     loop {
-        let Some((file, lrc, synced, offset, title, trans)) = crate::ui::with_app(|a| (a.lyrics.file.clone(), a.lyrics_file(), a.lyrics.synced, a.lyrics.offset, !is_blank(&a.np.title), a.lyrics_trans)) else { return };
+        let Some((file, lrc, synced, offset, title, trans, desk)) = crate::ui::with_app(|a| (a.lyrics.file.clone(), a.lyrics_file(), a.lyrics.synced, a.lyrics.offset, !is_blank(&a.np.title), a.lyrics_trans, a.desk_cfg.clone())) else { return };
         let Some(lrc) = lrc else { return };
         let shift = synced && file.as_ref() == Some(&lrc);
         let m = CreatePopupMenu();
@@ -367,7 +370,12 @@ pub unsafe fn menu(h: HWND, x: i32, y: i32) {
         AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
         item(5, &format!("{}…", tr("Remove these lyrics")), file.is_some());
         AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
-        AppendMenuW(m, MF_STRING | if trans { MF_CHECKED } else { 0 }, 6, utf16(&format!("{}\0", tr("Show translated lines"))).as_ptr());
+        let check = |id: usize, label: &str, on: bool| AppendMenuW(m, if on { MF_CHECKED } else { 0 }, id, utf16(&format!("{label}\0")).as_ptr());
+        check(6, tr("Show translated lines"), trans);
+        check(7, tr("Desktop lyrics"), desk.on);
+        if desk.on {
+            check(8, tr("Lock desktop lyrics"), desk.lock);
+        }
         let id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, 0, h, std::ptr::null());
         DestroyMenu(m);
         match id {
@@ -400,9 +408,16 @@ pub unsafe fn menu(h: HWND, x: i32, y: i32) {
                 crate::ui::with_app(|a| {
                     a.lyrics_trans = !a.lyrics_trans;
                     a.lyric_heights();
+                    a.desk_sync();
                     a.save_config();
                     a.invalidate_all();
                 });
+            }
+            7 => {
+                crate::ui::with_app(|a| a.desk_toggle());
+            }
+            8 => {
+                crate::ui::with_app(|a| a.desk_lock_toggle());
             }
             _ => {}
         }

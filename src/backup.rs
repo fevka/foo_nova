@@ -183,6 +183,7 @@ fn apply(a: &mut App, cfg: &str) {
     a.design_applied();
     a.hub_set(a.hub_on);
     a.hub_restyle();
+    a.desk_set(a.desk_cfg.on);
     if web != (a.web_on, a.web_port, a.web_lan) {
         crate::web::stop();
         if a.web_on {

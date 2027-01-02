@@ -44,15 +44,16 @@ struct APPBARDATA {
     rc: RECT,
     lparam: LPARAM,
 }
-const ABM_NEW: u32 = 0;
-const ABM_REMOVE: u32 = 1;
+pub const ABM_NEW: u32 = 0;
+pub const ABM_REMOVE: u32 = 1;
 const ABN_FULLSCREENAPP: WPARAM = 2;
 #[link(name = "shell32")]
 extern "system" {
     fn SHAppBarMessage(msg: u32, data: *mut APPBARDATA) -> usize;
 }
-unsafe fn appbar(h: HWND, msg: u32) {
-    let mut d = APPBARDATA { cb: size_of::<APPBARDATA>() as u32, hwnd: h, msg: WM_HUB_BAR, edge: 0, rc: RECT::default(), lparam: 0 };
+/// `note`: the message the shell sends to `h`.
+pub unsafe fn appbar(h: HWND, msg: u32, note: u32) {
+    let mut d = APPBARDATA { cb: size_of::<APPBARDATA>() as u32, hwnd: h, msg: note, edge: 0, rc: RECT::default(), lparam: 0 };
     SHAppBarMessage(msg, &mut d);
 }
 const SEMIBOLD: u32 = 600;
@@ -204,7 +205,7 @@ impl Hub {
         g.dpi = GetDpiForWindow(h).max(96) as f32 * k();
         HUB_WND.store(h, Ordering::Release);
         // shortcut: an Explorer restart drops the registration (foreground changes still work); re-register on "TaskbarCreated" if that matters
-        appbar(h, ABM_NEW);
+        appbar(h, ABM_NEW, WM_HUB_BAR);
         let hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, null_mut(), on_foreground, 0, 0, 0);
         Some(Hub {
             hwnd: h,
@@ -298,7 +299,7 @@ impl Drop for Hub {
                 UnhookWinEvent(self.hook);
             }
             HUB_WND.store(null_mut(), Ordering::Release);
-            appbar(self.hwnd, ABM_REMOVE);
+            appbar(self.hwnd, ABM_REMOVE, WM_HUB_BAR);
             DestroyWindow(self.hwnd);
         }
     }
@@ -609,28 +610,7 @@ impl App {
         let hide_ok = self.hub_fullscreen_hide;
         let Some(hub) = self.hub.as_mut() else { return };
         unsafe {
-            let fg = GetForegroundWindow();
-            let mut full = false;
-            if !fg.is_null() && fg != hub.hwnd {
-                let mut cls = [0u16; 32];
-                let n = GetClassNameW(fg, cls.as_mut_ptr(), 32).max(0) as usize;
-                let cls = String::from_utf16_lossy(&cls[..n]);
-                if !matches!(cls.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd") {
-                    let mut r = RECT::default();
-                    let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-                    crate::win::with_pmv2(|| {
-                        GetWindowRect(fg, &mut r);
-                        GetMonitorInfoW(MonitorFromWindow(hub.hwnd, MONITOR_DEFAULTTONEAREST), &mut mi)
-                    });
-                    let m = mi.rcMonitor;
-                    // a maximized window also covers the monitor (its frame hangs over the edges) but keeps
-                    // its caption; full screen means no caption, or exactly the monitor's rectangle
-                    let caption = GetWindowLongPtrW(fg, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION;
-                    let exact = (r.left, r.top, r.right, r.bottom) == (m.left, m.top, m.right, m.bottom);
-                    full = r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom && (!caption || exact);
-                }
-            }
-            let full = full && hide_ok;
+            let full = hide_ok && covered(hub.hwnd);
             if full != hub.fs_hidden {
                 hub.fs_hidden = full;
                 ShowWindow(hub.hwnd, if full { SW_HIDE } else { SW_SHOWNOACTIVATE });
@@ -799,6 +779,32 @@ impl App {
             unsafe { InvalidateRect(hub.hwnd, std::ptr::null(), 0) }; // device lost: an idle hub would stay blank
         }
     }
+}
+
+/// The foreground window is another one than `h` and covers the whole monitor `h` is on.
+pub unsafe fn covered(h: HWND) -> bool {
+    let fg = GetForegroundWindow();
+    if fg.is_null() || fg == h {
+        return false;
+    }
+    let mut cls = [0u16; 32];
+    let n = GetClassNameW(fg, cls.as_mut_ptr(), 32).max(0) as usize;
+    let cls = String::from_utf16_lossy(&cls[..n]);
+    if matches!(cls.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd") {
+        return false;
+    }
+    let mut r = RECT::default();
+    let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    crate::win::with_pmv2(|| {
+        GetWindowRect(fg, &mut r);
+        GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut mi)
+    });
+    let m = mi.rcMonitor;
+    // a maximized window also covers the monitor (its frame hangs over the edges) but keeps
+    // its caption; full screen means no caption, or exactly the monitor's rectangle
+    let caption = GetWindowLongPtrW(fg, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION;
+    let exact = (r.left, r.top, r.right, r.bottom) == (m.left, m.top, m.right, m.bottom);
+    r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom && (!caption || exact)
 }
 
 /// Small play-state mark at the end of the line: three accent bars while playing, a pause sign otherwise.

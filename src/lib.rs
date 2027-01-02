@@ -58,6 +58,7 @@ mod diary;
 mod abloop;
 mod card;
 mod cue;
+mod desklyr;
 mod health;
 mod palette;
 mod find;

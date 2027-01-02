@@ -45,6 +45,8 @@ pub enum Cmd {
     LyricsSearch,
     /// Save this result of the lyrics search. Both may ask something: they run without the app borrowed.
     LyricsPick(usize),
+    DeskLyrics,
+    DeskLock,
     Queue,
     Radio,
     Album(usize),
@@ -325,6 +327,10 @@ impl App {
         ] {
             add(en, "View", c);
         }
+        add("Desktop lyrics", "View", Cmd::DeskLyrics);
+        if self.desk_cfg.on {
+            add(if self.desk_cfg.lock { "Unlock desktop lyrics" } else { "Lock desktop lyrics" }, "View", Cmd::DeskLock);
+        }
         for (i, m) in crate::vis::MODES.iter().enumerate() {
             add(m, "Visualizer", Cmd::Vis(i as u32));
         }
@@ -409,6 +415,8 @@ impl App {
                 self.save_config();
                 self.invalidate_all();
             }
+            Cmd::DeskLyrics => self.desk_toggle(),
+            Cmd::DeskLock => self.desk_lock_toggle(),
             Cmd::Section(i) => self.settings_section(i),
             Cmd::Theme(n) => {
                 self.set_theme(&n);

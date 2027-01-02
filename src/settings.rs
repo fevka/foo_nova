@@ -139,6 +139,7 @@ pub enum Key {
     Diary,
     TvVinyl,
     TvColors,
+    DeskLyrics,
 }
 
 pub struct Settings {
@@ -313,6 +314,7 @@ impl App {
             Key::Diary => !self.svc.diary_off,
             Key::TvVinyl => self.tv.vinyl,
             Key::TvColors => self.tv.colors,
+            Key::DeskLyrics => self.desk_cfg.on,
         }
     }
 
@@ -342,7 +344,7 @@ impl App {
     }
 
     fn settings_paint(&mut self) {
-        const ALL_KEYS: [Key; 31] = [Key::Radio, Key::TvVinyl, Key::TvColors, Key::Diary, Key::Scrobble, Key::UpdateCheck, Key::CoverOnline, Key::ArtistBio, Key::WebOn, Key::Spectrum, Key::Waveform, Key::LyricsOnline, Key::Hub, Key::HubPop, Key::HubCloseMin, Key::HubFullscreen, Key::Lan, Key::Requests, Key::Safe, Key::NpFile, Key::OvCover, Key::OvProgress, Key::OvAlbum, Key::OvTime, Key::AccentCover, Key::OvLyric, Key::OvNext, Key::OvBy, Key::Moderate, Key::History, Key::Discord];
+        const ALL_KEYS: [Key; 32] = [Key::Radio, Key::DeskLyrics, Key::TvVinyl, Key::TvColors, Key::Diary, Key::Scrobble, Key::UpdateCheck, Key::CoverOnline, Key::ArtistBio, Key::WebOn, Key::Spectrum, Key::Waveform, Key::LyricsOnline, Key::Hub, Key::HubPop, Key::HubCloseMin, Key::HubFullscreen, Key::Lan, Key::Requests, Key::Safe, Key::NpFile, Key::OvCover, Key::OvProgress, Key::OvAlbum, Key::OvTime, Key::AccentCover, Key::OvLyric, Key::OvNext, Key::OvBy, Key::Moderate, Key::History, Key::Discord];
         const ALL_PICKS: [Pick; 18] = [Pick::DCorners, Pick::DBars, Pick::LibMode, Pick::HubStyle, Pick::HubSize, Pick::HubPos, Pick::HubLayer, Pick::HubMode, Pick::HubAlign, Pick::OvStyle, Pick::OvPos, Pick::OvHide, Pick::OvScale, Pick::DStyle, Pick::DGlow, Pick::DBg, Pick::DDim, Pick::ReqMax];
         // only the Requests & Discord page reads these
         let on_requests = self.settings.as_ref().is_some_and(|st| st.section == SEC_REQUESTS);
@@ -598,6 +600,7 @@ impl App {
                 switch!(Key::Spectrum, "Spectrum", tr("Live frequency bars in the bottom bar, drawn only while playing."));
                 switch!(Key::Waveform, "Waveform seek bar", tr("Draws the track's waveform as the seek bar. It fills in as the track plays and is remembered for next time."));
                 switch!(Key::LyricsOnline, "Download lyrics", tr("Missing lyrics come from LRCLIB (lrclib.net) and are saved to profile\\lyrics."));
+                switch!(Key::DeskLyrics, "Desktop lyrics", tr("Floats above other windows. Drag to move, wheel for size, right-click to lock."));
                 y += 18.0;
                 let modes: Vec<(Act, u32, bool, String)> = [(Mode::Full, "Full window"), (Mode::Mini, "Mini player"), (Mode::Tv, "TV mode")]
                     .into_iter()
@@ -1176,6 +1179,7 @@ impl App {
                         self.on_lyrics_ready(); // look up the playing track now
                     }
                 }
+                Key::DeskLyrics => self.desk_toggle(),
                 Key::Hub => self.hub_set(!self.hub_on),
                 Key::HubPop => self.hub_pop = !self.hub_pop,
                 Key::HubCloseMin => self.close_min = !self.close_min,

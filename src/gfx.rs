@@ -337,6 +337,27 @@ impl Gfx {
         unsafe { vcall!(self.d2d, 13, (*mut c_void, *const RtProps, *mut *mut c_void) -> HRESULT, bmp.raw(), &props, &mut rt) };
         unsafe { Com::from(rt) }.map(|rt| self.adopt(rt)).is_some()
     }
+    /// Draws into the bitmap in a memory DC from now on, in pixels: windows with per-pixel transparency.
+    pub fn draw_dc(&mut self, dc: crate::win::HDC, w: i32, h: i32) -> bool {
+        unsafe {
+            if self.rt.is_none() {
+                let props = RtProps {
+                    kind: 1, // software: a small picture now and then is not worth a GPU device
+                    pf: PixelFormat { format: DXGI_FORMAT_B8G8R8A8_UNORM, alpha: D2D1_ALPHA_MODE_PREMULTIPLIED },
+                    dpi_x: 96.0,
+                    dpi_y: 96.0,
+                    usage: 0,
+                    min_level: 0,
+                };
+                let mut rt = null_mut();
+                vcall!(self.d2d, 16, (*const RtProps, *mut *mut c_void) -> HRESULT, &props, &mut rt);
+                let Some(rt) = Com::from(rt) else { return false };
+                self.adopt(rt);
+            }
+            let rc = RECT { left: 0, top: 0, right: w, bottom: h };
+            vcall!(self.rt(), 57, (crate::win::HDC, *const RECT) -> HRESULT, dc, &rc) >= 0
+        }
+    }
 
     /// Drops device resources; bitmaps created from this target must be dropped by the caller too.
     pub fn discard(&mut self) {
