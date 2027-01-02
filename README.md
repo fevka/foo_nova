@@ -52,9 +52,7 @@ Using Beefweb or another now-playing plugin? See [conflicts](docs/GUIDE.md#compa
 
 Everything else is under **☰ > Settings**. [All shortcuts](docs/GUIDE.md#keyboard)
 
-## Coming in the next version
-
-These are in the source code now, but not yet in the 0.1.10 download:
+## New in 0.1.11
 
 - Radio tab, equalizer window, command palette and sound profiles
 - TV mode on a second screen, Galaxy and Horizon visualisers

@@ -52,9 +52,7 @@ Beefweb ya da başka bir "şimdi çalıyor" eklentisi mi kullanıyorsun? [Çakı
 
 Geri kalan her şey **☰ > Ayarlar** içinde. [Bütün kısayollar](docs/KILAVUZ.md#klavye)
 
-## Sonraki sürümde gelecekler
-
-Bunlar kaynak kodda hazır, ama indirilen 0.1.10 paketinde henüz yok:
+## 0.1.11'de yeni
 
 - Radyo sekmesi, ekolayzer penceresi, komut paleti ve ses profilleri
 - İkinci ekranda TV modu, Galaksi ve Ufuk görselleştirmeleri

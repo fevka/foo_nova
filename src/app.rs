@@ -1769,6 +1769,9 @@ impl App {
             }
             let f: Vec<&str> = s.as_str().splitn(7, '\t').collect();
             let get = |i: usize| f.get(i).copied().unwrap_or("").to_string();
+            if get(4).starts_with("http") {
+                continue; // a radio station of the Radio playlist is no album
+            }
             let key = format!("{}\u{1}{}", get(0).to_lowercase(), get(1).to_lowercase());
             let idx = *map.entry(key).or_insert_with(|| {
                 albums.push(Album {
